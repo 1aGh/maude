@@ -137,9 +137,17 @@ The question for each provider: may a customer's own API key drive an agent on a
 
 | Provider | Terms link | Answer (quote ≤ 15 words) |
 | --- | --- | --- |
-| Anthropic | — | — |
-| OpenAI | — | — |
-| Google (Gemini API) | — | — |
+| Anthropic | [Commercial Terms](https://www.anthropic.com/legal/commercial-terms); [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview) | "Anthropic does not allow third party developers to offer claude.ai login or rate limits" (Agent SDK overview) |
+| OpenAI | [Business Terms §3.3(g)](https://openai.com/policies/business-terms) (effective 2026-01-01); [Terms of Use](https://openai.com/policies/terms-of-use) | Prohibited: "buy, sell, or transfer API keys from, to, or with a third party" |
+| Google (Gemini API) | [Google APIs Terms](https://developers.google.com/terms) (incorporated by the Gemini API terms; `ai.google.dev/gemini-api/terms` could not be fetched) | "Developer credentials (such as passwords, keys, and client IDs) are intended to be used by you" |
+
+**Reading (researched 2026-11-25, not legal advice).** None of the three explicitly allows or forbids a third-party service that stores a customer's own key and runs an agent on it.
+
+- **Anthropic: allowed, with conditions.** The Agent SDK steers third-party products to API keys and forbids offering claude.ai login. The customer stays responsible for all activity under its account (Commercial Terms D.5), and resale needs approval (D.4). This is the case §6 Phase 1 relies on.
+- **OpenAI: grey area, leaning allowed.** The customer stays responsible for its account (§3.2). §3.3(g) forbids *transferring* keys to a third party. Holding a key in custody to act for the customer is not obviously a transfer, but the text does not settle it. Maude must never buy, resell or pool keys. Consumer ChatGPT credentials may not be shared at all, which confirms §6's "API keys only".
+- **Google: unclear, leaning against.** The terms say credentials are for the developer's own use and kept confidential, and forbid sublicensing an API to a third party. Maude acting "on your behalf" is the only defensible reading. **Gemini needs legal review, or a different custody model (the customer's own Google Cloud / Vertex AI project with delegated access), before Phase 3 ships it.**
+- **Subscriptions.** Confirmed as excluded: Claude Pro/Max (Anthropic) and ChatGPT (OpenAI). Not researched for Google AI Pro / Gemini CLI sign-in. The cloud accepts no subscription sign-in for any provider.
+- **Product consequence.** The Account › AI keys page states plainly that the key is stored by Maude and used only to run the person's own agent sessions. Before Part 1 ships to the public, the terms are re-read against the live pages.
 
 ## Residual risk, named and not hidden
 
