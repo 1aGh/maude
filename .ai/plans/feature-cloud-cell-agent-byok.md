@@ -6,7 +6,7 @@ Validate docs and codebase patterns before implementing. Pay attention to existi
 
 ## Description
 
-A person opens a Maude Cloud project **in the browser** (the studio served by the project's cloud cell). If they have saved their own API key in their account Settings (Anthropic first, then OpenAI and Gemini), the AI chat panel opens for them there, and the agent runs **in the project's cloud environment** on that key.
+A person opens a Maude Cloud project **in the browser** (the studio served by the project's cloud cell). If they have saved their own API key in their account Settings (Anthropic, OpenAI or Gemini, all three from Phase 1), the AI chat panel opens for them there, and the agent runs **in the project's cloud environment** on that key.
 
 Nothing changes on the Mac. Maude Desktop keeps running agents locally exactly as in v2.3.0: Claude is the main sign-in, and Codex, opencode, Gemini and Copilot come through universal ACP (DDR-252).
 
@@ -83,9 +83,13 @@ control plane (cloud.maude.sh) ── account Settings › AI keys ── D1 `ai
    - **Rejected: a sandboxed subprocess in the cell.** There is no sandbox primitive in the image or verified on Cloudflare Containers, it runs as the same uid as the hub, and it would need the cell gates loosened (`assert-containment.sh`'s own warning).
    - **Rejected: a separate stateless service like `maude-render`.** An agent session is stateful (a transcript, a checkout), so a per-project sidecar under the cell DO fits the lifecycle better. B0 compares both, and a standalone Worker app (`apps/agent`, mirroring `apps/render`) is the fallback if a second container class on the cells Worker is not possible.
 2. **Which agent:**
-   - **Phase 1:** Claude only, via `@agentclientprotocol/claude-agent-acp` + the Claude Agent SDK on `ANTHROPIC_API_KEY`.
-   - **Phase 3:** `codex-acp` + `@openai/codex` on `OPENAI_API_KEY`, and the Gemini CLI `--acp` on `GEMINI_API_KEY`. Each is one descriptor and one image layer.
-   - **Why Claude first:** the `design`/`flow` plugins are Claude Code-native (DDR-168 injection works as is), and `chat-key.ts` already has the Claude opt-in path.
+   - **Phase 1 (owner's decision, 2026-11-25): all three.**
+     - Claude via `@agentclientprotocol/claude-agent-acp` + the Claude Agent SDK on `ANTHROPIC_API_KEY`;
+     - Codex via `codex-acp` + `@openai/codex` on `OPENAI_API_KEY`;
+     - Gemini via the Gemini CLI `--acp` on `GEMINI_API_KEY`.
+     Each is one catalog descriptor (DDR-252, already in `catalog.ts`) and one image layer. The session's provider picks the agent; the browser offers only providers with a saved key.
+   - **Claude stays the reference agent.** The `design`/`flow` plugins are Claude Code-native (DDR-168 injection works as is), and `chat-key.ts` already has the Claude opt-in path. Codex and Gemini get the same file-only verbs through the `maude` CLI, without the plugin's slash commands.
+   - **Terms risk accepted by the owner.** DDR-253 § Terms reads OpenAI as a grey area and Google as leaning against a third party holding the key. The owner chose to ship both in Phase 1. A legal check of the Gemini and OpenAI terms is a GA gate (Task S2), not a build gate.
    - **Size:** the darwin SDK native binary is 232 MB (`@anthropic-ai/claude-agent-sdk-darwin-arm64` 0.3.202). Expect about 230 MB for linux-x64, plus 3.3 MB adapter and 3.7 MB SDK JS. The agent weight lands in the sidecar image only. **The cell image does not grow.**
 3. **Key custody:**
    - **Owner.** The key belongs to the **person (account)**, never the project. It mirrors DDR-252's per-profile rule.
@@ -130,7 +134,7 @@ control plane (cloud.maude.sh) ── account Settings › AI keys ── D1 `ai
      - (g) Cost abuse by a looping agent.
      - (h) A supply-chain bump of a pinned adapter.
    - **Implementation review** after Part 2. Each finding is closed or carried into DDR-253 by name.
-10. **Phasing:** B0 spike, then Part 1 (custody and token), Part 2 (sidecar plus Claude chat behind a flag), Part 3 (more agents plus render verbs), and GA only after S2.
+10. **Phasing:** B0 spike, then Part 1 (custody and token), Part 2 (sidecar plus Claude, Codex and Gemini chat behind a flag), Part 3 (render-backed verbs), and GA only after S2.
 
 ## Metadata
 
@@ -201,7 +205,7 @@ Execute in order. Each task is a self-contained slice.
 ### Task 0: OWNER — sign off DDR-253 and read the provider terms
 
 - **Do**: The owner (Michal) reads DDR-253 (Proposed). This is a reversal of a *declined permanently* decision, so only the owner can accept it. Record the answer to the terms question for Anthropic, OpenAI and Google (link + quote ≤ 15 words each) in DDR-253 § Terms. Decide the open numbers left to the owner: the included agent-minutes in the €19 plan, and whether Phase 1 is Claude-only.
-- **Progress (2026-11-25):** the owner accepted the sidecar direction ("Yes, sidecar"), recorded in DDR-253's header. Provider terms researched and recorded in DDR-253 § Terms (2026-11-25): Anthropic allowed with conditions, OpenAI a grey area leaning allowed, Google unclear and leaning against, so Gemini needs legal review before Phase 3. Still open, for the owner: the included agent-minutes, and Claude-only Phase 1.
+- **Progress (2026-11-25):** the owner accepted the sidecar direction ("Yes, sidecar"), recorded in DDR-253's header. Provider terms researched and recorded in DDR-253 § Terms (2026-11-25): Anthropic allowed with conditions, OpenAI a grey area leaning allowed, Google unclear and leaning against, so a legal reading of OpenAI and Gemini is a GA gate. Phase 1 decided by the owner (2026-11-25): all three agents (Claude, Codex, Gemini). Still open, for the owner: the included agent-minutes.
 - **Files**: `.ai/archive/decisions/DDR-253-*.md`
 - **Validate**: DDR-253 status line reads `Accepted (conditional on B0 + S1)`, and `maude kg import --dry-run` shows it.
 
@@ -210,7 +214,7 @@ Execute in order. Each task is a self-contained slice.
 - **Do**: Prototype, outside `main` (worktree), against a local cell (`maude-local-cell-needs-node-24`) and one throwaway Cloudflare account/app. Never touch the production fleet, `maude-deploy` or the release tags. Measure and write `.ai/plans/notes/cloud-agent-b0-spike.md`:
   1. **Second container class.** Can a second container class on the cells Worker, started by the project's DO, receive an env built by an allow-list? Compare it with a standalone `apps/agent` Worker app modelled on `apps/render`.
   2. **Egress.** Can Cloudflare Containers restrict outbound traffic to a host allow-list at the network layer (`enableInternet=false` + Worker-mediated outbound, or an in-container egress proxy that the agent cannot bypass)? Prove it with a red/green test: a `curl https://example.com` from the agent's tool shell must fail, and `api.anthropic.com` must work. **Stop condition: it can't be enforced.**
-  3. **Image and cold start.** Image size (linux-x64 SDK binary + adapter + `maude` + `design` plugin), cold start to first ACP `initialize`, and time to first token on `standard-1`. **Stop condition: cold start > 20 s p95, or RSS of one session > 2.5 GiB.**
+  3. **Image and cold start.** Image size (linux-x64 Claude SDK binary + adapter, `codex-acp` + `@openai/codex`, the Gemini CLI, `maude` + `design` plugin), per agent where it differs, cold start to first ACP `initialize`, and time to first token on `standard-1`. **Stop condition: cold start > 20 s p95, or RSS of one session > 2.5 GiB.**
   4. **Checkout round trip.** Fill time for a real project (alligators-sized, about 280 MB) through the cell read API, and one edit round trip: prompt → agent edits a TSX → cell accepts the write under the agent token → the browser canvas reloads.
   5. **Cost.** Cost per active session-hour and per idle-sleeping sidecar-day, against the €19 plan.
   6. **Env.** Assert that the sidecar env holds nothing but the allow-list (dump `env` and `/proc/1/environ` in the prototype).
@@ -279,7 +283,7 @@ Execute in order. Each task is a self-contained slice.
 
 #### Task 2.3: CREATE `maude-server --agent` mode
 
-- **Do**: A boot mode with no studio UI, no canvas origin and no `.design/` precondition. It hydrates a scratch checkout from the cell API with the agent token, runs the ACP bridge (`acp/bridge.ts`) with the Claude descriptor and `chat-key.ts` injection, and writes back through the cell API (the cell is the authority). It exposes ACP over one authenticated WebSocket to the cell relay only. It reuses `acp/policy/enforce.ts` for tool permissions and `actions/verbs.ts` tiers for `maude design <verb>`. File-only verbs work; window verbs map to cell routes or answer "desktop only".
+- **Do**: A boot mode with no studio UI, no canvas origin and no `.design/` precondition. It hydrates a scratch checkout from the cell API with the agent token, runs the ACP bridge (`acp/bridge.ts`) with the session's descriptor (Claude, Codex or Gemini) and `chat-key.ts` injection, and writes back through the cell API (the cell is the authority). It exposes ACP over one authenticated WebSocket to the cell relay only. It reuses `acp/policy/enforce.ts` for tool permissions and `actions/verbs.ts` tiers for `maude design <verb>`. File-only verbs work; window verbs map to cell routes or answer "desktop only".
 - **Files**: `apps/studio/agent-mode.ts`, `apps/studio/server.ts` (hand-off like `runHome()`), `apps/studio/test/agent-mode.test.ts`
 - **Pattern**: `home/main.ts` hand-off before `createContext()`, `acp/bridge.ts`
 - **Gotcha**: paths via `paths.ts` (DDR-045). Run the studio suite only through `scripts/v2-test-lane.sh -- …`, alone on the machine.
@@ -304,13 +308,13 @@ Execute in order. Each task is a self-contained slice.
 - **Files**: `apps/cells/cell-do.mjs`, `apps/cloud/fleet.mjs` / `analytics.mjs`, tests
 - **Validate**: `node --test apps/cells/*.test.mjs apps/cloud/*.test.mjs`
 
-### Part 3: more agents and render-backed verbs (after Part 2 soaks)
-
-#### Task 3.1: ADD Codex and Gemini to the sidecar
+#### Task 2.7: ADD Codex and Gemini to the sidecar (Phase 1, owner's decision)
 
 - **Do**: One descriptor each (already in `catalog.ts`). Install `codex-acp` + `@openai/codex` and the Gemini CLI frozen into the image as separate layers, and run the conformance probe at image build. Add the provider choice in the browser panel limited to providers with a saved key, and add their egress host per session.
 - **Files**: `infra/agent/Dockerfile`, lockfile, `apps/studio/agent-mode.ts`, `scripts/check-agent-image.sh`
 - **Validate**: `scripts/check-agent-image.sh`; conformance green per agent
+
+### Part 3: render-backed verbs (after Part 2 soaks)
 
 #### Task 3.2: ADD `screenshot` / `draw-proof` / `smoke` through `maude-render`
 
@@ -320,7 +324,7 @@ Execute in order. Each task is a self-contained slice.
 
 ### Task S2: implementation security review + release gate
 
-- **Do**: Run `/flow:validate --security` over Parts 1–2 (and 3 when shipped). Re-run threat cases (a)–(h) against the code, plus the egress red/green test and the env-dump test on a deployed sidecar in the throwaway Cloudflare app. A What's New entry via `whats-new-entry` lands only at GA.
+- **Do**: Run `/flow:validate --security` over Parts 1–2 (and 3 when shipped). Re-run threat cases (a)–(h) against the code, plus the egress red/green test and the env-dump test on a deployed sidecar in the throwaway Cloudflare app. A What's New entry via `whats-new-entry` lands only at GA. **GA gate:** a legal reading of the OpenAI and Google terms for a third party holding the customer's key (DDR-253 § Terms); until then Codex and Gemini stay behind the flag for invited accounts.
 - **Validate**: 0 open blockers. `scripts/check-cloud-binary.sh`, `scripts/check-containment.sh` and `scripts/check-agent-image.sh` are all green.
 
 ## Validation

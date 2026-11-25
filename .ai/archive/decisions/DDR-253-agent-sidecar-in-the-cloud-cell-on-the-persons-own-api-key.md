@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-13
 - **Status:** Proposed. It needs the owner's sign-off (plan Task 0), because it reverses a decision recorded as *declined permanently*. It becomes Accepted only after the B0 spike says GO on every stop condition and the S1 security design review has no open blockers. If B0 says NO-GO, it is Withdrawn and d_6c21570e stands as written.
-- **Owner direction (2026-11-25):** Michal accepted the sidecar (a separate, secret-free container next to the cell) over a process inside the cell's own container, answering "Yes, sidecar". This settles the shape of §1. It is not yet the full Task 0 sign-off: the provider terms (§ Terms), the included agent-minutes and the Claude-only Phase 1 are still open, so the status stays Proposed.
+- **Owner direction (2026-11-25):** Michal accepted the sidecar (a separate, secret-free container next to the cell) over a process inside the cell's own container, answering "Yes, sidecar". This settles the shape of §1. Later the same day the owner also put all three agents in Phase 1 (§6). The included agent-minutes are still open, so the status stays Proposed.
 - **Tags:** cloud, cell, containment, acp, agents, byok, security, licensing, amends-ddr-123, amends-ddr-252
 - **Related:**
   - plan `.ai/plans/feature-cloud-cell-agent-byok.md`;
@@ -96,8 +96,9 @@ If the egress restriction cannot be enforced and proven red/green on Cloudflare 
 
 ### 6. Agents and phasing
 
-- **Phase 1:** Claude only, through `claude-agent-acp` and the Agent SDK on `ANTHROPIC_API_KEY`.
-- **Phase 3:** Codex (`codex-acp` + `@openai/codex` on `OPENAI_API_KEY`) and Gemini CLI (`GEMINI_API_KEY`), as additional catalog descriptors and image layers.
+- **Phase 1: all three (owner's decision, 2026-11-25).** Claude through `claude-agent-acp` and the Agent SDK on `ANTHROPIC_API_KEY`; Codex through `codex-acp` + `@openai/codex` on `OPENAI_API_KEY`; Gemini through the Gemini CLI `--acp` on `GEMINI_API_KEY`. Each is a catalog descriptor and an image layer; the session's provider picks the agent.
+- **Claude is the reference agent.** The `design` plugin is Claude Code-native; Codex and Gemini get the file-only verbs through the `maude` CLI.
+- **Terms risk accepted.** § Terms reads OpenAI as a grey area and Google as leaning against. The owner chose to ship both anyway. A legal reading of both is a **GA gate**; until it passes, Codex and Gemini stay behind the flag for invited accounts.
 
 **What carries over from DDR-252 unchanged:**
 
@@ -145,7 +146,7 @@ The question for each provider: may a customer's own API key drive an agent on a
 
 - **Anthropic: allowed, with conditions.** The Agent SDK steers third-party products to API keys and forbids offering claude.ai login. The customer stays responsible for all activity under its account (Commercial Terms D.5), and resale needs approval (D.4). This is the case §6 Phase 1 relies on.
 - **OpenAI: grey area, leaning allowed.** The customer stays responsible for its account (§3.2). §3.3(g) forbids *transferring* keys to a third party. Holding a key in custody to act for the customer is not obviously a transfer, but the text does not settle it. Maude must never buy, resell or pool keys. Consumer ChatGPT credentials may not be shared at all, which confirms §6's "API keys only".
-- **Google: unclear, leaning against.** The terms say credentials are for the developer's own use and kept confidential, and forbid sublicensing an API to a third party. Maude acting "on your behalf" is the only defensible reading. **Gemini needs legal review, or a different custody model (the customer's own Google Cloud / Vertex AI project with delegated access), before Phase 3 ships it.**
+- **Google: unclear, leaning against.** The terms say credentials are for the developer's own use and kept confidential, and forbid sublicensing an API to a third party. Maude acting "on your behalf" is the only defensible reading. **Gemini needs legal review, or a different custody model (the customer's own Google Cloud / Vertex AI project with delegated access), before GA.** The owner put Gemini in Phase 1 anyway (§6), so this is a GA gate, not a build gate.
 - **Subscriptions.** Confirmed as excluded: Claude Pro/Max (Anthropic) and ChatGPT (OpenAI). Not researched for Google AI Pro / Gemini CLI sign-in. The cloud accepts no subscription sign-in for any provider.
 - **Product consequence.** The Account › AI keys page states plainly that the key is stored by Maude and used only to run the person's own agent sessions. Before Part 1 ships to the public, the terms are re-read against the live pages.
 
