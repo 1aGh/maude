@@ -2,6 +2,7 @@
 
 - **Date:** 2026-11-13
 - **Status:** Proposed. It needs the owner's sign-off (plan Task 0), because it reverses a decision recorded as *declined permanently*. It becomes Accepted only after the B0 spike says GO on every stop condition and the S1 security design review has no open blockers. If B0 says NO-GO, it is Withdrawn and d_6c21570e stands as written.
+- **Owner direction (2026-11-25):** Michal accepted the sidecar (a separate, secret-free container next to the cell) over a process inside the cell's own container, answering "Yes, sidecar". This settles the shape of §1. It is not yet the full Task 0 sign-off: the provider terms (§ Terms), the included agent-minutes and the Claude-only Phase 1 are still open, so the status stays Proposed.
 - **Tags:** cloud, cell, containment, acp, agents, byok, security, licensing, amends-ddr-123, amends-ddr-252
 - **Related:**
   - plan `.ai/plans/feature-cloud-cell-agent-byok.md`;

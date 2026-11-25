@@ -201,6 +201,7 @@ Execute in order. Each task is a self-contained slice.
 ### Task 0: OWNER — sign off DDR-253 and read the provider terms
 
 - **Do**: The owner (Michal) reads DDR-253 (Proposed). This is a reversal of a *declined permanently* decision, so only the owner can accept it. Record the answer to the terms question for Anthropic, OpenAI and Google (link + quote ≤ 15 words each) in DDR-253 § Terms. Decide the open numbers left to the owner: the included agent-minutes in the €19 plan, and whether Phase 1 is Claude-only.
+- **Progress (2026-11-25):** the owner accepted the sidecar direction ("Yes, sidecar"), recorded in DDR-253's header. Still open: the provider terms, the included agent-minutes, and Claude-only Phase 1.
 - **Files**: `.ai/archive/decisions/DDR-253-*.md`
 - **Validate**: DDR-253 status line reads `Accepted (conditional on B0 + S1)`, and `maude kg import --dry-run` shows it.
 
