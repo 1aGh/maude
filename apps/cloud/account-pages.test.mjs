@@ -240,28 +240,33 @@ describe('every account page: a session, no-store, no script', () => {
     const { env, ana } = await world();
     for (const path of PATHS) {
       const html = await (await get(env, path, ana.session)).text();
-      const nav = /<nav class="island ad-nav"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? '';
+      const nav = /<nav class="island ma-nav"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? '';
       assert.match(nav, /href="\/account\/people"/, `${path}: People tab`);
       assert.match(nav, />Settings</, `${path}: Settings tab`);
     }
   });
 
-  test('the overview carries the plan line and the six doors (ob-settings + S9.18 E-mails)', async () => {
+  test('every Settings page wears the same tab strip — the first one too (owner, 2026-11-25)', async () => {
+    // Was: a vertical list on /account, horizontal tabs on its pages, and no
+    // tabs at all on E-mails. One strip now, the same one a project wears.
     const { env, ana, sqlite } = await world();
     sqlite
       .prepare('UPDATE accounts SET trial_started_at = ? WHERE id = ?')
       .run(Date.now() - 2 * DAY, ana.id);
-    const html = await (await get(env, '/account', ana.session)).text();
-    assert.match(html, /Free trial · 12 days left/);
-    for (const door of [
-      'People and invites',
-      'Billing and plan',
-      'Your Macs',
-      'E-mails',
-      'Download everything',
-      'Delete the account',
-    ]) {
-      assert.ok(html.includes(door), door);
+    const overview = await (await get(env, '/account', ana.session)).text();
+    assert.match(overview, /Free trial · 12 days left/);
+    assert.doesNotMatch(overview, /class="doors"|<ul class="tabs"/);
+    for (const path of [...PATHS.filter((p) => p !== '/account/people'), '/account/emails']) {
+      const res = await get(env, path, ana.session);
+      assert.equal(res.status, 200, path);
+      const html = await res.text();
+      const strip = /<nav class="ma-ptabs" aria-label="Settings">([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
+      for (const tab of ['Account', 'Billing and plan', 'Your Macs', 'E-mails', 'Download everything', 'Delete the account']) {
+        assert.ok(strip.includes(`>${tab}<`), `${path}: ${tab}`);
+      }
+      // Ana owns a project: People is her top-level tab, not a Settings one.
+      assert.ok(!strip.includes('People and invites'), `${path}: no People in Settings for an owner`);
+      assert.match(strip, /aria-current="page"/, `${path}: one tab is lit`);
     }
   });
 
@@ -298,10 +303,10 @@ describe('People and invites', () => {
     assert.match(html, /tereza@example\.com/);
     // A role is a chip in its cell (canvas 16, cl-people), an invitation says
     // its role in words.
-    assert.match(html, /<span class="ad-mrole">Can edit<\/span>/);
+    assert.match(html, /<span class="ma-mrole">Can edit<\/span>/);
     assert.match(
       html,
-      /Jonas[\s\S]*?<span class="ad-mrole">Can comment<\/span>[\s\S]*?on Pricing only/
+      /Jonas[\s\S]*?<span class="ma-mrole">Can comment<\/span>[\s\S]*?on Pricing only/
     );
     assert.match(html, /pending@example\.com/);
     assert.match(html, /pending@example\.com[\s\S]*?Can view/);
@@ -315,7 +320,7 @@ describe('People and invites', () => {
     const { env, ana } = await world();
     const html = await (await get(env, '/account/people', ana.session)).text();
     assert.match(html, /<strong>Alligators brand<\/strong><span>Tereza’s project/);
-    assert.match(html, /Alligators brand[\s\S]*?<span class="ad-mrole">Can comment<\/span>/);
+    assert.match(html, /Alligators brand[\s\S]*?<span class="ma-mrole">Can comment<\/span>/);
     // Tereza's address appears only where Ana is the owner (Studio site), and
     // Jonas's only as his Studio site grant — never as Alligators' people.
     const shared = html.slice(html.indexOf('Shared with you'));
