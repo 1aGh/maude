@@ -1,8 +1,8 @@
 # DDR-253: The agent may run in a Cloud project, in a secret-free sidecar of the cell, on the person's own API key
 
 - **Date:** 2026-11-13
-- **Status:** Proposed. It needs the owner's sign-off (plan Task 0), because it reverses a decision recorded as *declined permanently*. It becomes Accepted only after the B0 spike says GO on every stop condition and the S1 security design review has no open blockers. If B0 says NO-GO, it is Withdrawn and d_6c21570e stands as written.
-- **Owner direction (2026-11-25):** Michal accepted the sidecar (a separate, secret-free container next to the cell) over a process inside the cell's own container, answering "Yes, sidecar". This settles the shape of §1. Later the same day the owner also put all three agents in Phase 1 (§6). The included agent-minutes are still open, so the status stays Proposed.
+- **Status:** Accepted (conditional on B0 + S1). The owner signed Task 0 on 2026-11-25; this reverses a decision recorded as *declined permanently*. It is fully Accepted only after the B0 spike says GO on every stop condition and the S1 security design review has no open blockers. If B0 says NO-GO, it is Withdrawn and d_6c21570e stands as written.
+- **Owner direction (2026-11-25):** Michal accepted the sidecar (a separate, secret-free container next to the cell) over a process inside the cell's own container, answering "Yes, sidecar". This settles the shape of §1. Later the same day the owner also put all three agents in Phase 1 (§6). He then set the usage model (§8): no visible hour limit, a hidden fair-use cap. That completes Task 0.
 - **Tags:** cloud, cell, containment, acp, agents, byok, security, licensing, amends-ddr-123, amends-ddr-252
 - **Related:**
   - plan `.ai/plans/feature-cloud-cell-agent-byok.md`;
@@ -127,7 +127,7 @@ Our bill covers compute only; the provider bills the person. The limits:
 - an idle stop, a maximum session lifetime, and sidecar sleep;
 - at most 2 concurrent sessions per project;
 - a separate `max_instances` for the agent class, which is a billing decision;
-- agent-minutes per account per month included in the €19 plan, with the number set from the spike's measurements;
+- no visible hour limit: the person's own key and credit bound the model cost. Our cost is the container compute, guarded by the ceilings above plus a hidden fair-use cap of about **200 sidecar-hours per person per month** (owner's decision, 2026-11-25) that an ordinary user never meets; B0's measured cost per session-hour tunes the number, and per-account usage is watched from the counts telemetry;
 - a global and per-account kill switch, `agentsEnabled`.
 
 Telemetry records counts only, never content (d_2c8ff902).

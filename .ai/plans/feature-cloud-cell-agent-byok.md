@@ -112,7 +112,7 @@ control plane (cloud.maude.sh) ── account Settings › AI keys ── D1 `ai
    - **Role changes.** A role downgrade or removal revokes the agent token at the next write (the cell re-checks the role per write) and stops the session.
 6. **Cost and limits:**
    - **Our bill is compute only; the provider bill is the person's.**
-   - **Ceilings.** Per-turn wall clock, per-session idle stop (about 10 min), max session lifetime (about 4 h), sidecar sleep after idle (like the cell's 20 min), and per-account agent-minutes per month included in the €19 plan (the number is set after B0 measures cost per session-hour).
+   - **Ceilings.** Per-turn wall clock, per-session idle stop (about 10 min), max session lifetime (about 4 h), sidecar sleep after idle (like the cell's 20 min), and no visible hour limit: the person's own key and credit bound the model cost. Our cost is the container compute, guarded by the ceilings above plus a hidden fair-use cap of about **200 sidecar-hours per person per month** (owner's decision, 2026-11-25) that an ordinary user never meets; B0's measured cost per session-hour tunes the number, and per-account usage is watched from the counts telemetry.
    - **Kill switch.** A control-plane flag `agentsEnabled` (global and per account) stops everything at once.
    - **Telemetry.** Count only (sessions, minutes, ceiling hits), never content. This is the same rule as d_2c8ff902's telemetry, since a ceiling hit is also the abuse signal.
 7. **What replaces the CLI-dependent `/design:*` workflows:**
@@ -205,7 +205,7 @@ Execute in order. Each task is a self-contained slice.
 ### Task 0: OWNER — sign off DDR-253 and read the provider terms
 
 - **Do**: The owner (Michal) reads DDR-253 (Proposed). This is a reversal of a *declined permanently* decision, so only the owner can accept it. Record the answer to the terms question for Anthropic, OpenAI and Google (link + quote ≤ 15 words each) in DDR-253 § Terms. Decide the open numbers left to the owner: the included agent-minutes in the €19 plan, and whether Phase 1 is Claude-only.
-- **Progress (2026-11-25):** the owner accepted the sidecar direction ("Yes, sidecar"), recorded in DDR-253's header. Provider terms researched and recorded in DDR-253 § Terms (2026-11-25): Anthropic allowed with conditions, OpenAI a grey area leaning allowed, Google unclear and leaning against, so a legal reading of OpenAI and Gemini is a GA gate. Phase 1 decided by the owner (2026-11-25): all three agents (Claude, Codex, Gemini). Still open, for the owner: the included agent-minutes.
+- **Progress (2026-11-25):** the owner accepted the sidecar direction ("Yes, sidecar"), recorded in DDR-253's header. Provider terms researched and recorded in DDR-253 § Terms (2026-11-25): Anthropic allowed with conditions, OpenAI a grey area leaning allowed, Google unclear and leaning against, so a legal reading of OpenAI and Gemini is a GA gate. Phase 1 decided by the owner (2026-11-25): all three agents (Claude, Codex, Gemini). Usage model decided (2026-11-25): no visible hour limit, a hidden fair-use cap of about 200 sidecar-hours per person per month, tuned after B0 and watched. **Task 0 done; DDR-253 is Accepted (conditional on B0 + S1).**
 - **Files**: `.ai/archive/decisions/DDR-253-*.md`
 - **Validate**: DDR-253 status line reads `Accepted (conditional on B0 + S1)`, and `maude kg import --dry-run` shows it.
 
@@ -304,7 +304,7 @@ Execute in order. Each task is a self-contained slice.
 
 #### Task 2.6: ADD ceilings, kill switch, telemetry
 
-- **Do**: Implement Decision 6: the per-turn wall clock, idle stop, max lifetime, per-account monthly minutes, and `agentsEnabled` global + per-account in the control plane. Counts only go to the existing cell `/health` → Analytics Engine channel.
+- **Do**: Implement Decision 6: the per-turn wall clock, idle stop, max lifetime, the hidden per-person fair-use cap (about 200 sidecar-hours a month, a counter plus a soft stop and an owner alert, never shown as a quota in the UI), a per-account usage view for the owner, and `agentsEnabled` global + per-account in the control plane. Counts only go to the existing cell `/health` → Analytics Engine channel.
 - **Files**: `apps/cells/cell-do.mjs`, `apps/cloud/fleet.mjs` / `analytics.mjs`, tests
 - **Validate**: `node --test apps/cells/*.test.mjs apps/cloud/*.test.mjs`
 
