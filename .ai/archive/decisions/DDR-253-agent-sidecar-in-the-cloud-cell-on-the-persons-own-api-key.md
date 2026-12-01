@@ -41,9 +41,10 @@ Each project gets an **agent sidecar container**: its own image (`maude-agent`),
 - an agent token;
 - the cell API URL;
 - the provider name;
-- the person's provider key;
-- `MAUDE_NO_EGRESS=1`;
-- `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`.
+- a placeholder provider key (never the real one, see the B0 amendment below);
+- `MAUDE_NO_EGRESS=1`.
+
+**B0 amendment (2026-12-01, `.ai/plans/notes/cloud-agent-b0-spike.md`).** The real key and the agent token never enter the sidecar. The agent's whole env is readable from its own tool shell (`/proc/1/environ`, measured), and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` works only in a container with seccomp, AppArmor and system paths unconfined. So the sidecar gets a placeholder, and the **egress gate** (on Cloudflare, the agent Worker's outbound handler) adds the person's key and the agent token on the way out. The agent runs as a **standalone `apps/agent` Worker** modelled on `apps/render`, reached from the cells Worker over a service binding, so the gate never runs beside the cell's secrets; a second container class in `apps/cells` is the fallback. One image per provider.
 
 It holds no cell secret, no R2 credential, no render secret and no tunnel token. It works on a scratch checkout. It reads and writes **only through the cell's API**, and the cell remains the single authority for permissions (A0: one permission model, enforced at the cell).
 
@@ -79,7 +80,7 @@ If the egress restriction cannot be enforced and proven red/green on Cloudflare 
 - **Where it is entered.** Only on the **control-plane origin** (Account › AI keys), never on a cell origin.
 - **At rest.** Stored in control-plane D1 under envelope encryption: AES-GCM with a per-row data key, wrapped by a key-encryption key that only the control-plane Worker holds.
 - **Visibility.** Write-only. The interface shows the provider and the last four characters.
-- **Delivery.** When a session starts, the control plane checks over a **service binding** that the person is a current Can-edit member of the project, then hands the key to the cells Worker, which places it directly in the sidecar's starting environment.
+- **Delivery.** When a session starts, the control plane checks over a **service binding** that the person is a current Can-edit member of the project, then hands the key to the agent Worker's egress gate, which adds it to outbound provider requests only (B0 amendment: never the sidecar's environment).
 - **The key never enters the cell container.** It is never logged, framed or returned.
 - **Rotation.** A replaced key takes effect on the next session start. Removing a key stops live sessions.
 - **The KEK.** It is rotated by re-wrapping the data keys, as a scripted runbook step.

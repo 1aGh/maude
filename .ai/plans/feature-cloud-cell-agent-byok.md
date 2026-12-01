@@ -247,7 +247,7 @@ Execute in order. Each task is a self-contained slice.
 
 #### Task 1.3: CREATE the service-binding key handout
 
-- **Do**: An internal control-plane endpoint, reachable only over the cells Worker's service binding (no public route). It takes `{account, project, provider, sessionId}`, checks that the account is a current Can-edit member of the project (`membership.mjs` / `grants.mjs`), and returns the decrypted key once. It is audited and rate-limited per account. The cells Worker side receives it, and the value goes only into the sidecar start env (Task 2.2).
+- **Do**: An internal control-plane endpoint, reachable only over the cells Worker's service binding (no public route). It takes `{account, project, provider, sessionId}`, checks that the account is a current Can-edit member of the project (`membership.mjs` / `grants.mjs`), and returns the decrypted key once. It is audited and rate-limited per account. The agent Worker's egress gate receives it and adds it only to outbound provider requests; it never enters the sidecar env (B0 amendment, DDR-253 §1).
 - **Files**: `apps/cloud/ai-keys.mjs`, `apps/cloud/edge.mjs` (binding wiring), `apps/cells/wrangler.toml` (service binding), tests
 - **Gotcha**: a public request to the path must 404 (test it). Owner-run deploy config for the binding lives in `1aGh/maude-deploy`, so write the wrangler.toml change here and leave the deploy to the owner.
 - **Validate**: `node --test apps/cloud/*.test.mjs apps/cells/*.test.mjs`
@@ -275,7 +275,7 @@ Execute in order. Each task is a self-contained slice.
 
 #### Task 2.2: ADD the agent container class and its start path in the cell DO
 
-- **Do**: Add a second container class in `apps/cells` (or `apps/agent` per B0). The DO starts it on the first session and stops it after idle. The env is built from an explicit allow-list: `MAUDE_AGENT_TOKEN`, `MAUDE_AGENT_CELL_URL`, `MAUDE_AGENT_PROVIDER`, the provider key from Task 1.3, `MAUDE_NO_EGRESS=1`, and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`. Egress is restricted per the B0 result. Set a separate `max_instances` (initially 2) with a billing comment like the cell's. A test asserts that the built env never contains `HUB_SECRET`, `MAUDE_PROJECT_TOKEN_KEY`, `MAUDE_S3_*`, `MAUDE_RENDER_SECRET` or `MAUDE_TUNNEL_TOKEN`.
+- **Do**: Add a second container class in `apps/cells` (or `apps/agent` per B0). The DO starts it on the first session and stops it after idle. The env is built from an explicit allow-list: `MAUDE_AGENT_TOKEN`, `MAUDE_AGENT_CELL_URL`, `MAUDE_AGENT_PROVIDER`, a placeholder provider key, and `MAUDE_NO_EGRESS=1`; the real key (Task 1.3) and the agent token are added by the egress gate on the way out (B0: the env is readable from the agent's tool shell). Host: a standalone `apps/agent` Worker over a service binding (B0), the `apps/cells` class only as fallback. B0 follow-ups F3 (unit-tested gate module), F5 (bulk checkout read or its own read limit) and F6 (how the agent writes canvas files, which the file plane refuses today) land here and in Task 2.4. Egress is restricted per the B0 result. Set a separate `max_instances` (initially 2) with a billing comment like the cell's. A test asserts that the built env never contains `HUB_SECRET`, `MAUDE_PROJECT_TOKEN_KEY`, `MAUDE_S3_*`, `MAUDE_RENDER_SECRET` or `MAUDE_TUNNEL_TOKEN`.
 - **Files**: `apps/cells/cell-do.mjs`, `apps/cells/agent-config.mjs` (+ test), `apps/cells/wrangler.toml`
 - **Pattern**: `apps/cells/cell-config.mjs` env build
 - **Risk**: secrets
@@ -348,7 +348,7 @@ Web-only feature (browser studio). Native iOS/Android are not applicable and are
 ## Acceptance Criteria
 
 - [x] Task 0 signed by the owner; provider terms quoted in DDR-253 (f62cb9b8f)
-- [ ] B0 note with numbers and GO on every stop condition
+- [ ] B0 note with numbers and GO on every stop condition (local half GO 2026-12-01; Cloudflare half F2 owed)
 - [ ] S1 and S2: 0 open blockers
 - [ ] The cell binary, `CLOUD_ELIMINATED`, `CLOUD_FORBIDDEN_STRINGS`, the REFUSED `/_api/acp/*` + `/_api/agents` entries and the browser-free cell guards are byte-identical to v2.3.0
 - [ ] The sidecar env is the allow-list only, proven by a test and a deployed env dump
