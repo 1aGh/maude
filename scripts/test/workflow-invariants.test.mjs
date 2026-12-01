@@ -137,7 +137,7 @@ test('(d) the agent image workflow reads no fleet credential and no secret but G
   assert.deepEqual(
     [...new Set(secrets)],
     ['GITHUB_TOKEN'],
-    'agent-image.yml names a secret other than the run\'s own GITHUB_TOKEN'
+    "agent-image.yml names a secret other than the run's own GITHUB_TOKEN"
   );
   // The guard can go red: the same regex must catch a fleet token written into this file.
   assert.ok(FLEET_SECRET_RE.test(`${text}\n token: \${{ secrets.CLOUDFLARE_API_TOKEN }}`));

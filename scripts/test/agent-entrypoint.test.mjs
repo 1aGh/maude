@@ -15,8 +15,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
-  existsSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -121,7 +121,10 @@ test('the allow-list alone boots, and the agent sees only the allow-list plus im
 
 test('the port is optional, validated, and passed on; the scrub flag is optional and never forwarded', () => {
   const d = image('claude');
-  const r = run(d, goodEnv('claude', { MAUDE_AGENT_PORT: '8080', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' }));
+  const r = run(
+    d,
+    goodEnv('claude', { MAUDE_AGENT_PORT: '8080', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' })
+  );
   assert.equal(r.code, 0, r.err);
   const env = parseEnv(r.out);
   assert.equal(env.get('MAUDE_AGENT_PORT'), '8080');
@@ -284,7 +287,11 @@ test('an image with no valid baked provider refuses to boot', () => {
 });
 
 test('the cell URL is an http(s) URL with no credentials, query or fragment', () => {
-  const good = ['http://cell.internal', 'https://cell.example.com/', 'http://host.docker.internal:8787/agent'];
+  const good = [
+    'http://cell.internal',
+    'https://cell.example.com/',
+    'http://host.docker.internal:8787/agent',
+  ];
   for (const u of good) {
     assert.equal(run(image('claude'), goodEnv('claude', { MAUDE_AGENT_CELL_URL: u })).code, 0, u);
   }
@@ -305,14 +312,24 @@ test('the cell URL is an http(s) URL with no credentials, query or fragment', ()
 });
 
 test('the session id is a short opaque token', () => {
-  for (const v of ['', 'short', 'has space in it', 'a'.repeat(65), 'ok_id_12345\nx', 'semi;colon-id']) {
+  for (const v of [
+    '',
+    'short',
+    'has space in it',
+    'a'.repeat(65),
+    'ok_id_12345\nx',
+    'semi;colon-id',
+  ]) {
     const r = run(image('claude'), goodEnv('claude', { MAUDE_AGENT_SESSION: v }));
     assert.equal(r.code, 78, JSON.stringify(v));
   }
 });
 
 test('a value with a newline cannot smuggle a second variable past the name check', () => {
-  const r = run(image('claude'), goodEnv('claude', { MAUDE_AGENT_SESSION: 'sess_0123456789\nHUB_SECRET=x' }));
+  const r = run(
+    image('claude'),
+    goodEnv('claude', { MAUDE_AGENT_SESSION: 'sess_0123456789\nHUB_SECRET=x' })
+  );
   assert.equal(r.code, 78);
 });
 
@@ -344,7 +361,11 @@ function tree(provider = 'claude') {
   }
   if (provider === 'codex') {
     mk('opt/agent/node_modules/@agentclientprotocol/codex-acp/package.json', '{}');
-    mk('opt/agent/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex', 'bin', 0o555);
+    mk(
+      'opt/agent/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex',
+      'bin',
+      0o555
+    );
   }
   if (provider === 'gemini') mk('opt/agent/node_modules/@google/gemini-cli/package.json', '{}');
   for (const t of ['bwrap', 'socat', 'tini', 'git', 'node']) mk(`usr/bin/${t}`, '', 0o555);
@@ -367,7 +388,11 @@ test('the containment gate passes a clean tree (so its reds below mean something
 });
 
 const REDS = [
-  ['a browser directory', (t) => t.mk('opt/agent/node_modules/playwright-core/index.js'), /browser or renderer/],
+  [
+    'a browser directory',
+    (t) => t.mk('opt/agent/node_modules/playwright-core/index.js'),
+    /browser or renderer/,
+  ],
   ['a headless browser binary', (t) => t.mk('usr/bin/chromium', '', 0o555), /browser or renderer/],
   ['agent-browser', (t) => t.mk('usr/local/bin/agent-browser', '', 0o555), /browser or renderer/],
   ['cloudflared', (t) => t.mk('usr/local/bin/cloudflared', '', 0o555), /cloudflared/],
@@ -383,8 +408,16 @@ const REDS = [
     (t) => t.mk('opt/maude/bin/maude-agent', 'function deriveSecret(){}', 0o555),
     /secret vocabulary/,
   ],
-  ['HUB_SECRET in plugin text', (t) => t.mk('opt/maude/plugins/design/skill.md', 'set HUB_SECRET=1'), /secret vocabulary/],
-  ['a world-writable path under /opt', (t) => t.mk('opt/maude/plugins/design/hook.sh', '#!/bin/sh', 0o777), /writable/],
+  [
+    'HUB_SECRET in plugin text',
+    (t) => t.mk('opt/maude/plugins/design/skill.md', 'set HUB_SECRET=1'),
+    /secret vocabulary/,
+  ],
+  [
+    'a world-writable path under /opt',
+    (t) => t.mk('opt/maude/plugins/design/hook.sh', '#!/bin/sh', 0o777),
+    /writable/,
+  ],
 ];
 
 for (const [what, plant, want] of REDS) {
@@ -443,7 +476,12 @@ test('codex and gemini images pass only the runtime pointer (their adapters reso
     assert.equal(r.code, 0, r.err);
     const env = parseEnv(r.out);
     assert.equal(env.get('MAUDE_ACP_RUNTIME'), '/usr/local/bin/node');
-    for (const n of ['MAUDE_CLAUDE_BIN', 'MAUDE_ACP_ADAPTER_ENTRY', 'CODEX_PATH', 'GOOGLE_GEMINI_BASE_URL']) {
+    for (const n of [
+      'MAUDE_CLAUDE_BIN',
+      'MAUDE_ACP_ADAPTER_ENTRY',
+      'CODEX_PATH',
+      'GOOGLE_GEMINI_BASE_URL',
+    ]) {
       assert.equal(env.has(n), false, `${p}: ${n}`);
     }
   }
@@ -453,7 +491,9 @@ test('codex and gemini images pass only the runtime pointer (their adapters reso
 // base: every name the entrypoint forwards must be one the entry reads, because the entry refuses a
 // credential-shaped name and drops the rest. Skipped while the entry is not here.
 const AGENT_ENV_TS = join(ROOT, 'apps/studio/agent-mode/env.ts');
-test('every variable the entrypoint forwards is one the agent entry reads', { skip: !existsSync(AGENT_ENV_TS) }, async () => {
+test('every variable the entrypoint forwards is one the agent entry reads', {
+  skip: !existsSync(AGENT_ENV_TS),
+}, async () => {
   const { allowedEnvNames, readAgentEnv, PLACEHOLDER_KEY } = await import(AGENT_ENV_TS);
   assert.equal(PLACEHOLDER_KEY, PLACEHOLDER);
   for (const p of ['claude', 'codex', 'gemini']) {
@@ -461,7 +501,8 @@ test('every variable the entrypoint forwards is one the agent entry reads', { sk
     assert.equal(r.code, 0, r.err);
     const allowed = allowedEnvNames(p);
     const env = parseEnv(r.out);
-    for (const name of env.keys()) assert.ok(allowed.has(name), `${p}: the entry does not read ${name}`);
+    for (const name of env.keys())
+      assert.ok(allowed.has(name), `${p}: the entry does not read ${name}`);
     // And the entry accepts the environment the entrypoint hands it as a whole.
     const verdict = readAgentEnv(Object.fromEntries(env));
     assert.equal(verdict.ok, true, `${p}: ${verdict.message}`);
