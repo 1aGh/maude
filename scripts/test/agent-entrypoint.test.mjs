@@ -13,7 +13,15 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
@@ -327,6 +335,11 @@ function tree(provider = 'claude') {
     mk('opt/agent/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js', '//');
     mk('opt/agent/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude', 'bin', 0o555);
   }
+  if (provider === 'codex') {
+    mk('opt/agent/node_modules/@agentclientprotocol/codex-acp/package.json', '{}');
+    mk('opt/agent/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex', 'bin', 0o555);
+  }
+  if (provider === 'gemini') mk('opt/agent/node_modules/@google/gemini-cli/package.json', '{}');
   for (const t of ['bwrap', 'socat', 'tini', 'git', 'node']) mk(`usr/bin/${t}`, '', 0o555);
   return { root, mk };
 }
@@ -376,6 +389,55 @@ for (const [what, plant, want] of REDS) {
     assert.match(r.err, want);
   });
 }
+
+// Every name the gate greps for goes red, in the server binary and in the plugin text. A sentinel
+// nobody has seen fire is the sentinel that turns out to be misspelled (the check-cloud-binary.sh rule).
+const SENTINELS = /^SENTINELS="([^"]+)"$/m.exec(readFileSync(CONTAIN, 'utf8'))[1].split(' ');
+
+test('the sentinel list holds the names the plan calls for', () => {
+  for (const s of ['MAUDE_S3_SECRET_ACCESS_KEY', 'deriveSecret', 'HUB_SECRET']) {
+    assert.ok(SENTINELS.includes(s), s);
+  }
+});
+
+for (const s of SENTINELS) {
+  for (const [where, rel, mode] of [
+    ['the server binary', 'opt/maude/bin/maude-server', 0o555],
+    ['plugin text', 'opt/plugins/design/skill.md', 0o444],
+  ]) {
+    test(`the containment gate goes red on ${s} in ${where}`, () => {
+      const t = tree();
+      t.mk(rel, `before ${s}=1 after`, mode);
+      const r = gate(t.root);
+      assert.equal(r.code, 1, `the gate stayed green on ${s}`);
+      assert.match(r.err, new RegExp(s));
+    });
+  }
+}
+
+test('the containment gate passes clean codex and gemini trees, and goes red when their adapter is missing', () => {
+  for (const [provider, gone] of [
+    ['codex', 'opt/agent/node_modules/@openai'],
+    ['gemini', 'opt/agent/node_modules/@google'],
+  ]) {
+    const t = tree(provider);
+    const r = gate(t.root, provider);
+    assert.equal(r.code, 0, `${provider}: ${r.err}`);
+    rmSync(join(t.root, gone), { recursive: true, force: true });
+    const r2 = gate(t.root, provider);
+    assert.equal(r2.code, 1, `${provider} stayed green without its adapter`);
+    assert.match(r2.err, /adapter is not in this image/);
+  }
+});
+
+test('the codex image points the adapter at the vendor binary the lockfile installs', () => {
+  const r = run(image('codex'), goodEnv('codex'));
+  assert.equal(r.code, 0, r.err);
+  assert.match(
+    parseEnv(r.out).get('CODEX_PATH'),
+    /node_modules\/@openai\/codex-linux-(x64|arm64)\/vendor\/(x86_64|aarch64)-unknown-linux-musl\/bin\/codex$/
+  );
+});
 
 test('the containment gate goes red when the adapter is missing (an empty image proves nothing)', () => {
   const t = tree();

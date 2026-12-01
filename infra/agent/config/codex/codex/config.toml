@@ -1,0 +1,10 @@
+# System-level Codex config of the Maude agent sidecar: root-owned, read-only to the agent.
+# Update checks and analytics off. The model provider (the egress gate's base URL) is wired by
+# the agent mode through CODEX_HOME, not here (Task 3.1).
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false

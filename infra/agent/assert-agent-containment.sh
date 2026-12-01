@@ -125,8 +125,8 @@ if [ -n "$need_exec" ]; then
   if [ ! -x "$need_exec" ] && [ ! -x "$alt" ]; then missing="$missing ${need_exec#"$ROOT"/}"; fi
 fi
 if [ "$PROVIDER" = codex ]; then
-  c=$(find "$NM/@openai" -maxdepth 4 -type f -name codex -perm -u+x 2>/dev/null | head -1)
-  [ -n "$c" ] || missing="$missing node_modules/@openai/codex-linux-*/vendor/**/codex"
+  c=$(find "$NM/@openai" -maxdepth 6 -type f -name codex -perm -u+x 2>/dev/null | head -1)
+  [ -n "$c" ] || missing="$missing node_modules/@openai/codex-linux-*/vendor/*/bin/codex"
 fi
 if [ -n "$missing" ]; then
   bad "the $PROVIDER adapter is not in this image:$missing"

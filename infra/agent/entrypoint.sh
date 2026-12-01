@@ -106,14 +106,14 @@ HOME_DIR=$(mktemp -d /tmp/agent-home.XXXXXX)
 # The per-provider part of the image constants. The adapter finds the vendor's
 # own binary through the variable the catalog names (apps/studio/acp/agents/
 # catalog.ts `agentBinEnv`).
-case "$(uname -m)" in aarch64 | arm64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
+case "$(uname -m)" in aarch64 | arm64) ARCH=arm64; TRIPLE=aarch64-unknown-linux-musl ;; *) ARCH=x64; TRIPLE=x86_64-unknown-linux-musl ;; esac
 case "$BAKED" in
   claude)
     # The Anthropic base URL is the egress gate's plain-HTTP internal host
     # (B0: `anthropic.internal`); the gate adds the key. TLS never starts here.
     PROVIDER_ENV="ANTHROPIC_BASE_URL=http://anthropic.internal CLAUDE_CODE_EXECUTABLE=$HERE/node_modules/@anthropic-ai/claude-agent-sdk-linux-$ARCH/claude" ;;
   codex)
-    PROVIDER_ENV="CODEX_PATH=$HERE/node_modules/@openai/codex-linux-$ARCH/vendor/bin/codex" ;;
+    PROVIDER_ENV="CODEX_PATH=$HERE/node_modules/@openai/codex-linux-$ARCH/vendor/$TRIPLE/bin/codex" ;;
   gemini)
     PROVIDER_ENV="" ;;
 esac
