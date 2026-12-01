@@ -322,6 +322,109 @@ describe('codex launch policy', () => {
     // a home directly under / (root's /root): deny the home itself, never the disk root
     expect(userTrees({ platform: 'linux', home: '/root' })).toEqual(['/home', '/root']);
   });
+
+  // Codex builds the same profile with bubblewrap on Linux (the cloud agent sidecar). Measured on the
+  // codex 0.165 image: session creation failed with "bwrap: Can't create file at <work>/.agents: Is a
+  // directory" (Codex's own `:workspace` already keeps root `.agents`/`.codex` read-only) and then
+  // "Can't bind mount … on <work>/.config" (a `none` under a folder that does not exist).
+  describe('Linux (bubblewrap)', () => {
+    const WORK = '/tmp/agent-home.x/work';
+    const present = new Set([
+      '/',
+      '/tmp',
+      '/tmp/agent-home.x',
+      '/tmp/agent-home.x/.config',
+      WORK,
+      `${WORK}/.design`,
+    ]);
+    const linux = (exists?: (p: string) => boolean) => ({
+      platform: 'linux' as const,
+      home: '/tmp/agent-home.x',
+      exists,
+    });
+    const cloudCtx = (): PolicyCtx =>
+      ctx({
+        scopeRoot: WORK,
+        readRoots: [WORK],
+        writeRoots: [WORK],
+        designRoots: [`${WORK}/.design`],
+        credentialPaths: { dirs: ['/tmp/agent-home.x/.config/maude'], files: [] },
+      });
+    const lfs = (host: ReturnType<typeof linux>) =>
+      codexCfg(cloudCtx(), host).permissions.maude.filesystem;
+
+    test('root .agents / .codex are left to Codex; the design root keeps its own, and the globs stay', () => {
+      const fs = lfs(linux((p) => present.has(p)));
+      expect(fs[`${WORK}/.agents`]).toBeUndefined();
+      expect(fs[`${WORK}/.codex`]).toBeUndefined();
+      expect(fs[`${WORK}/.design/.agents`]).toBe('none');
+      expect(fs[`${WORK}/.design/.codex`]).toBe('none');
+      expect(fs[`${WORK}/.claude`]).toBe('none');
+      const globs = fs[':workspace_roots'] ?? {};
+      expect(globs['**/.agents']).toBe('none');
+      expect(globs['**/.codex/**']).toBe('none');
+    });
+
+    test('a none under a missing folder is dropped (it cannot be mounted over); under an existing one it stays', () => {
+      const fs = lfs(linux((p) => present.has(p)));
+      for (const missing of [
+        `${WORK}/.github/workflows`,
+        `${WORK}/.config/lefthook.yml`,
+        `${WORK}/.ai/workflows.config.json`,
+        `${WORK}/.design/.github/workflows`,
+        `${WORK}/.design/.ai/workflows.config.json`,
+      ]) {
+        expect([missing, fs[missing]]).toEqual([missing, undefined]);
+      }
+      // a missing FILE under an existing folder is still masked (bubblewrap makes the mount point)
+      expect(fs[`${WORK}/.mcp.json`]).toBe('none');
+      expect(fs[`${WORK}/.design/_state`]).toBe('none');
+      expect(fs[`${WORK}/.design/_server.json`]).toBe('none');
+      expect(fs['/tmp/agent-home.x/.config/maude']).toBe('none');
+      // the folders that hold people's files and the temp folders are still denied
+      expect(fs['/home']).toBe('none');
+      expect(fs['/tmp']).toBe('none');
+      expect(fs[WORK]).toBe('write');
+    });
+
+    test('a read root inside the write root is left out (bubblewrap would make it read-only); other reads stay', () => {
+      const host = linux((p) => present.has(p));
+      const fs = codexCfg(
+        ctx({
+          scopeRoot: WORK,
+          readRoots: [WORK, `${WORK}/.design`, '/opt/maude/plugins'],
+          writeRoots: [WORK],
+          designRoots: [`${WORK}/.design`],
+          credentialPaths: { dirs: [], files: [] },
+        }),
+        host
+      ).permissions.maude.filesystem;
+      expect(fs[`${WORK}/.design`]).toBeUndefined();
+      expect(fs[WORK]).toBe('write');
+      expect(fs['/opt/maude/plugins']).toBe('read');
+      // macOS keeps it (Seatbelt ignores a read inside a write root, measured F6b)
+      const mac = codexCfg(ctx(), MAC).permissions.maude.filesystem;
+      expect(mac['/Users/u/git/proj/.design']).toBe('read');
+    });
+
+    test('the same folder with a .github present keeps its workflows mask', () => {
+      const withGithub = new Set([...present, `${WORK}/.github`, `${WORK}/.config`]);
+      const fs = lfs(linux((p) => withGithub.has(p)));
+      expect(fs[`${WORK}/.github/workflows`]).toBe('none');
+      expect(fs[`${WORK}/.config/lefthook.yml`]).toBe('none');
+    });
+
+    test('without a probe nothing is filtered on Linux, and macOS is untouched either way', () => {
+      const all = lfs(linux());
+      expect(all[`${WORK}/.github/workflows`]).toBe('none');
+      expect(all[`${WORK}/.agents`]).toBeUndefined(); // the Codex-owned names go on Linux regardless
+      const mac = codexCfg(ctx(), { ...MAC, exists: () => false }).permissions.maude.filesystem;
+      expect(mac['/Users/u/git/proj/.agents']).toBe('none');
+      expect(mac['/Users/u/git/proj/.codex']).toBe('none');
+      expect(mac['/Users/u/git/proj/.github/workflows']).toBe('none');
+      expect(mac['/Users/u/git/proj/.ai/workflows.config.json']).toBe('none');
+    });
+  });
 });
 
 type OcPerm = Record<string, unknown>;

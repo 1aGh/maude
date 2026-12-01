@@ -25,7 +25,7 @@
 //
 // Pure: no file system, no process. The host (platform + home) is a parameter so tests stay exact.
 
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
@@ -44,6 +44,15 @@ export interface LaunchHost {
    * re-allowed. Omitted → only the fixed temp folders are denied.
    */
   tmpdir?: string;
+  /**
+   * Linux only (bubblewrap) — does this path exist right now? Codex builds the profile with bubblewrap
+   * there, which can only mask something it can mount over: a `none` entry whose PARENT folder is
+   * missing (`.github/workflows` in a project with no `.github`, `.config/lefthook.yml` with no
+   * `.config`) fails the whole session ("bwrap: Can't bind mount … No such file or directory").
+   * Omitted → nothing is filtered (the tests that pin the full profile, and macOS, where Seatbelt
+   * takes a path that does not exist yet).
+   */
+  exists?: (path: string) => boolean;
 }
 
 function realTmpdir(): string | undefined {
@@ -55,7 +64,12 @@ function realTmpdir(): string | undefined {
 }
 
 export function currentHost(): LaunchHost {
-  return { platform: process.platform, home: process.env.HOME || homedir(), tmpdir: realTmpdir() };
+  return {
+    platform: process.platform,
+    home: process.env.HOME || homedir(),
+    tmpdir: realTmpdir(),
+    exists: (p) => existsSync(p),
+  };
 }
 
 const DISK_ROOT = resolve(sep);
@@ -161,6 +175,16 @@ export const CODEX_PROTECTED_NAMES: readonly string[] = [
   ]),
 ];
 
+/**
+ * Names Codex's own `:workspace` already keeps READ-ONLY at each workspace root (measured, S1, and
+ * again on Linux: its bubblewrap profile mounts them itself). On macOS a Maude `none` on top of that is
+ * stricter (Seatbelt takes the most specific path); under bubblewrap the second mount fights the first
+ * (`bwrap: Can't create file at <root>/.agents: Is a directory`) and the session is never created. So
+ * on Linux the root-level entry is left to Codex; the nested globs (`**` + `/.agents`) and the design
+ * root's own `.agents`/`.codex` stay.
+ */
+export const CODEX_WORKSPACE_OWNED_NAMES: readonly string[] = ['.agents', '.codex'];
+
 /** Protected multi-segment paths, root-level only (write-scope.ts `PROTECTED_PREFIXES`). */
 export const CODEX_PROTECTED_PREFIXES: readonly string[] = [
   ...new Set([...PROTECTED_PREFIXES.map((p) => p.join(sep)), join('.ai', 'workflows.config.json')]),
@@ -259,7 +283,13 @@ export function codexFilesystem(
   const fs = new Map<string, FsAccess>();
   for (const t of userTrees(host)) fs.set(t, 'none');
   for (const t of systemDenies(host)) fs.set(t, 'none');
-  for (const r of reads) if (granted(r)) for (const p of spellings(r, host)) fs.set(p, 'read');
+  // Linux: a `read` inside a `write` root is honoured by bubblewrap (the folder is re-mounted read-only,
+  // and `.design` inside the scratch checkout would stop being writable); Seatbelt ignores it (measured,
+  // below). The write grant already lets Codex read it, so on Linux the entry is left out.
+  const insideWrite = (r: string) => host.platform === 'linux' && writes.some((w) => inside(r, w));
+  for (const r of reads) {
+    if (granted(r) && !insideWrite(r)) for (const p of spellings(r, host)) fs.set(p, 'read');
+  }
   for (const w of writes) if (granted(w)) for (const p of spellings(w, host)) fs.set(p, 'write');
   // Runtime state the agent does not own is `none`. Measured (F6b, codex 0.154/0.165/0.166): a
   // `read` entry inside a `write` root does NOT stop a write in Seatbelt, `none` does. The folders the
@@ -276,14 +306,27 @@ export function codexFilesystem(
   const deny = (path: string) => {
     for (const p of spellings(path, host)) if (fs.get(p) !== 'write') fs.set(p, 'none');
   };
+  // Linux: Codex protects `.agents` / `.codex` itself at each workspace root (see the constant).
+  const ownedByCodex = (path: string) =>
+    host.platform === 'linux' &&
+    CODEX_WORKSPACE_OWNED_NAMES.includes(basename(path)) &&
+    writes.includes(dirname(path));
   for (const f of runtimeStateFiles(ctx.designRoots, writes)) deny(f);
   const designInside = ctx.designRoots
     .map((d) => absPath(d, 'design root'))
     .filter((d) => writes.some((w) => inside(d, w)));
   for (const root of new Set([...writes, ...designInside])) {
-    for (const p of codexProtectedPaths(root)) deny(p);
+    for (const p of codexProtectedPaths(root)) if (!ownedByCodex(p)) deny(p);
   }
   for (const c of creds) fs.set(c, 'none');
+  // Linux: a `none` whose parent folder is missing cannot be mounted over (see `LaunchHost.exists`).
+  // The agent's scratch checkout only carries the design root back to the project, so a file it makes
+  // at such a path never leaves the container.
+  if (host.platform === 'linux' && host.exists) {
+    for (const [path, access] of [...fs]) {
+      if (access === 'none' && !host.exists(dirname(path))) fs.delete(path);
+    }
+  }
   return { ...Object.fromEntries(fs), ':workspace_roots': codexProtectedGlobs() };
 }
 
