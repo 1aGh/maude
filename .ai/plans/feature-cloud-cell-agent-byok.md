@@ -327,6 +327,7 @@ Execute in order. Each task is a self-contained slice.
 - **Risk**: auth
 - **Validate**: `scripts/v2-test-lane.sh -- bun test ./test/agent-relay.test.ts ./test/canvas-origin-parity.test.ts ./test/workspace-containment.test.ts`
 - **S1 adds**: `/_ws/agent` attaches only to the caller's own session and re-checks the role per frame (D-S9); a cell-side origin check that is not skipped in cells, with a test that runs in cell mode (A-S5); the bulk read route for the checkout (F5) applies the same file filter (D-N4).
+- **Done (2026-12-01, merge `d82ab47ae`, wiring `10cdcd8e0`).** Relay in `routes/agent-relay.ts` + `agent-relay/`, behind `MAUDE_AGENTS_ENABLED`. Minting, role re-read, revocation, confirm nonces and audit live in a hub loopback hop `apps/hub/src/agent-control.mjs` (`/_agent-control`, per-boot bearer), so the studio child holds no hub secret; `roleFor` reads the strongest live browser session in `tokens.db`; `setAgentVerifier` covers doors that call `verifyToken` directly. Cell-side origin check requires a present Origin on the socket and every POST. Owed: the relay cannot verify the ticket's project against `MAUDE_TENANT_ID` (apps/agent does); a clean stop waits 2 s for a writeback frame; session lifetime/idle ceilings are Task 2.6.
 
 #### Task 2.5: UPDATE the browser chat panel for a cell
 
