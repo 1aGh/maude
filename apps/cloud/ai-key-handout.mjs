@@ -50,6 +50,7 @@
 // it without either.
 
 import { postAllowed } from './account-pages.mjs';
+import { agentsEnabledFor, openSession, startRefusal, trackRefusal } from './agent-usage.mjs';
 import { aiKeysAvailable, decryptKeyVersioned, keyVersionFor, PROVIDERS } from './ai-keys.mjs';
 import { audit } from './db.mjs';
 import { topLevelPostGate } from './edge.mjs';
@@ -240,7 +241,7 @@ const refuse = (reason) => ({ ok: false, reason });
  * @returns `{ ok: true, key, provider, keyVersion, statusTtlSec }` once, or
  *   `{ ok: false, reason }`.
  */
-export async function redeemTicket(env, ticket, { now = Date.now() } = {}) {
+export async function redeemTicket(env, ticket, { now = Date.now(), ctx = null } = {}) {
   if (agentKilled(env)) return refuse('killed');
   const verdict = await verifyTicket(env, ticket, now);
   if (!verdict.ok) return refuse(verdict.reason);
@@ -264,6 +265,15 @@ export async function redeemTicket(env, ticket, { now = Date.now() } = {}) {
       row.session_id !== sessionId
     ) {
       return refuse('unknown');
+    }
+    // Task 2.6: the per-account switch, the bad-key limiter (A-N1) and the hidden fair-use cap, read
+    // BEFORE the burn so a refused start costs the person nothing but the wait. The reason is a fixed
+    // word; the cap answers the outage word on purpose, never a quota.
+    const blocked = await startRefusal(env, accountId, { now, ctx });
+    if (blocked) {
+      trackRefusal(env, ctx, { accountId, projectId, kind: blocked.kind });
+      await auditRefusal(env, { accountId, projectId, provider, reason: blocked.kind, now });
+      return refuse(blocked.reason);
     }
     // Burn it FIRST, by one conditional UPDATE: of two concurrent redemptions
     // exactly one changes a row. Everything after this is on a spent ticket, so
@@ -298,6 +308,8 @@ export async function redeemTicket(env, ticket, { now = Date.now() } = {}) {
       },
       { now }
     );
+    // The hour counter opens with the session (Task 2.6); if it cannot, no key leaves.
+    await openSession(env, { sessionId, accountId, projectId, provider }, { now });
     return {
       ok: true,
       key: found.key,
@@ -337,6 +349,7 @@ async function auditRefusal(env, { accountId, projectId, provider, reason, now }
  *   removed  — the account has no key for the provider any more
  *   revoked  — `project` was given and the account is no longer a Can-edit member
  *   killed   — the kill switch is thrown
+ *   disabled — the account's own `agentsEnabled` switch is off (Task 2.6)
  *
  * Anything else the gate receives (`unavailable`, an exception) is treated as
  * "stop" by the gate; this function never answers `active` by default.
@@ -351,6 +364,8 @@ export async function keyStatus(
     if (typeof account !== 'string' || !PROVIDERS.includes(provider)) {
       return { status: 'unavailable' };
     }
+    // The per-account switch ends a live session within the gate's re-check, like a replaced key.
+    if (!(await agentsEnabledFor(env, account))) return { status: 'disabled' };
     if (project !== undefined && !(await canEditProject(env, account, project, { now }))) {
       return { status: 'revoked' };
     }
@@ -388,7 +403,7 @@ const { WorkerEntrypoint } =
 export class AiKeyHandout extends WorkerEntrypoint {
   /** Ticket in; `{ ok, key, provider, keyVersion, statusTtlSec }` or `{ ok:false, reason }` out. */
   async redeem(ticket) {
-    return redeemTicket(this.env, ticket);
+    return redeemTicket(this.env, ticket, { ctx: this.ctx });
   }
 
   /** `{ account, provider, keyVersion, project? }` in; `{ status }` out. */
@@ -446,6 +461,15 @@ export async function handleSessionTicket(request, env, { account, now = Date.no
     return reply({ error: 'no-access' }, 403);
   }
   if (!(await keyVersionFor(env, account.id, provider))) return reply({ error: 'no-key' }, 409);
+  // Task 2.6: per-account switch, bad-key limiter (A-N1), hidden fair-use cap. After the access and
+  // key checks, so none of it reveals anything to someone who is not a member with a key.
+  const blocked = await startRefusal(env, account.id, { now });
+  if (blocked) {
+    trackRefusal(env, null, { accountId: account.id, projectId, kind: blocked.kind });
+    if (blocked.reason === 'disabled') return reply({ error: 'disabled' }, 403);
+    if (blocked.reason === 'rate-limited') return reply({ error: 'rate-limited' }, 429);
+    return reply({ error: 'unavailable' }, 503);
+  }
   if (!(await spendBudget(env, `ai-ticket:${account.id}`, RATE.ticket, now))) {
     return reply({ error: 'rate-limited' }, 429);
   }

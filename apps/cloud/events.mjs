@@ -32,6 +32,29 @@ const ACCOUNT_ID = /^acct_[A-Za-z0-9_-]{1,64}$/;
 const PROJECT_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
+ * Why an agent session ended, as the closed set an `agent_session` event may carry.
+ * `agent-usage.mjs` maps whatever the agent Worker reports onto one of these (else `other`).
+ */
+export const AGENT_OUTCOMES = [
+  'stopped',
+  'idle',
+  'lifetime',
+  'turn-timeout',
+  'killed',
+  'key-rejected',
+  'key-replaced',
+  'key-removed',
+  'key-revoked',
+  'key-killed',
+  'key-disabled',
+  'key-unavailable',
+  'session-lost',
+  'container-stopped',
+  'container-unavailable',
+  'other',
+];
+
+/**
  * Every event this platform may emit.
  *
  * `props` are enum-constrained strings that become blobs; `doubles` are named
@@ -93,6 +116,16 @@ export const EVENTS = {
     ],
   },
   tenant_wake: { props: {}, doubles: ['coldStartMs'] },
+
+  // ---- the cloud agent's ceilings (feature-cloud-cell-agent-byok 2.6). COUNTS ONLY:
+  //      sessions, seconds, turns and refusals by reason. No key, prompt, path or file
+  //      name has a way in, because every property is a closed set. agent-usage.mjs emits them.
+  agent_session: {
+    props: { provider: ['anthropic', 'openai', 'gemini'], outcome: AGENT_OUTCOMES },
+    doubles: ['seconds', 'turns', 'rateRefused', 'tokenRefused', 'tokensEst'],
+  },
+  agent_refused: { props: { reason: ['disabled', 'fair-use', 'bad-key'] } },
+  agent_fair_use_cap: { props: {} },
 };
 
 /**
