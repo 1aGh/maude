@@ -22,6 +22,7 @@
 // project, for people who actually have access. A surface that stays
 // half-alive is worse than one that never shipped.
 
+import { AGENT_HOST, agentOutbound } from './agent-outbound.mjs';
 import {
   canvasInnerRequest,
   canvasOriginTenant,
@@ -59,13 +60,28 @@ export { MaudeCell, ProjectStore };
  * project itself lives in R2 and in the container's disk, neither of which a
  * DO migration touches.
  */
-export class MaudeCellB extends MaudeCell {}
+export class MaudeCellB extends MaudeCell {
+  /**
+   * RPC from this cell's own `agent.internal` outbound route (`agentOutbound`): WHO this cell is.
+   * The tenant the cell was routed for, never anything the container says. Not on `MaudeCell` so
+   * the cell runtime file is untouched; the id the caller holds is the runtime's `containerId`.
+   */
+  async agentIdentity() {
+    const tenant = this.tenantId ?? (await this.ctx.storage.get('tenantId'));
+    return { tenant: isValidTenantId(tenant) ? tenant : null };
+  }
+}
 
 // Accepted revisions (DDR-241): the hub in the container reaches its durable
 // store at `http://project-store.internal/`. Registered on the class the
 // instances actually are — the registry is keyed by class NAME, so a handler
 // on MaudeCell alone would never match a MaudeCellB container.
-MaudeCellB.outboundByHost = { [PROJECT_STORE_HOST]: projectStoreOutbound };
+MaudeCellB.outboundByHost = {
+  [PROJECT_STORE_HOST]: projectStoreOutbound,
+  // The cloud agent (Task 2.2): the relay in this container reaches the `apps/agent` Worker as
+  // `http://agent.internal/…`. The project it acts for is THIS cell's, set by the handler.
+  [AGENT_HOST]: agentOutbound,
+};
 
 export default {
   async fetch(request, env) {

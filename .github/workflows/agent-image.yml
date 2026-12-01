@@ -17,11 +17,10 @@ name: Publish agent images
 # asserts that of every public workflow. The deploy of the sidecar belongs to the private
 # 1aGh/maude-deploy, by digest, as for the render image.
 #
-# WHAT THIS FILE DELIBERATELY DOES NOT DO YET. render-image.yml reads the image tag out of
-# apps/render/wrangler.toml and refuses a release whose declared tag differs. There is no
-# agent wrangler.toml until Task 2.2, so there is nothing to read and no tag joins the version
-# lockstep (bump-version.sh / check-version-parity.sh) yet. Task 2.2 adds both together: the
-# `image =` line, its bump + parity check, and the "declared image must BE the release" step here.
+# THE TAG IN apps/agent/wrangler.toml IS THE INSTRUCTION (Task 2.2). Each provider's
+# `image = ".../maude-agent-<provider>:vX.Y.Z"` line there is what the deploy repo rolls, so on a
+# release tag the gate job refuses a release whose declared tag differs (the same step render-image.yml
+# has). scripts/bump-version.sh writes the three lines and scripts/check-version-parity.sh asserts them.
 #
 # The image runs the compiled agent entry (apps/studio/agent-main.ts, Task 2.3), built inside the image
 # from the committed bun.lock. The gate job refuses the image if that binary carries the cell's secret
@@ -66,6 +65,24 @@ jobs:
         with:
           # The gate job runs image code. It keeps no credential on disk.
           persist-credentials: false
+
+      - name: On a release tag, the declared image must BE the release
+        # apps/agent/wrangler.toml names the image the deploy repo rolls. A release whose declared
+        # tag is not the release would build one thing and deploy another (or nothing).
+        if: github.ref_type == 'tag'
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          IMAGE=$(grep -m1 "^image = .*/maude-agent-${PROVIDER}:" apps/agent/wrangler.toml | sed 's/.*"\(.*\)".*/\1/')
+          if [ -z "$IMAGE" ]; then
+            echo "::error::no maude-agent-${PROVIDER} image line in apps/agent/wrangler.toml"
+            exit 1
+          fi
+          case "$IMAGE" in
+            *:"$TAG") echo "agent ${PROVIDER} tag matches release $TAG" ;;
+            *) echo "::error::apps/agent/wrangler.toml declares '$IMAGE' but the release is '$TAG', run scripts/bump-version.sh and re-tag"; exit 1 ;;
+          esac
 
       - name: The entrypoint allow-list and the containment assertion, as test cases
         run: node --test scripts/test/agent-entrypoint.test.mjs

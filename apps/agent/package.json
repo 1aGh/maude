@@ -2,8 +2,12 @@
   "name": "@maude/agent",
   "private": true,
   "type": "module",
-  "description": "Maude Cloud agent sidecar host: the egress gate every agent request leaves through.",
+  "description": "Maude Cloud agent: the Worker that hosts one sidecar container per person-session, and the egress gate every agent request leaves through.",
   "scripts": {
-    "test": "node --test --test-force-exit test/*.test.mjs"
+    "test": "node --test --test-force-exit test/*.test.mjs",
+    "deploy:dry-run": "wrangler deploy --dry-run --outdir .wrangler-dry-run"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "^0.3.7"
   }
 }

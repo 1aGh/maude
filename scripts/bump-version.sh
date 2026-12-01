@@ -212,8 +212,9 @@ fi
 # `promote` (the stable X.Y.Z) rewrites them as usual.
 WRANGLER_TOML_PATH="$ROOT/apps/cells/wrangler.toml"
 RENDER_TOML_PATH="$ROOT/apps/render/wrangler.toml"
+AGENT_TOML_PATH="$ROOT/apps/agent/wrangler.toml"
 if [ "$IS_RC" = 1 ]; then
-  echo "[bump] release candidate: apps/{cells,render}/wrangler.toml keep their stable image tags (an rc never rolls the fleet)"
+  echo "[bump] release candidate: apps/{cells,render,agent}/wrangler.toml keep their stable image tags (an rc never rolls the fleet)"
 fi
 if [ "$IS_RC" = 0 ] && [ -f "$WRANGLER_TOML_PATH" ]; then
   NEW="$NEW" node -e "
@@ -243,6 +244,23 @@ if [ "$IS_RC" = 0 ] && [ -f "$RENDER_TOML_PATH" ]; then
     fs.writeFileSync(p, out);
   "
   echo "[bump] apps/render/wrangler.toml → maude-render:v${NEW}"
+fi
+
+# Same contract for the cloud agent (DDR-253, Task 2.2): the three maude-agent-<provider> tags in
+# apps/agent/wrangler.toml are the rollout instruction agent-image.yml checks and the deploy repo reads.
+if [ "$IS_RC" = 0 ] && [ -f "$AGENT_TOML_PATH" ]; then
+  NEW="$NEW" node -e "
+    const fs = require('fs');
+    const p = '$AGENT_TOML_PATH';
+    const s = fs.readFileSync(p, 'utf8');
+    const out = s.replace(/(\\/maude-agent-(?:claude|codex|gemini):)v[0-9A-Za-z.-]+\"/g, '\$1v' + process.env.NEW + '\"');
+    const want = (s.match(/\\/maude-agent-(?:claude|codex|gemini):v/g) || []).length;
+    if (want !== 3) {
+      console.error('[bump] WARNING: expected 3 maude-agent image tags in apps/agent/wrangler.toml, found ' + want);
+    }
+    fs.writeFileSync(p, out);
+  "
+  echo "[bump] apps/agent/wrangler.toml → maude-agent-{claude,codex,gemini}:v${NEW}"
 fi
 
 # Stamp any pending What's New entries (version:null) with the new version + date.

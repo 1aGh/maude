@@ -1,0 +1,126 @@
+# maude-agent: the cloud agent's own Worker (plan feature-cloud-cell-agent-byok, Task 2.2; DDR-253 §1).
+#
+# A FOURTH Worker, beside the control plane (apps/cloud), the tenant data plane (apps/cells) and the
+# render service (apps/render), for the same reasons those are separate: a different trust surface
+# (this one holds a person's provider key in memory and runs model-driven code in a container) and an
+# independent deploy lane, so an agent image rollout can never move a tenant's workspace and a cell
+# rollout can never move an agent. B0 measured the standalone Worker (spikes/agent-sidecar/cf).
+#
+# NOBODY CALLS THIS FROM THE INTERNET. The only caller is the cells Worker over its `AGENT` service
+# binding (router.mjs says how a binding call is told from a public one). There are no routes and no
+# custom domain on purpose.
+#
+# THE TAGS IN THIS FILE ARE THE ROLLOUT INSTRUCTION, same contract as apps/cells and apps/render:
+# `agent-image.yml` builds maude-agent-<provider>:<tag> to ghcr (stable release tags only) and the
+# agent lane of 1aGh/maude-deploy deploys it BY DIGEST. Pushing new bytes under an unchanged tag
+# deploys nobody (`no changes`). Bump the tag: scripts/bump-version.sh writes all three at release
+# time and scripts/check-version-parity.sh asserts them. A release candidate leaves them alone.
+
+name = "maude-agent"
+main = "worker.mjs"
+compatibility_date = "2026-07-01"
+preview_urls = false
+# workers.dev stays ON for the same reason as the cells and render Workers: a Worker with no
+# deployable target uploads a version but never DEPLOYS one, and a container image rollout attaches
+# to a deployment. It is NOT a way in: `/sessions/*` answers 404 to anything that is not a service-
+# binding call carrying the shared secret and the internal host (router.mjs `isBindingCall`).
+workers_dev = true
+
+# ---------------------------------------------------------------------------------------------------
+# THE CEILING. One container CLASS per provider image (the sidecar images are one per provider, so
+# Claude never pays for Codex's 467 MB), each with its OWN max_instances. A container bills while it
+# RUNS; a session ends (and the container is destroyed) after 10 min idle or 4 h, whichever is first.
+#
+# WHAT ONE INSTANCE COSTS. `standard-1` is 1/2 vCPU, 4 GiB memory, 8 GB disk. Same list-price
+# arithmetic as apps/cells/wrangler.toml, not a measurement (B0 found no invoice line for a stopped
+# container, so "$0 when stopped" rests on the published pricing):
+#
+#   cpu     0.5 vCPU × $0.000020 /vCPU-s  = $0.0000100 /s
+#   memory  4 GiB    × $0.0000025 /GiB-s  = $0.0000100 /s
+#   disk    8 GB     × $0.00000007 /GB-s  = $0.0000006 /s
+#                                          ≈ $0.074 /hour per running session
+#
+# So a session-hour is ~7 cents, and the hidden fair-use cap of ~200 sidecar-hours per person per
+# month (DDR-253) is ~$15 of our cost at the very most, before the person's own key pays for the model.
+#
+# WHY 2 PER CLASS. The owner's number is 2 (initially). Three classes make the worst case SIX
+# concurrent sessions, about $0.44/hour or ~$320/month if all six were pinned awake around the clock,
+# which the idle and lifetime ceilings make impossible for long. Raising any ceiling is a billing
+# decision first, never a debugging step (the cells' 2026-08-03 incident: raising it to 12 scaled to 7
+# instances in seconds). A start past the ceiling answers 503 `container-unavailable`; the person
+# retries.
+# ---------------------------------------------------------------------------------------------------
+
+[[containers]]
+class_name = "AgentClaude"
+# Written by scripts/bump-version.sh; asserted against the release tag in CI (agent-image.yml).
+image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-claude:v2.4.12"
+max_instances = 2
+instance_type = "standard-1"
+
+[[containers]]
+class_name = "AgentCodex"
+image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-codex:v2.4.12"
+max_instances = 2
+instance_type = "standard-1"
+
+[[containers]]
+class_name = "AgentGemini"
+image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-gemini:v2.4.12"
+max_instances = 2
+instance_type = "standard-1"
+
+# One object per person-session in a container class (id = `project:sessionId`), and a tiny index
+# object that remembers which class owns a session id (agent-index.mjs).
+[[durable_objects.bindings]]
+name = "AGENT_CLAUDE"
+class_name = "AgentClaude"
+
+[[durable_objects.bindings]]
+name = "AGENT_CODEX"
+class_name = "AgentCodex"
+
+[[durable_objects.bindings]]
+name = "AGENT_GEMINI"
+class_name = "AgentGemini"
+
+[[durable_objects.bindings]]
+name = "AGENT_INDEX"
+class_name = "AgentIndex"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AgentClaude", "AgentCodex", "AgentGemini", "AgentIndex"]
+
+# The control plane's key handout: an RPC entrypoint (`redeem`, `keyStatus`), never a URL
+# (apps/cloud/ai-key-handout.mjs). Binding it is a deploy-token power, not a runtime check.
+[[services]]
+binding = "AI_KEY_HANDOUT"
+service = "maude-cloud"
+entrypoint = "AiKeyHandout"
+
+# The way back to a project's cell: the gate's cell-bound requests go to
+# `https://<project>.<CELL_ZONE>/…` through the cells Worker (which resolves the tenant from the
+# hostname), carrying the session's agent token. The agent token is checked by the cell's hub, not here.
+# CIRCULAR WITH apps/cells (`AGENT`): deploy THIS Worker first (maude-cells already exists), then cells.
+[[services]]
+binding = "CELLS"
+service = "maude-cells"
+
+[vars]
+# The zone whose subdomains are projects, as in apps/cells/wrangler.toml. A public name.
+CELL_ZONE = "cloud.maude.sh"
+
+# Secrets (wrangler secret put):
+#   AGENT_BINDING_SECRET   >= 32 chars. What the cells Worker presents (x-maude-agent-binding) to prove
+#                          a call came through its service binding. The SAME value is a secret of
+#                          maude-cells. Never derived from another secret, never given to a container.
+#   AGENT_KILL             `1`/`true` refuses every start and ends every live session. Unset = off.
+#                          Setting it is a new deployment, which also evicts every session object (a
+#                          session's key lives only in its object's memory, so an evicted session is
+#                          over and a new one needs a new ticket). Pair it with the control plane's
+#                          AI_AGENT_KILL (runbook: .ai/runbooks/cloud-agent-key-leak.md).
+
+[observability]
+enabled = true
+head_sampling_rate = 1

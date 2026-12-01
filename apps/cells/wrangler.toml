@@ -123,6 +123,17 @@ new_sqlite_classes = ["ProjectStore"]
 # credentials are minted per tenant by the control plane (A-1) and used INSIDE
 # the container, which is the only place they belong.
 
+# The cloud agent (plan feature-cloud-cell-agent-byok, Task 2.2): `apps/agent` is its own Worker, and a
+# cell container reaches it ONLY as `http://agent.internal/…`, intercepted by this Worker
+# (agent-outbound.mjs) and forwarded over this binding with the project taken from the cell's own
+# identity. Needs the secret AGENT_BINDING_SECRET below (the agent Worker refuses a call without it).
+# DEPLOY ORDER: `maude-agent` must exist before this config deploys (a binding to a missing Worker
+# fails the deploy), and maude-agent binds `maude-cells` back, which already exists. So: agent first,
+# then cells. Until maude-agent is deployed, DO NOT roll this config to the fleet.
+[[services]]
+binding = "AGENT"
+service = "maude-agent"
+
 [vars]
 # The zone whose subdomains are projects: `<tenant>.cloud.maude.sh`.
 CELL_ZONE = "cloud.maude.sh"
@@ -183,6 +194,10 @@ MAUDE_RENDER_URL = "https://render.cloud.maude.sh"
 #   MAUDE_RENDER_SECRET         ingress bearer for the maude-render service
 #                               (DDR-230). Shared with apps/render's Worker;
 #                               NEVER derived from CELL_SECRET_MASTER.
+#   AGENT_BINDING_SECRET        >= 32 chars; what agent-outbound.mjs presents to apps/agent to prove a
+#                               call came through the AGENT binding (the SAME value is a secret of
+#                               maude-agent). Read from this Worker's env only: cellEnv never projects
+#                               it into a container.
 #
 # Cloud Phase 25 A-1: the bucket-wide R2 key no longer belongs here. Cells
 # mint per-tenant TEMPORARY credentials from the control plane at container
