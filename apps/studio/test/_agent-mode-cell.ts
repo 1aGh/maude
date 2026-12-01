@@ -44,7 +44,14 @@ export function fakeCell(init: FakeCellInit = {}) {
       blobs.set(sha(body), body);
       lanes[lane] = { hash: sha(body) };
     }
-    return { doc: d.doc, entry: `n_${d.doc}`, generation: d.generation ?? 1, path: d.path, retired: false, lanes };
+    return {
+      doc: d.doc,
+      entry: `n_${d.doc}`,
+      generation: d.generation ?? 1,
+      path: d.path,
+      retired: false,
+      lanes,
+    };
   });
   const files = new Map<string, Uint8Array>();
   for (const [rel, v] of Object.entries(init.files ?? {})) {
@@ -66,11 +73,18 @@ export function fakeCell(init: FakeCellInit = {}) {
     const url = new URL(input);
     const method = String(initReq.method ?? 'GET').toUpperCase();
     const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries((initReq.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v;
-    seen.push({ method, path: url.pathname, headers, body: (initReq.body as string | Uint8Array | null) ?? null });
+    for (const [k, v] of Object.entries((initReq.headers ?? {}) as Record<string, string>))
+      headers[k.toLowerCase()] = v;
+    seen.push({
+      method,
+      path: url.pathname,
+      headers,
+      body: (initReq.body as string | Uint8Array | null) ?? null,
+    });
     if (headers.authorization) throw new Error('the sidecar sent an Authorization header');
     if (initReq.redirect !== 'manual') throw new Error('the sidecar must not follow redirects');
-    if (!matchAgentRoute(method, url.pathname)) return json(403, { error: `agent route not allowed: ${method} ${url.pathname}` });
+    if (!matchAgentRoute(method, url.pathname))
+      return json(403, { error: `agent route not allowed: ${method} ${url.pathname}` });
 
     if (url.pathname === '/api/files') {
       const list = [...files.entries()].map(([path, bytes]) => ({
@@ -84,15 +98,28 @@ export function fakeCell(init: FakeCellInit = {}) {
     if (url.pathname.startsWith('/_project-file/')) {
       const rel = decodeURIComponent(url.pathname.slice('/_project-file/'.length));
       const b = files.get(rel);
-      return b ? new Response(b, { status: 200 }) : new Response('not found', { status: 404 });
+      return b
+        ? new Response(b as unknown as BodyInit, { status: 200 })
+        : new Response('not found', { status: 404 });
     }
-    if (url.pathname === '/api/project-config') return json(200, { name: 'Test project', canvasGroups: [] });
+    if (url.pathname === '/api/project-config')
+      return json(200, { name: 'Test project', canvasGroups: [] });
     if (url.pathname === '/api/projects/current/v1/bootstrap')
-      return json(200, { protocol: 1, projectId, epoch, revision: 3, formatVersion: 2, docs, dirs: [] });
+      return json(200, {
+        protocol: 1,
+        projectId,
+        epoch,
+        revision: 3,
+        formatVersion: 2,
+        docs,
+        dirs: [],
+      });
     const blob = /\/v1\/blobs\/([0-9a-f]{64})$/.exec(url.pathname);
     if (blob) {
       const body = blobs.get(blob[1] as string);
-      return body === undefined ? json(404, { code: 'absent' }) : json(200, { hash: blob[1], body });
+      return body === undefined
+        ? json(404, { code: 'absent' })
+        : json(200, { hash: blob[1], body });
     }
     if (url.pathname === '/api/projects/current/v1/proposals' && method === 'POST') {
       const env = JSON.parse(String(initReq.body));
@@ -113,7 +140,11 @@ export function fakeCell(init: FakeCellInit = {}) {
         return json(200, { seq: 9, sha256: sha(bytes) });
       }
       if (method === 'DELETE') {
-        deletes.push({ rel, expect: headers['x-maude-expect-hash'] ?? '', confirm: headers['x-maude-confirm'] });
+        deletes.push({
+          rel,
+          expect: headers['x-maude-expect-hash'] ?? '',
+          confirm: headers['x-maude-confirm'],
+        });
         if (!headers['x-maude-confirm']) return json(403, { error: 'confirmation required' });
         files.delete(rel);
         return json(200, { ok: true });

@@ -17,21 +17,20 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-
-import { AcpBridge, type AcpBridgeOptions } from '../acp/bridge.ts';
+import type { AgentDescriptor } from '../acp/agents/descriptor.ts';
 import { buildStudioBrief } from '../acp/bootstrap-brief.ts';
-import { type AgentDescriptor } from '../acp/agents/descriptor.ts';
+import { AcpBridge, type AcpBridgeOptions } from '../acp/bridge.ts';
+import type { AiMay } from '../acp/may-scope.ts';
 import { createBridgeGate } from '../acp/policy/bridge-gate.ts';
-import { type AiMay } from '../acp/may-scope.ts';
+import type { CellClient } from './cell-client.ts';
 import {
-  type CheckoutState,
-  type HydrateReport,
   applyConfirmedDelete,
   applyWriteback,
+  type CheckoutState,
+  type HydrateReport,
   hydrateCheckout,
   planWriteback,
 } from './checkout.ts';
-import type { CellClient } from './cell-client.ts';
 import type { AgentEnvConfig } from './env.ts';
 import type { SessionLayout } from './provider.ts';
 
@@ -43,9 +42,9 @@ export type Frame = { t: string; [k: string]: unknown };
 
 /** What the brief tells the agent about THIS surface — appended to the studio brief. */
 export const CLOUD_BRIEF_ADDENDUM = [
-  'This is a cloud session: you work on a scratch copy of the project, and your changes go back to the project when your turn ends, as one edit the project\'s people can undo.',
+  "This is a cloud session: you work on a scratch copy of the project, and your changes go back to the project when your turn ends, as one edit the project's people can undo.",
   'There is no studio window, browser or dev server here, so `maude design open`, `screenshot`, `smoke`, `history`, `trash`, `comments` and the other window verbs answer "desktop only". Make a new canvas by writing its file; do not call `POST /_api/canvas`.',
-  'Never delete a canvas or a file unless the person asked: a deletion waits for their confirmation. You can change canvases and add images, audio and video; code modules and project settings are the owner\'s.',
+  "Never delete a canvas or a file unless the person asked: a deletion waits for their confirmation. You can change canvases and add images, audio and video; code modules and project settings are the owner's.",
 ].join(' ');
 
 export interface AgentSessionDeps {
@@ -116,7 +115,14 @@ export function createAgentSession(deps: AgentSessionDeps) {
             agentBin: deps.agentBin,
             permissionGate: createBridgeGate(descriptor),
             onPolicyViolation: (reason: string) => {
-              emit({ t: 'error', code: 'agent-policy-violated', chat: chatId, reason, message: 'The agent did something its policy does not allow, so the session was stopped.' });
+              emit({
+                t: 'error',
+                code: 'agent-policy-violated',
+                chat: chatId,
+                reason,
+                message:
+                  'The agent did something its policy does not allow, so the session was stopped.',
+              });
               void b.stop();
             },
             onNote: (note: { kind: string; message: string }) =>
@@ -180,24 +186,45 @@ export function createAgentSession(deps: AgentSessionDeps) {
   }
 
   async function runTurn(frame: Frame) {
-    if (turnActive) return emit({ t: 'error', code: 'busy', chat: chatId, message: 'The agent is still working on the last message.' });
+    if (turnActive)
+      return emit({
+        t: 'error',
+        code: 'busy',
+        chat: chatId,
+        message: 'The agent is still working on the last message.',
+      });
     const text = typeof frame.text === 'string' ? frame.text : '';
     if (!text) return;
     turnActive = true;
     try {
       await checkout;
       if (status.state === 'failed')
-        return emit({ t: 'error', code: 'checkout-failed', chat: chatId, message: `The project could not be copied for the agent: ${status.error}` });
+        return emit({
+          t: 'error',
+          code: 'checkout-failed',
+          chat: chatId,
+          message: `The project could not be copied for the agent: ${status.error}`,
+        });
       const b = ensureBridge();
-      const str = (k: string) => (typeof frame[k] === 'string' && frame[k] ? (frame[k] as string) : null);
+      const str = (k: string) =>
+        typeof frame[k] === 'string' && frame[k] ? (frame[k] as string) : null;
       b.setConfig(str('model'), str('effort'), str('mode'));
       const { stopReason, refusal } = await b.prompt(text, chatId);
       emit({ t: 'connected', sessionId: b.sessionId });
       if (stopReason === 'end_turn') await writeBack();
       else emit({ t: 'writeback', deferred: true, stopReason, outcomes: [], held: [] });
-      emit(refusal ? { t: 'turn-end', stopReason, reason: 'refused', notice: refusal } : { t: 'turn-end', stopReason });
+      emit(
+        refusal
+          ? { t: 'turn-end', stopReason, reason: 'refused', notice: refusal }
+          : { t: 'turn-end', stopReason }
+      );
     } catch (err) {
-      emit({ t: 'error', chat: chatId, message: err instanceof Error ? err.message : String(err), agent: bridge?.agentAttribution ?? undefined });
+      emit({
+        t: 'error',
+        chat: chatId,
+        message: err instanceof Error ? err.message : String(err),
+        agent: bridge?.agentAttribution ?? undefined,
+      });
       emit({ t: 'turn-end', stopReason: 'error' });
     } finally {
       turnActive = false;
@@ -215,7 +242,8 @@ export function createAgentSession(deps: AgentSessionDeps) {
       if (seq <= from) continue;
       try {
         const entry = JSON.parse(line) as { role?: string; update?: unknown };
-        if (entry.role === 'agent' && entry.update) out.push({ t: 'update', update: entry.update, seq });
+        if (entry.role === 'agent' && entry.update)
+          out.push({ t: 'update', update: entry.update, seq });
       } catch {
         /* a torn last line */
       }
@@ -252,7 +280,16 @@ export function createAgentSession(deps: AgentSessionDeps) {
         case 'attach': {
           const from = typeof frame.seq === 'number' && frame.seq >= 0 ? Math.floor(frame.seq) : 0;
           for (const f of replayAfter(from)) emit(f);
-          emit({ t: 'attached', chat: chatId, running: turnActive, agent: bridge?.agentInfo ?? { id: descriptor.id, label: descriptor.label, vendor: descriptor.vendor } });
+          emit({
+            t: 'attached',
+            chat: chatId,
+            running: turnActive,
+            agent: bridge?.agentInfo ?? {
+              id: descriptor.id,
+              label: descriptor.label,
+              vendor: descriptor.vendor,
+            },
+          });
           if (bridge) emit({ t: 'background', tasks: bridge.backgroundTasks });
           return;
         }
@@ -260,31 +297,43 @@ export function createAgentSession(deps: AgentSessionDeps) {
           return void runTurn(frame);
         case 'warm':
           await checkout;
-          if (status.state === 'ready') await ensureBridge().warmUp(chatId).catch(() => {});
+          if (status.state === 'ready')
+            await ensureBridge()
+              .warmUp(chatId)
+              .catch(() => {});
           return;
         case 'cancel':
           return void bridge?.cancel();
         case 'set-mode':
-          if (typeof frame.modeId === 'string' && frame.modeId) await bridge?.setMode(chatId, frame.modeId).catch((e) => emit({ t: 'error', chat: chatId, message: String(e?.message ?? e) }));
+          if (typeof frame.modeId === 'string' && frame.modeId)
+            await bridge
+              ?.setMode(chatId, frame.modeId)
+              .catch((e) => emit({ t: 'error', chat: chatId, message: String(e?.message ?? e) }));
           return;
         case 'set-config':
           if (typeof frame.configId === 'string' && typeof frame.value === 'string')
-            await bridge?.setConfigOption(chatId, frame.configId, frame.value).catch((e) => emit({ t: 'error', chat: chatId, message: String(e?.message ?? e) }));
+            await bridge
+              ?.setConfigOption(chatId, frame.configId, frame.value)
+              .catch((e) => emit({ t: 'error', chat: chatId, message: String(e?.message ?? e) }));
           return;
         case 'permission-response':
           if (typeof frame.id === 'string' && frame.id)
-            bridge?.resolvePermission(frame.id, typeof frame.decision === 'string' && frame.decision ? frame.decision : 'cancelled');
+            bridge?.resolvePermission(
+              frame.id,
+              typeof frame.decision === 'string' && frame.decision ? frame.decision : 'cancelled'
+            );
           return;
         case 'elicitation-response':
           if (typeof frame.id === 'string' && frame.id)
             bridge?.resolveElicitation(frame.id, {
               action: typeof frame.action === 'string' ? frame.action : 'decline',
-              content: frame.content && typeof frame.content === 'object' ? frame.content : undefined,
+              content:
+                frame.content && typeof frame.content === 'object' ? frame.content : undefined,
             });
           return;
         case 'sync':
           await checkout;
-          if (!turnActive) await writeBack('The AI\'s edit');
+          if (!turnActive) await writeBack("The AI's edit");
           return;
         case 'apply-delete':
           await checkout;
@@ -294,7 +343,11 @@ export function createAgentSession(deps: AgentSessionDeps) {
           }
           return;
         default:
-          emit({ t: 'error', code: 'unknown-frame', message: `unknown frame ${String(frame.t).slice(0, 40)}` });
+          emit({
+            t: 'error',
+            code: 'unknown-frame',
+            message: `unknown frame ${String(frame.t).slice(0, 40)}`,
+          });
       }
     },
     async stop() {

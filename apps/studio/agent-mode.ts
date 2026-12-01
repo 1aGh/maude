@@ -27,8 +27,7 @@ import { join } from 'node:path';
 import { agentById } from './acp/agents/catalog.ts';
 import { resolveAgentBin } from './acp/agents/discover.ts';
 import { resolveSessionPlugins } from './acp/plugin-bootstrap.ts';
-import { setChatKey, setClaudeApiKey } from './generation/keys.ts';
-import { type FetchLike, createCellClient } from './agent-mode/cell-client.ts';
+import { createCellClient, type FetchLike } from './agent-mode/cell-client.ts';
 import {
   type AgentEnvConfig,
   type AgentProvider,
@@ -38,13 +37,14 @@ import {
 import {
   ensureLayout,
   installMaudeShim,
-  pointProviderAtGate,
   ProviderNotWiredError,
+  pointProviderAtGate,
   sessionLayout,
   WIRED_PROVIDERS,
 } from './agent-mode/provider.ts';
 import { startRelayChannel } from './agent-mode/relay-server.ts';
 import { type AgentSession, createAgentSession } from './agent-mode/session.ts';
+import { setChatKey, setClaudeApiKey } from './generation/keys.ts';
 
 export class AgentBootRefused extends Error {
   constructor(
@@ -106,7 +106,10 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
   if (!verdict.ok) throw new AgentBootRefused(verdict.code, verdict.message, verdict.names);
   const { config } = verdict;
   if (!WIRED_PROVIDERS.has(config.provider))
-    throw new AgentBootRefused('provider-not-wired', new ProviderNotWiredError(config.provider).message);
+    throw new AgentBootRefused(
+      'provider-not-wired',
+      new ProviderNotWiredError(config.provider).message
+    );
 
   const kept = sanitizedProcessEnv(raw, config.provider);
   const home = homeFor(kept, config.session);
@@ -115,7 +118,10 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
 
   const layout = sessionLayout(home, config.session);
   ensureLayout(layout);
-  const shimDir = installMaudeShim(layout, opts.realMaude !== undefined ? opts.realMaude : Bun.which('maude'));
+  const shimDir = installMaudeShim(
+    layout,
+    opts.realMaude !== undefined ? opts.realMaude : Bun.which('maude')
+  );
   if (shimDir) kept.PATH = `${shimDir}:${kept.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`;
 
   if (opts.applyToProcess !== false) {
@@ -125,7 +131,8 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
 
   // The placeholder goes where the bridge reads a chat key at spawn; the base URL where the provider
   // CLI reads it (provider.ts). Both are constants, not secrets.
-  const targetEnv: Record<string, string | undefined> = opts.applyToProcess === false ? kept : process.env;
+  const targetEnv: Record<string, string | undefined> =
+    opts.applyToProcess === false ? kept : process.env;
   const prevXdg = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = kept.XDG_CONFIG_HOME;
   try {
@@ -143,7 +150,8 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
   }
 
   const descriptor = agentById(config.provider);
-  if (!descriptor) throw new AgentBootRefused('bad-provider', `no agent descriptor for ${config.provider}`);
+  if (!descriptor)
+    throw new AgentBootRefused('bad-provider', `no agent descriptor for ${config.provider}`);
   let plugins: ReturnType<typeof resolveSessionPlugins> = [];
   if (descriptor.policy === 'claude-meta') {
     try {
@@ -159,7 +167,8 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     layout,
     client,
     descriptor,
-    agentBin: descriptor.policy === 'claude-meta' ? undefined : (resolveAgentBin(descriptor) ?? undefined),
+    agentBin:
+      descriptor.policy === 'claude-meta' ? undefined : (resolveAgentBin(descriptor) ?? undefined),
     plugins,
     makeBridge: opts.makeBridge,
   });
@@ -196,7 +205,9 @@ export async function runAgent(): Promise<void> {
     }
     throw err;
   }
-  console.log(`[agent] session ${handle.config.session} (${handle.config.provider}) on :${handle.port}`);
+  console.log(
+    `[agent] session ${handle.config.session} (${handle.config.provider}) on :${handle.port}`
+  );
   const exit = () => {
     void handle.stop().finally(() => process.exit(0));
   };

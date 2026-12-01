@@ -100,13 +100,26 @@ export function startRelayChannel(opts: RelayChannelOptions) {
         try {
           frame = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8'));
         } catch {
-          return void ws.send(JSON.stringify({ t: 'error', code: 'bad-json', message: 'not JSON' }));
+          return void ws.send(
+            JSON.stringify({ t: 'error', code: 'bad-json', message: 'not JSON' })
+          );
         }
         if (!frame || typeof frame !== 'object' || typeof (frame as Frame).t !== 'string')
-          return void ws.send(JSON.stringify({ t: 'error', code: 'bad-frame', message: 'a frame is an object with a string t' }));
+          return void ws.send(
+            JSON.stringify({
+              t: 'error',
+              code: 'bad-frame',
+              message: 'a frame is an object with a string t',
+            })
+          );
         void Promise.resolve(opts.onFrame(frame as Frame)).catch((err) => {
           if (live === ws)
-            ws.send(JSON.stringify({ t: 'error', message: err instanceof Error ? err.message : String(err) }));
+            ws.send(
+              JSON.stringify({
+                t: 'error',
+                message: err instanceof Error ? err.message : String(err),
+              })
+            );
         });
       },
       close(ws) {

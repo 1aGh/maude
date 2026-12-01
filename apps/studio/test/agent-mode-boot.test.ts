@@ -2,15 +2,28 @@
 // refuses on a secret, needs no `.design/`, fills a checkout, runs the EXISTING bridge, carries the
 // agent's edit back through the cell, and hands the agent child a placeholder and nothing else.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { AgentBootRefused, startAgentMode } from '../agent-mode.ts';
 import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
+import {
+  DESKTOP_ONLY_MESSAGE,
+  maudeShimScript,
+  ProviderNotWiredError,
+  pointProviderAtGate,
+  WINDOW_VERBS,
+} from '../agent-mode/provider.ts';
 import { RELAY_HEADER } from '../agent-mode/relay-server.ts';
-import { DESKTOP_ONLY_MESSAGE, maudeShimScript, WINDOW_VERBS } from '../agent-mode/provider.ts';
 import type { Frame } from '../agent-mode/session.ts';
+import { AgentBootRefused, startAgentMode } from '../agent-mode.ts';
 import { fakeCell, sha } from './_agent-mode-cell.ts';
 
 const ADAPTER = join(import.meta.dir, 'fixtures', 'agent-mode-adapter.mjs');
@@ -55,47 +68,64 @@ const cell = () =>
     files: { 'assets/logo.png': new Uint8Array([1, 2, 3]) },
   });
 
-async function boot(c = cell(), over: Record<string, string> = {}) {
+async function boot(
+  c = cell(),
+  over: Record<string, string> = {},
+  realMaude: string | null = null
+) {
   const handle = await startAgentMode({
     env: baseEnv(over),
     applyToProcess: true,
     hostname: '127.0.0.1',
     port: 0,
     fetch: c.fetch,
-    realMaude: null,
+    realMaude,
   });
   stops.push(() => handle.stop());
   return { handle, cell: c };
 }
 
 function relay(port: number) {
-  return new Promise<{ ws: WebSocket; frames: Frame[]; waitFor: (t: string, n?: number) => Promise<Frame> }>(
-    (resolve, reject) => {
-      const frames: Frame[] = [];
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/acp`, { headers: { [RELAY_HEADER]: RELAY_SECRET } } as never);
-      ws.onmessage = (e) => frames.push(JSON.parse(String(e.data)));
-      ws.onerror = () => reject(new Error('relay refused'));
-      ws.onopen = () =>
-        resolve({
-          ws,
-          frames,
-          async waitFor(t, n = 1) {
-            const end = Date.now() + 15000;
-            while (frames.filter((f) => f.t === t).length < n && Date.now() < end)
-              await new Promise((r) => setTimeout(r, 20));
-            const got = frames.filter((f) => f.t === t);
-            if (got.length < n) throw new Error(`no ${t} frame; saw ${frames.map((f) => f.t).join(',')}`);
-            return got[n - 1] as Frame;
-          },
-        });
-    }
-  );
+  return new Promise<{
+    ws: WebSocket;
+    frames: Frame[];
+    waitFor: (t: string, n?: number) => Promise<Frame>;
+  }>((resolve, reject) => {
+    const frames: Frame[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/acp`, {
+      headers: { [RELAY_HEADER]: RELAY_SECRET },
+    } as never);
+    ws.onmessage = (e) => frames.push(JSON.parse(String(e.data)));
+    ws.onerror = () => reject(new Error('relay refused'));
+    ws.onopen = () =>
+      resolve({
+        ws,
+        frames,
+        async waitFor(t, n = 1) {
+          const end = Date.now() + 15000;
+          while (frames.filter((f) => f.t === t).length < n && Date.now() < end)
+            await new Promise((r) => setTimeout(r, 20));
+          const got = frames.filter((f) => f.t === t);
+          if (got.length < n)
+            throw new Error(`no ${t} frame; saw ${frames.map((f) => f.t).join(',')}`);
+          return got[n - 1] as Frame;
+        },
+      });
+  });
 }
 
 describe('boot', () => {
   test('refuses on a stray token or secret, before it touches anything', async () => {
-    for (const name of ['GITHUB_TOKEN', 'HUB_SECRET', 'MAUDE_S3_SECRET_ACCESS_KEY', 'MAUDE_AGENT_TOKEN']) {
-      const err = await startAgentMode({ env: baseEnv({ [name]: 'x' }), applyToProcess: true }).catch((e) => e);
+    for (const name of [
+      'GITHUB_TOKEN',
+      'HUB_SECRET',
+      'MAUDE_S3_SECRET_ACCESS_KEY',
+      'MAUDE_AGENT_TOKEN',
+    ]) {
+      const err = await startAgentMode({
+        env: baseEnv({ [name]: 'x' }),
+        applyToProcess: true,
+      }).catch((e) => e);
       expect(err).toBeInstanceOf(AgentBootRefused);
       expect((err as AgentBootRefused).code).toBe('secret-in-env');
       expect((err as AgentBootRefused).names).toContain(name);
@@ -107,10 +137,16 @@ describe('boot', () => {
   });
 
   test('a real key in the key var refuses; a provider without gate wiring refuses', async () => {
-    const real = await startAgentMode({ env: baseEnv({ ANTHROPIC_API_KEY: 'a-real-key-value' }) }).catch((e) => e);
+    const real = await startAgentMode({
+      env: baseEnv({ ANTHROPIC_API_KEY: 'a-real-key-value' }),
+    }).catch((e) => e);
     expect(real.code).toBe('key-not-placeholder');
     const codex = await startAgentMode({
-      env: baseEnv({ MAUDE_AGENT_PROVIDER: 'codex', OPENAI_API_KEY: PLACEHOLDER_KEY, ANTHROPIC_API_KEY: undefined as never }),
+      env: baseEnv({
+        MAUDE_AGENT_PROVIDER: 'codex',
+        OPENAI_API_KEY: PLACEHOLDER_KEY,
+        ANTHROPIC_API_KEY: undefined as never,
+      }),
     }).catch((e) => e);
     expect(codex.code).toBe('provider-not-wired');
   });
@@ -136,7 +172,7 @@ describe('boot', () => {
 
 describe('a turn', () => {
   test('the child agent holds only the placeholder; its edit goes back through the cell; resume state stays out of the checkout', async () => {
-    const { handle, cell: c } = await boot();
+    const { handle, cell: c } = await boot(cell(), {}, process.execPath);
     const r = await relay(handle.port);
     const hello = await r.waitFor('hello');
     expect(hello).toMatchObject({ protocol: 1, session: SESSION, provider: 'claude' });
@@ -155,19 +191,34 @@ describe('a turn', () => {
     expect(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('1');
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined(); // the shared scrub drops it; settings.json carries it
     expect(env.HOME).toBe(home);
+    // the window-verb shim is first on the agent's PATH
+    const bin = join(home, '.maude-agent', SESSION, 'bin');
+    expect(env.PATH?.startsWith(`${bin}:`)).toBe(true);
+    expect(existsSync(join(bin, 'maude'))).toBe(true);
     expect(env.MAUDE_AGENT_ACTOR).toBe('maude-chat');
     expect(env.MAUDE_SESSION_ROOT).toBe(join(home, '.maude-agent', SESSION, 'work'));
-    const secretish = Object.keys(env).filter((k) => /TOKEN|SECRET|PASSW|API_KEY|AUTH|CREDENTIAL/i.test(k));
+    const secretish = Object.keys(env).filter((k) =>
+      /TOKEN|SECRET|PASSW|API_KEY|AUTH|CREDENTIAL/i.test(k)
+    );
     expect(secretish).toEqual(['ANTHROPIC_API_KEY']);
     expect(Object.values(env).join('\n')).not.toContain(RELAY_SECRET);
-    expect(Object.keys(env).filter((k) => /^(HUB_|CELL_|AWS_|MAUDE_S3_|MAUDE_RENDER_|MAUDE_AGENT_TOKEN)/.test(k))).toEqual([]);
+    expect(
+      Object.keys(env).filter((k) =>
+        /^(HUB_|CELL_|AWS_|MAUDE_S3_|MAUDE_RENDER_|MAUDE_AGENT_TOKEN)/.test(k)
+      )
+    ).toEqual([]);
 
     // 2. the edit travelled back as one proposal on the hash the checkout started from
     const wb = await r.waitFor('writeback');
     expect(wb.outcomes).toEqual([{ what: 'home:html', status: 'accepted' }]);
     expect(c.proposals).toHaveLength(1);
     const op = c.proposals[0].action.operations[0];
-    expect(op).toMatchObject({ op: 'lane.replace', doc: 'home', lane: 'html', base: sha(HOME_TSX) });
+    expect(op).toMatchObject({
+      op: 'lane.replace',
+      doc: 'home',
+      lane: 'html',
+      base: sha(HOME_TSX),
+    });
     expect(op.content).toBe(`${HOME_TSX}// edited by the agent\n`);
     expect(c.proposals[0].origin.chatId).toBe(SESSION);
     expect(c.seen.every((s) => !('authorization' in s.headers))).toBe(true);
@@ -234,7 +285,52 @@ describe('window verbs', () => {
 
   test('file-only verbs and other commands run as ever', () => {
     expect(run(shim, ['design', 'prep', '--json']).out.trim()).toBe('REAL design prep --json');
-    expect(run(shim, ['design', 'svg-optimize', 'a.svg']).out.trim()).toBe('REAL design svg-optimize a.svg');
+    expect(run(shim, ['design', 'svg-optimize', 'a.svg']).out.trim()).toBe(
+      'REAL design svg-optimize a.svg'
+    );
     expect(run(shim, ['doctor']).out.trim()).toBe('REAL doctor');
+  });
+});
+
+describe('provider wiring', () => {
+  const store = () => {
+    const stored: Array<[string, string]> = [];
+    return { stored, setPlaceholderKey: (p: string, v: string) => void stored.push([p, v]) };
+  };
+
+  test('claude: the placeholder goes to the key slot, the gate host to user settings, existing settings are kept', () => {
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(
+      join(home, '.claude/settings.json'),
+      JSON.stringify({ hooks: { x: 1 }, env: { FOO: '1' } })
+    );
+    const st = store();
+    const env: Record<string, string | undefined> = {};
+    expect(pointProviderAtGate('claude', home, env, st)).toEqual({
+      baseUrl: 'http://anthropic.internal',
+    });
+    expect(st.stored).toEqual([['claude', PLACEHOLDER_KEY]]);
+    const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
+    expect(settings.hooks).toEqual({ x: 1 });
+    expect(settings.env).toMatchObject({
+      FOO: '1',
+      ANTHROPIC_BASE_URL: 'http://anthropic.internal',
+      DISABLE_AUTOUPDATER: '1',
+    });
+    expect(env).toEqual({}); // Claude's scrub would drop it from the process env anyway
+  });
+
+  test('gemini: base URL in the process env (the scrub keeps it), placeholder in the key slot', () => {
+    const st = store();
+    const env: Record<string, string | undefined> = {};
+    pointProviderAtGate('gemini', home, env, st);
+    expect(env.GOOGLE_GEMINI_BASE_URL).toBe('http://gemini.internal');
+    expect(st.stored).toEqual([['gemini', PLACEHOLDER_KEY]]);
+  });
+
+  test('codex has no wiring yet and says so, storing nothing', () => {
+    const st = store();
+    expect(() => pointProviderAtGate('codex', home, {}, st)).toThrow(ProviderNotWiredError);
+    expect(st.stored).toEqual([]);
   });
 });

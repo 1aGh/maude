@@ -73,7 +73,7 @@ describe('hydrate', () => {
     expect(cell.seen.every((s) => !('authorization' in s.headers))).toBe(true);
   });
 
-  test('laneFiles mirrors the sync\'s sibling rules', () => {
+  test("laneFiles mirrors the sync's sibling rules", () => {
     expect(laneFiles('ui/card.tsx')).toEqual({
       html: 'ui/card.tsx',
       css: 'ui/card.css',
@@ -104,7 +104,8 @@ describe('hydrate', () => {
       'unsafe-path',
     ]);
     expect(safeRel('a/b.png')).toBe(true);
-    for (const bad of ['', '..', 'a/../b', '/a', 'a\\b', 'a//b', '_state/x', 'a/./b']) expect(safeRel(bad)).toBe(false);
+    for (const bad of ['', '..', 'a/../b', '/a', 'a\\b', 'a//b', '_state/x', 'a/./b'])
+      expect(safeRel(bad)).toBe(false);
   });
 });
 
@@ -115,7 +116,7 @@ describe('writeback', () => {
     expect(plan).toEqual({ replaces: [], creates: [], assets: [], held: [] });
   });
 
-  test('an edited canvas, a new canvas and a new asset go back through the cell\'s doors', async () => {
+  test("an edited canvas, a new canvas and a new asset go back through the cell's doors", async () => {
     const { cell, client, state } = await filled();
     const d = join(work, '.design');
     const edited = `${HOME_TSX}// edited by the agent\n`;
@@ -136,7 +137,10 @@ describe('writeback', () => {
     expect(plan.assets.map((a) => [a.rel, a.expect])).toEqual([['assets/photo.png', 'none']]);
     expect(plan.held).toEqual([]);
 
-    const res = await applyWriteback(client, state, plan, { session: 's_abcdefgh12', txId: () => 'agt_test_0001' });
+    const res = await applyWriteback(client, state, plan, {
+      session: 's_abcdefgh12',
+      txId: () => 'agt_test_0001',
+    });
     expect(res.outcomes.map((o) => o.status)).toEqual(['accepted', 'accepted', 'accepted']);
 
     // ONE proposal, in the kernel's envelope
@@ -158,7 +162,9 @@ describe('writeback', () => {
         lanes: { html: fresh, meta: META },
       },
     ]);
-    expect(cell.seen.find((s) => s.path.endsWith('/proposals'))?.headers['x-maude-format']).toBe('2');
+    expect(cell.seen.find((s) => s.path.endsWith('/proposals'))?.headers['x-maude-format']).toBe(
+      '2'
+    );
     // the asset: compare-and-swap on "the hub holds nothing here"
     expect(cell.puts.map((p) => [p.rel, p.expect])).toEqual([['assets/photo.png', 'none']]);
 
@@ -168,9 +174,15 @@ describe('writeback', () => {
 
   test('an annotations edit asks the kernel to hold, not char-merge, objects both sides changed', async () => {
     const { cell, client, state } = await filled();
-    writeFileSync(join(work, '.design/screens-home.annotations.json'), `{"v":2,"elements":[{"id":"n1"}]}\n`);
+    writeFileSync(
+      join(work, '.design/screens-home.annotations.json'),
+      `{"v":2,"elements":[{"id":"n1"}]}\n`
+    );
     await applyWriteback(client, state, planWriteback(state), { session: 's_abcdefgh12' });
-    expect(cell.proposals[0].action.operations[0]).toMatchObject({ lane: 'annotations', objects: 'hold' });
+    expect(cell.proposals[0].action.operations[0]).toMatchObject({
+      lane: 'annotations',
+      objects: 'hold',
+    });
   });
 
   test('a lane with no baseline is proposed against the empty base', async () => {
@@ -183,10 +195,17 @@ describe('writeback', () => {
 
   test('a rejected base is reported as a conflict, not retried blindly', async () => {
     const { cell, client, state } = await filled();
-    cell.onProposal(() => ({ status: 409, body: { protocol: 1, status: 'rejected', code: 'base-conflict' } }));
+    cell.onProposal(() => ({
+      status: 409,
+      body: { protocol: 1, status: 'rejected', code: 'base-conflict' },
+    }));
     writeFileSync(join(work, '.design/screens/home.tsx'), `${HOME_TSX}// x\n`);
-    const res = await applyWriteback(client, state, planWriteback(state), { session: 's_abcdefgh12' });
-    expect(res.outcomes).toEqual([{ what: 'home:html', status: 'conflict', code: 'base-conflict' }]);
+    const res = await applyWriteback(client, state, planWriteback(state), {
+      session: 's_abcdefgh12',
+    });
+    expect(res.outcomes).toEqual([
+      { what: 'home:html', status: 'conflict', code: 'base-conflict' },
+    ]);
     expect(cell.proposals).toHaveLength(1);
   });
 
@@ -199,7 +218,9 @@ describe('writeback', () => {
         : { status: 200, body: { protocol: 1, status: 'accepted' } }
     );
     writeFileSync(join(work, '.design/screens/home.tsx'), `${HOME_TSX}// x\n`);
-    const res = await applyWriteback(client, state, planWriteback(state), { session: 's_abcdefgh12' });
+    const res = await applyWriteback(client, state, planWriteback(state), {
+      session: 's_abcdefgh12',
+    });
     expect(res.outcomes[0]?.status).toBe('accepted');
     expect(cell.proposals).toHaveLength(2);
     expect(cell.proposals[0].transactionId).not.toBe(cell.proposals[1].transactionId);
@@ -238,7 +259,9 @@ describe('writeback', () => {
     rmSync(join(work, '.design/screens/home.meta.json'));
     const plan = planWriteback(state);
     expect(plan.replaces).toEqual([]);
-    expect(plan.held).toEqual([{ rel: 'screens/home.meta.json', kind: 'delete', reason: expect.any(String) }]);
+    expect(plan.held).toEqual([
+      { rel: 'screens/home.meta.json', kind: 'delete', reason: expect.any(String) },
+    ]);
   });
 
   test('a new canvas needs one naming style for the project, else it is held', async () => {
@@ -256,7 +279,9 @@ describe('writeback', () => {
   });
 
   test('a prefixed project names a new canvas in its own namespace', async () => {
-    const cell = fakeCell({ docs: [{ doc: 'ws/main/a', path: 'a.tsx', lanes: { html: HOME_TSX } }] });
+    const cell = fakeCell({
+      docs: [{ doc: 'ws/main/a', path: 'a.tsx', lanes: { html: HOME_TSX } }],
+    });
     const { state } = await filled(cell);
     writeFileSync(join(work, '.design/c.tsx'), HOME_TSX);
     expect(planWriteback(state).creates.map((c) => c.doc)).toEqual(['ws/main/c']);
@@ -265,11 +290,15 @@ describe('writeback', () => {
   test('a deletion goes only with the confirm nonce, and only for a file the agent really removed', async () => {
     const { cell, client, state } = await filled();
     // still on disk → not a pending delete
-    expect(await applyConfirmedDelete(client, state, 'assets/logo.png', 'mxc1.nonce')).toMatchObject({ status: 'rejected', code: 'not-a-pending-delete' });
+    expect(
+      await applyConfirmedDelete(client, state, 'assets/logo.png', 'mxc1.nonce')
+    ).toMatchObject({ status: 'rejected', code: 'not-a-pending-delete' });
     rmSync(join(work, '.design/assets/logo.png'));
     const out = await applyConfirmedDelete(client, state, 'assets/logo.png', 'mxc1.nonce');
     expect(out.status).toBe('accepted');
-    expect(cell.deletes).toEqual([{ rel: 'assets/logo.png', expect: sha(PNG), confirm: 'mxc1.nonce' }]);
+    expect(cell.deletes).toEqual([
+      { rel: 'assets/logo.png', expect: sha(PNG), confirm: 'mxc1.nonce' },
+    ]);
     // the baseline forgot it: no second delete is held
     expect(planWriteback(state).held).toEqual([]);
   });

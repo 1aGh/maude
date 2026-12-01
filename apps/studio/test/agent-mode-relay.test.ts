@@ -57,7 +57,9 @@ describe('relay channel authentication', () => {
     // now paired: the agent's own shell, on the same loopback, has no secret
     expect((await connect(c.url)).ok).toBe(false);
     expect((await connect(c.url, OTHER)).ok).toBe(false);
-    const raw = await fetch(`http://127.0.0.1:${c.port}/acp`, { headers: { upgrade: 'websocket', connection: 'Upgrade' } });
+    const raw = await fetch(`http://127.0.0.1:${c.port}/acp`, {
+      headers: { upgrade: 'websocket', connection: 'Upgrade' },
+    });
     expect(raw.status).toBe(401);
     relay.ws?.close();
   });
@@ -88,7 +90,10 @@ describe('relay channel authentication', () => {
 
   test('/health is open and says only whether a relay paired', async () => {
     const c = channel();
-    expect(await (await fetch(`http://127.0.0.1:${c.port}/health`)).json()).toEqual({ ok: true, paired: false });
+    expect(await (await fetch(`http://127.0.0.1:${c.port}/health`)).json()).toEqual({
+      ok: true,
+      paired: false,
+    });
     const relay = await connect(c.url, SECRET);
     const text = await (await fetch(`http://127.0.0.1:${c.port}/health`)).text();
     expect(JSON.parse(text)).toEqual({ ok: true, paired: true });

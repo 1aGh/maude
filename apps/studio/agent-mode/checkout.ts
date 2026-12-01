@@ -46,7 +46,8 @@ const MAX_WALK_FILES = 50_000;
 const MAX_OPS_PER_PROPOSAL = 200;
 const POOL = 8;
 /** A runtime/machine-local folder at the design root: never carried, never written back (DDR-115). */
-const isRuntimeSegment = (seg: string) => seg.startsWith('_') || seg === '.git' || seg === 'node_modules';
+const isRuntimeSegment = (seg: string) =>
+  seg.startsWith('_') || seg === '.git' || seg === 'node_modules';
 
 /** Inert media an agent may PUT at the file door (the allow-list's `inert-media` class). */
 const ASSET_EXT_RE =
@@ -169,13 +170,18 @@ export async function hydrateCheckout(
   await pool(entries, POOL, async (e) => {
     try {
       const data = await client.fileBytes(e.path);
-      if (e.sha256 && sha256(data) !== e.sha256) return void skipped.push({ rel: e.path, reason: 'hash-mismatch' });
-      if (!placeFile(design, e.path, data)) return void skipped.push({ rel: e.path, reason: 'unplaceable' });
+      if (e.sha256 && sha256(data) !== e.sha256)
+        return void skipped.push({ rel: e.path, reason: 'hash-mismatch' });
+      if (!placeFile(design, e.path, data))
+        return void skipped.push({ rel: e.path, reason: 'unplaceable' });
       state.files.set(e.path, sha256(data));
       bytes += data.byteLength;
       fileCount += 1;
     } catch (err) {
-      skipped.push({ rel: e.path, reason: err instanceof CellError ? `http-${err.status}` : 'fetch-failed' });
+      skipped.push({
+        rel: e.path,
+        reason: err instanceof CellError ? `http-${err.status}` : 'fetch-failed',
+      });
     }
   });
 
@@ -209,13 +215,21 @@ export async function hydrateCheckout(
       continue;
     }
     const files = laneFiles(d.path);
-    const base: DocBase = { doc: d.doc, path: d.path, generation: Number(d.generation) || 0, lanes: {} };
+    const base: DocBase = {
+      doc: d.doc,
+      path: d.path,
+      generation: Number(d.generation) || 0,
+      lanes: {},
+    };
     for (const lane of LANES) {
       const h = d.lanes?.[lane]?.hash;
       if (!h || h === EMPTY_HASH) continue;
       const body = blobs.get(h);
       if (body == null || sha256(body) !== h) {
-        skipped.push({ rel: files[lane], reason: body == null ? 'blob-missing' : 'blob-hash-mismatch' });
+        skipped.push({
+          rel: files[lane],
+          reason: body == null ? 'blob-missing' : 'blob-hash-mismatch',
+        });
         continue;
       }
       if (!placeFile(design, files[lane], body)) {
@@ -326,7 +340,11 @@ export function planWriteback(state: CheckoutState): WritebackPlan {
       }
       if (!existsSync(abs)) {
         if (base)
-          plan.held.push({ rel, kind: 'delete', reason: 'a deleted lane needs the person to confirm' });
+          plan.held.push({
+            rel,
+            kind: 'delete',
+            reason: 'a deleted lane needs the person to confirm',
+          });
         continue;
       }
       const content = readFileSync(abs, 'utf8');
@@ -350,7 +368,12 @@ export function planWriteback(state: CheckoutState): WritebackPlan {
           bytes: readFileSync(join(state.design, rel)),
           expect: state.files.get(rel) as string,
         });
-      else plan.held.push({ rel, kind: 'code-module', reason: 'only the project owner writes this file' });
+      else
+        plan.held.push({
+          rel,
+          kind: 'code-module',
+          reason: 'only the project owner writes this file',
+        });
     } else untracked.push(rel);
   }
   // a tracked plane-B file that vanished
@@ -363,12 +386,20 @@ export function planWriteback(state: CheckoutState): WritebackPlan {
   for (const rel of untracked.filter((r) => /\.tsx$/i.test(r)).sort()) {
     const text = readFileSync(join(state.design, rel), 'utf8');
     if (!isCanvasSource(text)) {
-      plan.held.push({ rel, kind: 'code-module', reason: 'only a project owner adds a code module' });
+      plan.held.push({
+        rel,
+        kind: 'code-module',
+        reason: 'only a project owner adds a code module',
+      });
       used.add(rel);
       continue;
     }
     if (prefix === null) {
-      plan.held.push({ rel, kind: 'no-doc-prefix', reason: 'the project names its canvases two ways; ask a person to create it' });
+      plan.held.push({
+        rel,
+        kind: 'no-doc-prefix',
+        reason: 'the project names its canvases two ways; ask a person to create it',
+      });
       used.add(rel);
       continue;
     }
@@ -390,9 +421,17 @@ export function planWriteback(state: CheckoutState): WritebackPlan {
     if (ASSET_EXT_RE.test(rel)) {
       plan.assets.push({ rel, bytes: readFileSync(join(state.design, rel)), expect: 'none' });
     } else if (/\.(meta|annotations)\.json$|\.css$/i.test(rel)) {
-      plan.held.push({ rel, kind: 'orphan-sidecar', reason: 'a sidecar with no canvas of its own' });
+      plan.held.push({
+        rel,
+        kind: 'orphan-sidecar',
+        reason: 'a sidecar with no canvas of its own',
+      });
     } else {
-      plan.held.push({ rel, kind: 'not-writable', reason: 'the agent token writes canvases and media only' });
+      plan.held.push({
+        rel,
+        kind: 'not-writable',
+        reason: 'the agent token writes canvases and media only',
+      });
     }
   }
   return plan;
@@ -444,7 +483,8 @@ export async function applyWriteback(
     ops.push({ op: 'doc.create', doc: c.doc, path: c.path, lanes: c.lanes });
     meta.push({ create: c });
   }
-  const mkTx = opts.txId ?? (() => `agt_${opts.session.slice(0, 24)}_${Date.now().toString(36)}${randomId()}`);
+  const mkTx =
+    opts.txId ?? (() => `agt_${opts.session.slice(0, 24)}_${Date.now().toString(36)}${randomId()}`);
   for (let at = 0; at < ops.length; at += MAX_OPS_PER_PROPOSAL) {
     const chunk = ops.slice(at, at + MAX_OPS_PER_PROPOSAL);
     const chunkMeta = meta.slice(at, at + MAX_OPS_PER_PROPOSAL);
@@ -467,7 +507,11 @@ export async function applyWriteback(
       state.epoch = (await client.bootstrap()).epoch;
       res = await send();
     }
-    const b = res.body as { status?: string; code?: string; merged?: { doc: string; lane: string; merged: boolean }[] } | null;
+    const b = res.body as {
+      status?: string;
+      code?: string;
+      merged?: { doc: string; lane: string; merged: boolean }[];
+    } | null;
     const ok = res.status === 200 && b?.status === 'accepted';
     for (const m of chunkMeta) {
       const what = m.replace ? `${m.replace.doc}:${m.replace.lane}` : `create:${m.create?.path}`;
@@ -482,7 +526,9 @@ export async function applyWriteback(
       outcomes.push({ what, status: 'accepted' });
       if (m.replace) {
         const d = state.docs.get(m.replace.doc);
-        const mergedAway = b?.merged?.some((x) => x.doc === m.replace?.doc && x.lane === m.replace?.lane && x.merged);
+        const mergedAway = b?.merged?.some(
+          (x) => x.doc === m.replace?.doc && x.lane === m.replace?.lane && x.merged
+        );
         if (d) d.lanes[m.replace.lane] = { rel: m.replace.rel, hash: sha256(m.replace.content) };
         if (mergedAway) await pullLane(client, state, m.replace.doc, m.replace.lane);
       } else if (m.create) {
@@ -504,10 +550,18 @@ export async function applyWriteback(
         state.files.set(a.rel, sha256(a.bytes));
         outcomes.push({ what: `asset:${a.rel}`, status: 'accepted' });
       } else {
-        outcomes.push({ what: `asset:${a.rel}`, status: res.status === 409 ? 'conflict' : 'rejected', code: String(res.status) });
+        outcomes.push({
+          what: `asset:${a.rel}`,
+          status: res.status === 409 ? 'conflict' : 'rejected',
+          code: String(res.status),
+        });
       }
     } catch (err) {
-      outcomes.push({ what: `asset:${a.rel}`, status: 'error', code: err instanceof CellError ? String(err.status) : 'fetch-failed' });
+      outcomes.push({
+        what: `asset:${a.rel}`,
+        status: 'error',
+        code: err instanceof CellError ? String(err.status) : 'fetch-failed',
+      });
     }
   }
   return {
@@ -550,5 +604,9 @@ export async function applyConfirmedDelete(
     state.files.delete(rel);
     return { what: `delete:${rel}`, status: 'accepted' };
   }
-  return { what: `delete:${rel}`, status: res.status === 409 ? 'conflict' : 'rejected', code: String(res.status) };
+  return {
+    what: `delete:${rel}`,
+    status: res.status === 409 ? 'conflict' : 'rejected',
+    code: String(res.status),
+  };
 }

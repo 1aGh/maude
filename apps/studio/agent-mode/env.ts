@@ -112,7 +112,11 @@ export type AgentEnvRefusal =
 export const SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 const isLoopbackHost = (h: string) =>
-  h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1' || h.endsWith('.localhost');
+  h === 'localhost' ||
+  h === '127.0.0.1' ||
+  h === '[::1]' ||
+  h === '::1' ||
+  h.endsWith('.localhost');
 
 /**
  * The cell URL the sidecar may be given: http(s), a host that is the cell's internal name

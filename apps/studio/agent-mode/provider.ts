@@ -66,7 +66,8 @@ export function sessionLayout(home: string, session: string): SessionLayout {
 
 /** Make the folders, owner-only (the agent runs as the same user, but nothing else may traverse). */
 export function ensureLayout(l: SessionLayout): void {
-  for (const dir of [l.root, l.work, l.chat, l.bin]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [l.root, l.work, l.chat, l.bin])
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(l.root, 0o700);
 }
 

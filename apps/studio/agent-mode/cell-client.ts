@@ -128,7 +128,8 @@ export function createCellClient(opts: CellClientOptions) {
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (res.status >= 300 && res.status < 400) throw new CellError(res.status, `${path} redirected`);
+    if (res.status >= 300 && res.status < 400)
+      throw new CellError(res.status, `${path} redirected`);
     return res;
   }
 

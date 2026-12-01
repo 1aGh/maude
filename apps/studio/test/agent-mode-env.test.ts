@@ -69,7 +69,11 @@ describe('agent-mode env allow-list', () => {
   });
 
   test('a credential-shaped VALUE refuses under any name', () => {
-    for (const value of ['sk-ant-api03-abcdefghijklmnopqrstuv', 'AIzaSyA1234567890abcdefghijklmnop', 'ghp_abcdefghijklmnopqrstuvwxyz0123']) {
+    for (const value of [
+      'sk-ant-api03-abcdefghijklmnopqrstuv',
+      'AIzaSyA1234567890abcdefghijklmnop',
+      'ghp_abcdefghijklmnopqrstuvwxyz0123',
+    ]) {
       const v = readAgentEnv({ ...GOOD, SOMETHING_BORING: value });
       expect(v.ok).toBe(false);
     }
@@ -93,9 +97,13 @@ describe('agent-mode env allow-list', () => {
     expect(readAgentEnv(noEgress).ok).toBe(false);
     expect(readAgentEnv({ ...GOOD, MAUDE_AGENT_PROVIDER: 'opencode' }).ok).toBe(false);
     expect(readAgentEnv({ ...GOOD, MAUDE_AGENT_SESSION: 'short' }).ok).toBe(false);
-    expect(readAgentEnv({ ...GOOD, MAUDE_AGENT_SESSION: 'has spaces and /slashes' }).ok).toBe(false);
+    expect(readAgentEnv({ ...GOOD, MAUDE_AGENT_SESSION: 'has spaces and /slashes' }).ok).toBe(
+      false
+    );
     expect(readAgentEnv({ ...GOOD, MAUDE_AGENT_PORT: '70000' }).ok).toBe(false);
-    expect(readAgentEnv({ ...GOOD, MAUDE_AGENT_CELL_URL: 'https://evil.example.com' }).ok).toBe(false);
+    expect(readAgentEnv({ ...GOOD, MAUDE_AGENT_CELL_URL: 'https://evil.example.com' }).ok).toBe(
+      false
+    );
   });
 
   test('the cell URL: internal or loopback host, http(s), no credentials, no query', () => {
