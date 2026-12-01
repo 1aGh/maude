@@ -249,6 +249,7 @@ Execute in order. Each task is a self-contained slice.
 - **Gotcha**: the key never appears in logs, errors, `audit_log` details or test snapshots. Add a test that greps captured console output for the plaintext. A missing KEK is a refusal, not a plaintext fallback.
 - **Validate**: `node --test apps/cloud/ai-keys.test.mjs` (fail-first: a test that reads the row and asserts it is not the plaintext goes red against a stub that stores plaintext)
 - **S1 adds**: bind each ciphertext to account + provider + key version as AES-GCM AAD (D-S5); the KEK-leak runbook step (R1); the canary-grep test also covers 401 bodies (D-S7); the deploy token's reach to the KEK is documented (D-N6).
+- **Done (2026-12-01, `ba54a9eee`, merge `909483c54`).** Migration v25 `ai_keys`; AAD = account | provider | kek_version; old KEK readable as `AI_KEYS_KEK_V<n>` during rotation.
 
 #### Task 1.2: ADD the Account › AI keys page
 
@@ -257,6 +258,7 @@ Execute in order. Each task is a self-contained slice.
 - **Pattern**: the `emails` door
 - **Validate**: `node --test apps/cloud/account-pages.test.mjs`
 - **S1 adds**: re-auth before add or replace and an email on every key change (D-S6); disclose that teammates' content reaches the person's provider account (D-N7).
+- **Done (2026-12-01, `2c12ca8ae`).** `/account/ai-keys`; re-auth = sign-in within 10 min for add/replace; email via `email.mjs`. The page lists Anthropic only until Task 2.7 reads OpenAI and Gemini keys (the store accepts all three); the Settings card shows only when `AI_KEYS_KEK` is set.
 
 #### Task 1.3: CREATE the service-binding key handout
 
@@ -277,6 +279,7 @@ Execute in order. Each task is a self-contained slice.
 - **Risk**: auth
 - **Validate**: `pnpm --filter @maude/hub test` (fail-first: a revoked `sid` still writing must go red against a non-revoking stub; a member downgraded to viewer must be refused on the next write)
 - **S1 adds**: capped at member, route allow-list, re-check role on reads too, its own derived signing key, revocations persisted across cell restart (D-S1); destructive writes require a nonce the person's browser confirmed, signed over the cell's own description of the action, not the agent's text (D-S2, A-S6).
+- **Done (2026-12-01, `13304b391`, `503225d1c`, merge `910f6d7bf`).** Tests live in `apps/hub/test/`. Revocations + spent nonces in SQLite `agent-revocations.db` (in the backup set). Wiring into `server.mjs` / `runHubRoutes` (pass `agent` into `hubAccessRefusal`, wrap `verify` with `withAgentVerify`, revoke on stop/role change/key removal) lands with Task 2.4. Code modules stay owner-only for the agent.
 
 ### Part 2: sidecar + Claude chat in the browser (behind `agentsEnabled`)
 

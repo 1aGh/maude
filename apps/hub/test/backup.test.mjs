@@ -140,12 +140,14 @@ test('runBackup writes every present database plus a manifest', async () => {
   // T30): it IS the project's canonical history once a project switches.
   // `ds-grants.db` (S10.18a-2): team-library grants, hashed — a rollout must not void them.
   // `audit.db` (the kept activity log): who did what, beside the accounts it is about.
+  // `agent-revocations.db` (DDR-253 Task 1.4): revoked agent sessions must survive a cold start.
   assert.deepEqual(BACKUP_DATABASES, [
     'hub.db',
     'tokens.db',
     'users.db',
     'journal.db',
     'project-store.sqlite',
+    'agent-revocations.db',
     'ds-grants.db',
     'audit.db',
   ]);

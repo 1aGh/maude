@@ -81,6 +81,9 @@ export const BACKUP_DATABASES = [
   // A restore without it would bring back documents the store has never
   // heard of — or none at all once the project saves through it.
   'project-store.sqlite',
+  // Cloud agent (DDR-253, plan Task 1.4): revoked agent sessions and spent confirm nonces.
+  // A cold start without it would bring revoked sessions back to life.
+  'agent-revocations.db',
   // S10.18a-2: team-library grants (hashed tokens only) — without it every rollout would
   // 401 the projects that linked this design system until the owner mints again.
   'ds-grants.db',

@@ -100,6 +100,12 @@ dataset = "maude_cloud_events"
 
 # Secrets (wrangler secret put): STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
 #
+# Cloud agent (DDR-253, plan Task 1.1) — AI key store envelope encryption:
+#   AI_KEYS_KEK          base64, 32 bytes; without it the AI keys door says
+#                        "not available" and stores nothing
+#   AI_KEYS_KEK_VERSION  integer; during a rotation the old KEK stays as
+#                        AI_KEYS_KEK_V<old> until every row is re-wrapped
+#
 # Cloud Phase 25 A-1 — per-tenant R2 credentials. The control plane is now the
 # ONLY holder of a bucket-reaching credential; cells mint temporary, prefix-
 # scoped credentials through /internal/cell-r2-credentials. Required for that:
