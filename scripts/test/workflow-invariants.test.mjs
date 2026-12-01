@@ -70,6 +70,7 @@ function topLevelSections(text) {
 const WORKFLOWS = '.github/workflows';
 const HUB = `${WORKFLOWS}/hub-image.yml`;
 const RENDER = `${WORKFLOWS}/render-image.yml`;
+const AGENT = `${WORKFLOWS}/agent-image.yml`;
 
 // ---------------------------------------------------------------------------
 // (b) The images the deploy repo pins to are published on stable tags only.
@@ -78,6 +79,7 @@ const RENDER = `${WORKFLOWS}/render-image.yml`;
 for (const [rel, what] of [
   [HUB, 'the cell image is built FROM maude-hub:<tag>'],
   [RENDER, 'the Cloudflare render container is the amd64 child of maude-render:<tag>'],
+  [AGENT, 'the agent sidecar is deployed by digest from maude-agent-<provider>:<tag> (DDR-253)'],
 ]) {
   test(`(b) ${rel} publishes the tag 1aGh/maude-deploy pins to`, () => {
     const text = read(rel);
@@ -120,6 +122,47 @@ test('(d) no public workflow reads a fleet credential', () => {
     hits,
     [],
     'a public workflow reads a fleet token. The deploy lanes live in the private 1aGh/maude-deploy so that no fork PR, Dependabot merge or third-party action in this tree can reach the account tokens — add the lane there, not here. (A Worker with its own zone-scoped token, like the site, is fine — give it its own secret name.)'
+  );
+});
+
+// The agent image workflow (DDR-253, Task 2.1) is the one that builds image CODE
+// next to a package-write token, so it carries two assertions of its own beyond the
+// generic scan above: it names no secret but the run's own GITHUB_TOKEN, and the job
+// that builds and runs the image holds no write scope at all (the publish job, which
+// runs no image code, is the only one with `packages: write`).
+test('(d) the agent image workflow reads no fleet credential and no secret but GITHUB_TOKEN', () => {
+  const text = read(AGENT);
+  assert.ok(!FLEET_SECRET_RE.test(text), 'agent-image.yml reads a fleet token');
+  const secrets = [...text.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+  assert.deepEqual(
+    [...new Set(secrets)],
+    ['GITHUB_TOKEN'],
+    'agent-image.yml names a secret other than the run\'s own GITHUB_TOKEN'
+  );
+  // The guard can go red: the same regex must catch a fleet token written into this file.
+  assert.ok(FLEET_SECRET_RE.test(`${text}\n token: \${{ secrets.CLOUDFLARE_API_TOKEN }}`));
+  assert.ok(FLEET_SECRET_RE.test(`${text}\n token: \${{ secrets.MAUDE_CONTAINERS_TOKEN }}`));
+});
+
+test('(d) the agent image gate job, which runs image code, holds `contents: read` and nothing else', () => {
+  const text = read(AGENT);
+  const jobs = topLevelSections(text).jobs ?? '';
+  const gate = /^ {2}gate:\n([\s\S]*?)(?=^ {2}[A-Za-z_][\w-]*:\n|(?![\s\S]))/m.exec(jobs);
+  assert.ok(gate, 'agent-image.yml lost its `gate` job');
+  const perms = /^ {4}permissions:\n((?: {6}\S.*\n)+)/m.exec(gate[1]);
+  assert.ok(perms, 'the gate job no longer pins its permissions');
+  const granted = perms[1]
+    .trim()
+    .split('\n')
+    .map((l) => l.trim());
+  assert.deepEqual(granted, ['contents: read'], 'the job that runs image code gained a scope');
+  assert.ok(!/secrets\./.test(gate[1]), 'the gate job reads a secret');
+  // And the publish job is the only one with a write scope.
+  const publish = /^ {2}publish:\n([\s\S]*)/m.exec(jobs);
+  assert.ok(publish && /packages: write/.test(publish[1]), 'the publish job lost its write scope');
+  assert.ok(
+    !/docker build|check-agent-image/.test(publish[1]),
+    'the publish job builds or runs the image — it must only push what the gate checked'
   );
 });
 
