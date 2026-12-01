@@ -1,23 +1,23 @@
 # B0 spike — agent sidecar next to a cloud cell, on the person's own API key
 
 - **Plan:** `.ai/plans/feature-cloud-cell-agent-byok.md`, Task B0. **DDR:** DDR-253 (Accepted, conditional on B0 + S1).
-- **Date:** 2026-12-01. **Scope:** the LOCAL half. The owner decided local first, Cloudflare later, so every Cloudflare leg below is **PENDING-CLOUDFLARE**, not done.
+- **Date:** 2026-12-01. **Scope:** the local half, then the Cloudflare half the same day (an isolated spike Worker on the production account, approved by Michal, deleted afterwards). Sections 1–6 were written before the Cloudflare run. Their PENDING-CLOUDFLARE marks are answered in "Cloudflare half".
 - **Prototype:** `spikes/agent-sidecar/` (spike-only; raw outputs in `results/` and `results-fill/`).
 - **Where it ran:** the StudyFi farm box (`figga`), **native x86_64 / amd64, not emulated**. Every agent container ran with the `standard-1` shape (`--cpus 0.5 --memory 4g`). The host was busy (load average about 19 on 12 cores), so the timings are, if anything, pessimistic. No real API key, HOME, config or keychain was used anywhere. The model was a loopback scripted Anthropic Messages API (`fake-anthropic.mjs`), and every key was a dummy.
 
 ## Verdict
 
-**GO to S1, conditional.** No stop condition fires locally. All three need the Cloudflare half before Part 2 ships.
+**GO to S1.** No stop condition fires, locally or on Cloudflare. The Cloudflare half ran 2026-12-01 on an isolated `maude-agent-b0-spike` Worker, deleted afterwards (see "Cloudflare half"). One new risk, not a stop condition: a single HTTP stream through the container hops was cut at about 5–6 minutes.
 
-| Stop condition | Local result | Verdict |
-| --- | --- | --- |
-| Egress can't be enforced at the network layer | 12/12 red/green checks as wanted, run from the agent's own tool shell | **GO (local)** · **PENDING-CLOUDFLARE** (`enableInternet:false` + intercepted internal hosts) |
-| Cold start > 20 s p95 | Claude 1.17 s p95 · Codex 1.34 s · Gemini 5.75 s (container start → first ACP `initialize`) | **GO (local)** · **PENDING-CLOUDFLARE** (VM boot + image pull are not in this number) |
-| RSS of one session > 2.5 GiB | 368 MiB peak (summed process RSS), 233 MiB peak (cgroup) | **GO (local)** · **PENDING** (a long real-provider session needs a key) |
+| Stop condition | Local result | Cloudflare result | Verdict |
+| --- | --- | --- | --- |
+| Egress can't be enforced at the network layer | 12/12 as wanted, from the agent's own tool shell | 12/12 blocked and the gate route reached (401 with the injected dummy key), from the agent's own tool shell, `enableInternet:false` | **GO** |
+| Cold start > 20 s p95 | Claude 1.17 s p95 (image already local) | **p50 7.2 s · p95 15.3 s · max 16.0 s** (22 runs, client wall, new DO name per run) | **GO** (4.7 s margin) |
+| RSS of one session > 2.5 GiB | 368 MiB peak summed RSS | 538 MiB peak summed RSS (agent + bridge + scripted model) in a 4,229 MiB VM | **GO** · a long real-provider session is still PENDING (needs a key) |
 
 **Two findings change the plan before Part 1** (both are in Decisions below):
 
-1. **Keep the key out of the container: the egress gate adds it.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` only works when bubblewrap can create user namespaces and mount `/proc`. A default Docker container refuses both (measured). Without the scrub, the agent's tool shell reads the key straight from `/proc/1/environ` (measured with a placeholder).
+1. **Keep the key out of the container: the egress gate adds it.** Without the scrub, the agent's tool shell reads every env value straight from `/proc/1/environ` (measured). `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` needs bubblewrap with user namespaces and a `/proc` mount. A default Docker container refuses both, but **the Cloudflare microVM allows them, and the scrub works there** (measured). So credentials held at the gate are the rule, and the scrub stays on as defence in depth.
 2. **The checkout's file count sets its fill time, not its bytes.** Canvas TSX does not travel through the file door at all.
 
 ## Numbers
@@ -178,6 +178,55 @@ The tool shell's `env` is the same list plus what Claude Code adds itself: `CLAU
 
 **The point the dump proves:** every value the entrypoint hands the agent is readable by any tool call (uid 10001 reads `/proc/1/environ`). In the plan's design that includes the person's key and the agent token. Hence Decision 1.
 
+## Cloudflare half (2026-12-01)
+
+**Setup.**
+
+- **Worker.** One isolated Worker, `maude-agent-b0-spike`, on the production account (b5b596ef…), approved by Michal. Files: `spikes/agent-sidecar/cf/` (`worker.mjs`, `wrangler.toml`, `bridge.mjs`, `Dockerfile`).
+  - It is on workers.dev only, with no routes and no custom domain.
+  - It has no bindings except its own two Durable Object classes and one dummy var.
+  - A random bearer secret, `SPIKE_SECRET`, sits in a gitignored local file. Without it every call answers 401 (`auth.json`: no auth → 401, wrong auth → 401).
+- **Containers.** Two classes, both with `max_instances = 1`, `instance_type = "standard-1"` and `enableInternet = false`.
+- **The gate.** The Worker's `outboundByHost` handles two hosts:
+  - `anthropic.internal` strips any key, adds the dummy `x-api-key` and forwards to `https://api.anthropic.com`;
+  - `sse.internal` is a slow stream.
+- **Image.** `maude-agent-b0-spike:b0-3`: Claude only, plus the spike's test tools. 1.26 GB uncompressed, 313 MB gzipped. Built natively on the farm (amd64) and pushed with `wrangler containers push`.
+- **Host.** Location `waw02`, kernel `6.18.64-cloudflare-microvm`, `nproc` 1, AMD EPYC, MemTotal 4,229 MiB.
+- **Driver.** `cf/run.mjs` and `cf/curl-spike.sh`. Raw outputs are in `spikes/agent-sidecar/results-cf/`.
+
+| # | What | Result |
+| --- | --- | --- |
+| 1 | Container from a Worker, with an allow-listed env | **Works.** The DO calls `startAndWaitForPorts({ startOptions: { envVars, enableInternet: false } })`. **Cloudflare injects 8 non-secret identifiers** into every container: `CLOUDFLARE_{LOCATION,NODE_ID,REGION,DEPLOYMENT_ID,COUNTRY_A2,DURABLE_OBJECT_ID,APPLICATION_ID,PLACEMENT_ID}`. The first image refused them, so the agent never started. The entrypoint now tolerates exactly these 8 names (still dropped by `env -i`) and refuses any other `CLOUDFLARE_*` (`CLOUDFLARE_API_TOKEN` → exit 78). On Cloudflare, `/proc/1/environ` holds only the allow-list plus image constants (`env.json`). |
+| 1b | Two container classes on one Worker | **Works.** One deploy created two applications (`…-agentspike`, `…-agentspiketwo`), each with its own `max_instances`. `AgentSpikeTwo` started from its DO and answered `/health` (`two-classes.json`). Every deploy that changes the image starts a rollout per application (45 s to 3 min). A request inside that window got "container is not running". |
+| 2 | Egress: `enableInternet:false` plus intercepted hosts, run from the agent's own Bash tool | **12 of 12 blocked:** example.com (with and without the proxy env), `https://1.1.1.1`, plain `http://1.1.1.1` (connection reset), `nc 1.1.1.1 443`, a node raw socket, `dig @1.1.1.1` (UDP timed out), `getent hosts`, a direct `https://api.anthropic.com`, and a `*.internal` host that is not intercepted. Most fail as 12-second timeouts (DNS hangs), not as an immediate refusal. **The gate route works:** `POST http://anthropic.internal/v1/messages` → **401 `invalid x-api-key`**, which shows the Worker added the dummy key (`session.json`). |
+| 3 | Cold start, container start → first ACP `initialize` (new DO name per run, destroyed after) | 22 runs. **Client wall: p50 7.16 s, p90 15.24 s, p95 15.33 s, max 16.04 s.** Inside the Worker: start → `initialize` p50 6.68 s / p95 14.73 s; start → port ready p50 5.71 s / p95 13.81 s. Inside the container, `initialize` takes only 0.7–1.3 s, so VM placement and boot dominate. The first run (3.0 s) hit an instance the rollout had pre-warmed. Leaving it out: p50 7.3 s / p95 15.3 s. A first pull onto a fresh host can't be measured separately, because Cloudflare distributes the image during the rollout. |
+| 4 | Long SSE through the Worker hops (container ← outbound handler; container → DO → Worker → client) | 600 s requested. **Cut at 361 s** (status 200, largest gap between events 1.2 s). Re-run with an activity request every 60 s: **cut at 302 s**. Both times the container stayed `running` as the same instance, so the cause is **not `sleepAfter`**. Something in the container path limits one HTTP stream to about 5–6 minutes; which hop is not isolated. |
+| 5 | RSS of an active session on Cloudflare | Idle 492 MiB summed RSS; peak **538 MiB** over 6 turns (agent + bridge + scripted model). The VM had 3,770 of 4,229 MiB available at idle. There are no cgroup v2 memory files inside the microVM. |
+| 5b | The scrub on Cloudflare (a dummy key in the env, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`) | **bwrap works** (user namespaces available: 16,900; the `--proc` mount succeeds). The tool shell saw `ANTHROPIC_API_KEY` **0** times in its env and **0** times in `/proc/1/environ` (it runs in its own PID namespace, with 6 processes visible), and it still reached the gate (401). Files: `scrub-on-cf.json`, `bwrap-probe.json`. |
+| 6 | A stopped container bills $0 | The API lists all 22 destroyed instances as `inactive`, with no location and no version; application health counts them as `stopped`. **No invoice line exists yet**, and usage analytics were not queried. So "$0 when stopped" rests on the published pricing plus this state. |
+
+**What this changes in the plan.**
+
+- **The ~5-minute stream cut is the new risk.**
+  - Keep each provider request under about 4 minutes (bound `max_tokens` and the thinking budget), or have the gate resume or retry.
+  - Carry the cell ↔ sidecar ACP relay over a WebSocket, and test it for an hour before Part 2 (new follow-up F8).
+- **Rollouts.** The first request after an image deploy can land in the rollout window. Part 2's start path needs a retry with backoff.
+- **Cold start.** A p95 of 15.3 s leaves 4.7 s of margin. Start the sidecar when the panel opens, not on the first send, and show "starting the agent…" from the first message.
+
+**Cleanup** (`results-cf/cleanup.log`, every command exit 0):
+
+```
+$ wrangler delete maude-agent-b0-spike --config ./wrangler.toml      → Successfully deleted maude-agent-b0-spike
+$ wrangler containers delete a0381916-9f9c-480a-977f-d1e8ce753359    → deleted (maude-agent-b0-spike-agentspike)
+$ wrangler containers delete a038c15b-8b07-40eb-ad08-a329dbfab8ba    → deleted (maude-agent-b0-spike-agentspiketwo)
+$ wrangler containers images delete maude-agent-b0-spike:b0-1|b0-2|b0-3 → Deleted (3 digests)
+verify: containers list | grep b0-spike → 0 · images list | grep b0-spike → 0 · workers.dev URL → 404
+local:  docker image rm maude-agent-b0-spike:b0-{1,2,3} (+ registry tags) → deleted; image tarballs + .spike-secret removed
+farm:   docker image rm maude-agent-b0-spike:* maude-agent-b0 → 0 left; farm clean work-b0, work-b0-hub → mirrors removed
+```
+
+Michal started Docker Desktop on this Mac, and it was left running.
+
 ## Decisions for the plan (recommended; DDR-253 to be amended in Part 1)
 
 1. **A secret-free sidecar: credentials are added at the egress gate.**
@@ -195,7 +244,8 @@ The tool shell's `env` is the same list plus what Claude Code adds itself: `CLAU
 | # | Task | Files owned | Done when |
 | --- | --- | --- | --- |
 | F1 | Amend DDR-253 (gate holds the credentials, standalone `apps/agent`, per-provider image) and the plan's Tasks 1.3 / 2.1 / 2.2 | `.ai/archive/decisions/DDR-253-*.md`, `.ai/plans/feature-cloud-cell-agent-byok.md` | Decision 3 Delivery and Task 2.2 rewritten; `maude kg import --dry-run` shows the change |
-| F2 | **B0 Cloudflare half** on a throwaway account | `spikes/agent-sidecar/cf/*` | GO/NO-GO for: two containers vs `apps/agent` + binding; `enableInternet:false` + internal hosts; this egress matrix inside; cold start incl. VM + pull, p50/p95 over ≥10 runs; SSE through the Worker hop; stopped = $0 |
+| F2 | ~~B0 Cloudflare half~~ **done 2026-12-01** (see "Cloudflare half") | `spikes/agent-sidecar/cf/*` | done |
+| F8 | Find which hop cuts a stream at ~5 minutes (the outbound handler, or DO → container), and test a 1-hour WebSocket relay through a DO to a container | a spike Worker like `cf/` | the hop and its limit are named; a WebSocket survives 60 min at 1 message/s |
 | F3 | Pure gate module: allow-list + header injection + refusal log, unit-tested; shared by the Cloudflare outbound handler and a local harness | `apps/agent/gate.mjs` (+ test) | red/green table above as `node --test` cases |
 | F4 | Production image `infra/agent/` from the spike: frozen lockfile, Claude only, no curl/dig/nc, allow-list entrypoint | `infra/agent/*`, `scripts/check-agent-image.sh` | image ≤ 800 MB; entrypoint refusal cases as a test; `check-cloud-binary.sh` unchanged and green |
 | F5 | Agent checkout read path: a bulk pack route, or a per-agent-token read ceiling | `apps/hub/src/*` (one new route) + test | a 4,000-file / 280 MiB fill in < 15 s locally with zero 429s |
@@ -204,7 +254,7 @@ The tool shell's `env` is the same list plus what Claude Code adds itself: `CLAU
 
 ## Open questions (recommended default first)
 
-- **Does Cloudflare allow user namespaces inside a container?** Default: don't depend on it. Gate-held credentials make the scrub defence in depth, so ship with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0`, and the entrypoint refuses that only when a real key is present.
+- **Does Cloudflare allow user namespaces inside a container?** **Answered: yes.** bwrap works there and the scrub hides a key that is in the env (measured). New default: credentials stay at the gate, and the image ships `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` (with bubblewrap and socat) as defence in depth.
 - **Is the agent token a scoped member token or a new class?** Default: a new class (Part 1 Task), held only at the gate. The cell re-checks the role on every write (already true for the file door: viewer → 403).
 - **Does the sidecar's disk survive sleep?** Default: assume no. Refill on wake (3 s for 940 files) once F5 lands.
 - **Gemini's 5 s start:** acceptable for Phase 3, not investigated further.

@@ -297,6 +297,7 @@ Execute in order. Each task is a self-contained slice.
 - **Risk**: secrets
 - **Validate**: `node --test apps/cells/*.test.mjs`
 - **S1 adds**: one container per person-session, the DO id includes the session id and its disk is never reused (D-B3, A-N2); `enableInternet:false` set explicitly with a test, only the session's own internal hosts registered (D-S8); F2 stays a hard stop.
+- **B0 Cloudflare adds**: accept exactly the 8 platform `CLOUDFLARE_*` env names and refuse any other; turn `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` on as a second layer (bwrap works in the Cloudflare microVM); retry starts during the 45 s–3 min image rollout window; one HTTP stream is cut at ~5–6 min, so bound each provider request and carry the agent relay over a WebSocket, proven by B0 F8 (a one-hour WS relay test) before Task 2.4 ships.
 
 #### Task 2.2a: CREATE the egress gate module (B0 F3; S1 D-B1, D-B2, A-B1, D-S3, D-S7)
 
@@ -394,7 +395,7 @@ Web-only feature (browser studio). Native iOS/Android are not applicable and are
 ## Acceptance Criteria
 
 - [x] Task 0 signed by the owner; provider terms quoted in DDR-253 (f62cb9b8f)
-- [ ] B0 note with numbers and GO on every stop condition (local half GO 2026-12-01; Cloudflare half F2 owed)
+- [x] B0 note with numbers and GO on every stop condition (2026-12-01: egress 12/12 blocked on Cloudflare, cold start p95 15.3 s, RSS peak 538 MiB; isolated spike Worker deleted)
 - [ ] S1 and S2: 0 open blockers (S1 2026-12-01: 7 blockers, all turned into tasks 1.3, 2.2, 2.2a, 2.8 or fixed in the plan text)
 - [ ] The cell binary, `CLOUD_ELIMINATED`, `CLOUD_FORBIDDEN_STRINGS`, the REFUSED `/_api/acp/*` + `/_api/agents` entries and the browser-free cell guards are byte-identical to v2.3.0
 - [ ] The sidecar env is the allow-list only, proven by a test and a deployed env dump
