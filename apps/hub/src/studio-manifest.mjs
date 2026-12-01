@@ -564,6 +564,23 @@ export const STUDIO_ROUTES = Object.freeze({
   // A cell serves ONE project. Creating a second one on its disk is a control-
   // plane action, and there is no UI in a browser tab that should reach it.
   '/_api/project/create-local': REFUSED,
+
+  // ---- the cloud-cell agent relay (plan feature-cloud-cell-agent-byok, Task 2.4) ---------------------
+  //
+  // NEW entries; the REFUSED `/_api/acp/*` + `/_api/agents` rows above stay exactly as they were: a cell
+  // still runs no local AI and holds no `claude` session. These are the relay's own doors — a frame proxy
+  // plus auth, in the cell, that talks to the agent SIDECAR (apps/agent), never to a process of its own.
+  //
+  // `status` is read-class so a viewer's panel can say "ask someone who can edit" instead of 404ing;
+  // everything that starts, stops or confirms is `summon` (Can edit and up — the same capability the
+  // agent token is minted under), and the socket is `summon` on its GET upgrade. The relay re-checks the
+  // role per frame; this row is the first of two gates, not the only one. All four are refused outright
+  // while the cell's `agentsEnabled` flag is off (the handler, not this table, knows the flag).
+  '/_api/agent/status': { safe: 'read', unsafe: null },
+  '/_api/agent/start': { safe: null, unsafe: 'summon' },
+  '/_api/agent/stop': { safe: null, unsafe: 'summon' },
+  '/_api/agent/confirm': { safe: null, unsafe: 'summon' },
+  '/_ws/agent': { safe: 'summon', unsafe: null },
 });
 
 /**

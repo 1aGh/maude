@@ -171,6 +171,7 @@ export function classifyHubRequest(
  *   request: object, response: object, method: string, path: string,
  *   canvasHost?: boolean,
  *   verify: (token: string) => object | null,
+ *   agent?: { secret: string, project: string, revocations: object, roleFor: (subject: string) => (string | null) } | null,
  *   respondJson: (status: number, body: object) => void,
  *   deps?: object,
  *   rows?: readonly object[],
@@ -185,6 +186,9 @@ export async function runHubRoutes(ctx) {
     scope,
     canvasDoor: row.canvasDoor === true,
     verify: ctx.verify,
+    // Cloud-cell agent (Task 1.4 wiring, 2.4): an agent bearer is judged by the gate, never by `verify`.
+    // Absent (agents off, or the canvas origin) the gate refuses an agent-shaped bearer outright.
+    agent: ctx.agent ?? null,
   });
   if (refusal) {
     ctx.respondJson(refusal.status, refusal.body);
