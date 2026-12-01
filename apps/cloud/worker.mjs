@@ -23,6 +23,7 @@ import {
   loadClaim,
   SERVER_UPDATE,
 } from './access-forward.mjs';
+import { handleSessionTicket } from './ai-key-handout.mjs';
 import { track } from './analytics.mjs';
 import { currentAccount, handleAuth } from './auth-routes.mjs';
 import { deriveCellSecret, mintProjectToken, secretsMatch } from './cell-token.mjs';
@@ -77,6 +78,10 @@ import { handleReport } from './report.mjs';
 import { SCHEMA_SQL } from './schema.mjs';
 import { handleSearch } from './search.mjs';
 import { projectRefFromEvent, verifyStripeSignature } from './stripe-webhook.mjs';
+
+// Cloud agent key handout (DDR-253, plan Task 1.3): a named RPC entrypoint bound only
+// to apps/agent over a service binding. It has no fetch path.
+export { AiKeyHandout } from './ai-key-handout.mjs';
 
 // The main module exports only handlers (the default object, functions):
 // workerd treats every named export as an entrypoint, and a current local
@@ -314,6 +319,10 @@ export default {
     // Search (the nav's field): a page of what this person may already open.
     const searchSurface = await handleSearch(request, env, { account });
     if (searchSurface) return searchSurface;
+
+    // Cloud agent session ticket (Task 1.3): top-level, CSRF-checked form post only.
+    const agentSurface = await handleSessionTicket(request, env, { account });
+    if (agentSurface) return agentSurface;
 
     // Identity surface (pages, signup/login, Google, grant mint) — Phase 13.
     const auth = await handleAuth(request, env, { ctx, account });

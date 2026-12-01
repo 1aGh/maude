@@ -267,6 +267,7 @@ Execute in order. Each task is a self-contained slice.
 - **Gotcha**: a public request to the path must 404 (test it). Owner-run deploy config for the binding lives in `1aGh/maude-deploy`, so write the wrangler.toml change here and leave the deploy to the owner.
 - **Validate**: `node --test apps/cloud/*.test.mjs apps/cells/*.test.mjs`
 - **S1 adds**: the gate re-checks key status no older than 60 s, or the control plane pushes a kill; DDR and plan agree that a replaced key stops live sessions (D-S4); the `SameSite=Lax` cookie cannot start a session from another tenant's canvas — session start requires a top-level, CSRF-checked request (A-S5).
+- **Done (2026-12-01, `38f6b952f`, merge `917de284e`, wired in `worker.mjs`).** `AiKeyHandout` RPC entrypoint (`redeem`, `keyStatus`: active/replaced/removed/killed/revoked/unavailable), `POST /agent/session` ticket route behind Fetch-Metadata navigate + CSRF, migration v26 `ai_session_tickets`, secrets `AI_AGENT_TICKET_SECRET` + `AI_AGENT_KILL`. **Open for Task 2.4/2.5 (owner call):** the strict top-level gate means a cell shell cannot start a session itself — either a control-plane page/button posts the form and hands the ticket back, or an explicit allow-list for the project's own shell. Real-workerd load of the entrypoint is owed to S2. `apps/agent` binding: `[[services]] binding = "AI_KEY_HANDOUT" service = "maude-cloud" entrypoint = "AiKeyHandout"`.
 
 #### Task 1.4: CREATE the agent token (per subject, editor, short-lived, revocable)
 
@@ -363,6 +364,7 @@ Execute in order. Each task is a self-contained slice.
 
 - **Do**: Move the draft runbook from the defender report into `.ai/runbooks/cloud-agent-key-leak.md`: revoke = delete row + stop sessions + kill switch; KEK leak = rotate and re-wrap, notify; deploy-token blast radius (D-N6).
 - **Validate**: S2 walks it once on the throwaway app.
+- **Done (2026-12-01, `7559dfe8b`).** `.ai/runbooks/cloud-agent-key-leak.md`. A KEK re-wrap script is owed (S2); until then routine rotation is not offered and a compromise uses the delete-all path.
 
 ### Part 3: render-backed verbs (after Part 2 soaks)
 
