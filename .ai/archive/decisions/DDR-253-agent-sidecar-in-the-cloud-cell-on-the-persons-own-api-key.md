@@ -158,6 +158,8 @@ The question for each provider: may a customer's own API key drive an agent on a
 
 **Dissent preserved from the debate (BREAKER, quoted):** "don't build it — every BYOK user could install the desktop; the pull is the owner wanting it, not users being blocked." The owner's sign-off (Task 0) and the B0 stop conditions answer it; argument does not.
 
+- **The desktop hop (S1 A-S4, plan Task 2.9).** A cloud agent's writes sync to members' Macs, where a desktop AI that has web access can read them. Maude marks those files from the cell's own record of who wrote them last and tells the desktop AI to treat them as untrusted, but that is guidance to the model, not a barrier. A file keeps its mark through a desktop AI's edit and clears only when a person edits it. Media the agent uploads, and comments, are not marked.
+
 ## Consequences
 
 - Maude Cloud gains its first service that acts on tenant content with a write capability. The agent token is new privileged surface and is reviewed as such (plan Task 1.4, `Risk: auth`).

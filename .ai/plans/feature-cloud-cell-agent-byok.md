@@ -365,6 +365,7 @@ Execute in order. Each task is a self-contained slice.
 - **Do**: Cloud agent writes sync to members' Macs, where desktop agents may have web on. Mark files last written by a cloud agent session in the file plane; the desktop chat treats them as untrusted content (provenance line in the prompt) and DDR-253 names the residual risk.
 - **Files**: `apps/studio/sync/*`, `apps/studio/acp/*`, DDR-253
 - **Validate**: a desktop session that reads a cloud-agent-written file shows the provenance line.
+- **Done (2026-12-02, merge `60ef74ca5`).** `sync/cloud-agent-marks.ts` keeps per-lane marks in `_untrusted/cloud-agent.json` from cell origin (`origin.client === 'maude-agent'` + `sessionId`), cleared only by a person's write; `acp/cloud-agent-provenance.ts` adds a `[maude-provenance]` block to every desktop turn (names reduced to a safe alphabet, capped at 20). Depends on the hub stamping the agent origin itself (Task 2.8). Not marked: uploaded media, comments. DDR-253 § Residual risk names it.
 
 #### Task R1: LAND the key-leak runbook (S1 D-S13)
 
