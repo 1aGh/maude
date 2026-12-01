@@ -82,7 +82,7 @@ If the egress restriction cannot be enforced and proven red/green on Cloudflare 
 - **Visibility.** Write-only. The interface shows the provider and the last four characters.
 - **Delivery.** When a session starts, the control plane checks over a **service binding** that the person is a current Can-edit member of the project, then hands the key to the agent Worker's egress gate, which adds it to outbound provider requests only (B0 amendment: never the sidecar's environment).
 - **The key never enters the cell container.** It is never logged, framed or returned.
-- **Rotation.** A replaced key takes effect on the next session start. Removing a key stops live sessions.
+- **Rotation.** Replacing a key and removing a key both stop live sessions (S1 D-S4): the handout gives the gate a key version and a 60-second status TTL, the gate asks `keyStatus` at least that often, and anything but `active` (replaced, removed, killed, a lost editor role) drops the key and stops the session. A replaced key therefore applies to the next session, which starts on the new key.
 - **The KEK.** It is rotated by re-wrapping the data keys, as a scripted runbook step; the old KEK stays readable as `AI_KEYS_KEK_V<old>` until every row is re-wrapped. Each ciphertext is bound to account + provider + KEK version as AES-GCM authenticated data (S1 D-S5). **A KEK compromise means every stored key is leaked:** people are told to delete their keys at the provider, then the rows are deleted (runbook, plan Task R1).
 - **Custody boundary includes the deploy token (S1 D-N6).** The `1aGh/maude-deploy` `CLOUDFLARE_API_TOKEN` can deploy a control-plane Worker that reads `AI_KEYS_KEK`, so it is part of the boundary and stays scoped to the Workers it deploys.
 

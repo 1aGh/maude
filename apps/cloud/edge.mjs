@@ -170,6 +170,35 @@ export function sameSiteGate(request, url) {
 }
 
 /**
+ * Is this POST a top-level form navigation from one of OUR OWN pages, and
+ * nothing else? STRICTER than `sameSiteGate` on every axis, for the one route
+ * that spends a person's AI key (`/agent/session`, feature-cloud-cell-agent-
+ * byok, S1 A-S5):
+ *
+ *   - `Sec-Fetch-Site` must be exactly `same-origin`. `same-site` is refused
+ *     (that is a tenant's canvas on a sibling subdomain, whose `SameSite=Lax`
+ *     cookie rides along) and so is `none` (typed URL / bookmark: a POST cannot
+ *     be one);
+ *   - `Sec-Fetch-Mode` must be `navigate`, so no script on any page, ours
+ *     included, can call it with `fetch`/XHR;
+ *   - `Sec-Fetch-Dest` must be `document`, so a frame (`iframe`, `frame`,
+ *     `embed`, `object`) is refused even from our own origin;
+ *   - and, unlike `sameSiteGate`, a MISSING header is refused: no
+ *     non-browser client has a reason to start a browser chat session, and a
+ *     client that forges all three is not the threat this gate is for (the
+ *     CSRF token still has to match).
+ *
+ * Returns `null` when the request passes, otherwise the name of the header
+ * that failed (for a log line; never shown to the sender).
+ */
+export function topLevelPostGate(request) {
+  if (request.headers.get('sec-fetch-site') !== 'same-origin') return 'sec-fetch-site';
+  if (request.headers.get('sec-fetch-mode') !== 'navigate') return 'sec-fetch-mode';
+  if (request.headers.get('sec-fetch-dest') !== 'document') return 'sec-fetch-dest';
+  return null;
+}
+
+/**
  * The header floor every response gets.
  *
  * `frame-ancestors 'none'` matters most: the cell and the view origins both
