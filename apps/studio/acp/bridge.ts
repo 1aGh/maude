@@ -2380,7 +2380,14 @@ export class AcpBridge {
   /** Send a user turn for `chatId` and resolve when it completes. */
   async prompt(
     text: string,
-    chatId: string
+    chatId: string,
+    /**
+     * Task 2.9 (S1 A-S4) — context this turn carries BESIDE the person's words: the provenance block
+     * for files a cloud agent session wrote (`cloud-agent-provenance.ts`). It rides as its own text
+     * block after the message, and the transcript records it as a `bootstrap` entry: invisible to the
+     * panel, not to the audit.
+     */
+    extra?: { provenance?: string | null }
   ): Promise<{ stopReason: PromptResponse['stopReason']; refusal?: string }> {
     await this.ensureStarted();
     if (!this.conn) throw new Error('ACP adapter not ready');
@@ -2412,6 +2419,14 @@ export class AcpBridge {
       }
     }
     await this.appendTranscript({ role: 'user', text });
+    const provenance = extra?.provenance?.trim() || null;
+    if (provenance) {
+      await this.appendTranscript({
+        role: 'bootstrap',
+        kind: 'cloud-agent-provenance',
+        text: provenance,
+      });
+    }
 
     // issue-82 — race the real adapter response against a forced rejection
     // `cancel()`/`stop()` can trigger. `turn.settled` resolves the moment the
@@ -2448,6 +2463,7 @@ export class AcpBridge {
         blocks.push({ type: 'text', text: studioBriefPreamble(this.opts.studioBrief) });
       }
       blocks.push({ type: 'text', text });
+      if (provenance) blocks.push({ type: 'text', text: provenance });
       const promptCall = conn.prompt({ sessionId, prompt: blocks });
       promptCall.catch(() => {}); // a forced-reject race must not surface as an unhandled rejection
       response = await Promise.race([promptCall, forced]);
