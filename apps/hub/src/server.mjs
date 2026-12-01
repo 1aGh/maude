@@ -215,6 +215,14 @@ import {
   walkIntervalFromEnv,
 } from './journal.mjs';
 import { createKnownCanvasesFile, storedGrantCanvases } from './known-canvases.mjs';
+import { openAgentRevocations } from './agent-revocations.mjs';
+import {
+  AGENT_CONTROL_PATH,
+  createAgentControl,
+  createRoleLookup,
+  handleAgentControlRoute,
+} from './agent-control.mjs';
+import { withAgentVerify } from './agent-token.mjs';
 import { LOOPBACK_HOSTS, sanitizeForLog } from './log-safety.mjs';
 import {
   cacheBudgetFor,
@@ -991,6 +999,30 @@ export function createHub(config = {}) {
     }
   };
 
+  // CLOUD-CELL AGENT (plan feature-cloud-cell-agent-byok, Tasks 1.4 + 2.4). OFF unless the cell says
+  // `MAUDE_AGENTS_ENABLED=1` (the cells Worker sets it per cell): then an agent-shaped bearer is judged by
+  // `hubAccessRefusal({ agent })` and `withAgentVerify`, and the studio child's relay is handed ONE thing,
+  // a per-boot loopback token for `/_agent-control` (agent-control.mjs). Off, an agent bearer is refused
+  // outright (`AGENT_REFUSAL_DISABLED`) and the child gets nothing.
+  const agentsEnabled =
+    workspaceMode && process.env.MAUDE_AGENTS_ENABLED === '1' && Boolean(secret);
+  const agentRevocations = agentsEnabled ? openAgentRevocations({ dataDir }) : null;
+  const agentRoles = agentsEnabled ? createRoleLookup({ dataDir }) : null;
+  const agentControl = agentsEnabled
+    ? createAgentControl({
+        secret,
+        project: process.env.MAUDE_TENANT_ID || 'local',
+        revocations: agentRevocations,
+        roleFor: (subject) => agentRoles.roleFor(subject),
+        audit,
+      })
+    : null;
+  const agentControlToken = agentControl ? randomBytes(32).toString('hex') : null;
+  /** `{ secret, project, revocations, roleFor }` for the gate; null = agents off. */
+  const agentGate = agentControl?.gate ?? null;
+  /** The peer verifier every handler below uses: a store token, or an agent token re-resolved NOW. */
+  const verifyPeer = withAgentVerify((token) => verifyToken(dataDir, token, secret), agentGate);
+
   const studioEnabled = workspaceMode && process.env.MAUDE_STUDIO_CHILD !== '0';
   // DESKTOP ↔ CLOUD LIVE PAIRING (variant C2) — mint the child's credential.
   //
@@ -1008,6 +1040,13 @@ export function createHub(config = {}) {
       ? {
           MAUDE_LOOPBACK_SYNC_URL: `http://127.0.0.1:${port}`,
           MAUDE_LOOPBACK_SYNC_TOKEN: studioPairingToken,
+        }
+      : {}),
+    ...(agentControlToken
+      ? {
+          MAUDE_AGENTS_ENABLED: '1',
+          MAUDE_AGENT_CONTROL_URL: `http://127.0.0.1:${port}`,
+          MAUDE_AGENT_CONTROL_TOKEN: agentControlToken,
         }
       : {}),
     ...(materializeToken
@@ -1150,7 +1189,12 @@ export function createHub(config = {}) {
     graceMs: config.switchGraceMs ?? 1500,
     connections: () => [...peers.values()].map((p) => p.connection).filter(Boolean),
     kickLabel,
-    kickEmail: (email) => studioProxy?.closeUpgrades({ email }) ?? 0,
+    // A person whose sessions end (offboarding, a narrowing) loses their agent sessions with them: the
+    // agent token is revoked on the spot, not at its next re-read (Decision 5: role changes).
+    kickEmail: (email) => {
+      agentControl?.revokeSubject(email, 'role-changed');
+      return studioProxy?.closeUpgrades({ email }) ?? 0;
+    },
     sweepNow: () => (revocationSweep?.enabled ? revocationSweep.tick() : null),
   });
 
@@ -1688,7 +1732,8 @@ export function createHub(config = {}) {
           method,
           path: authPath,
           canvasHost: Boolean(studioProxy && isCanvasHost(request)),
-          verify: (token) => verifyToken(dataDir, token, secret),
+          verify: verifyPeer,
+          agent: agentGate,
           respondJson: (status, payload) => respondJson(response, status, payload),
           // The v2 handlers' doors into the project (S1.7 routes-v2/trash.mjs, S9.6 access,
           // S9.7 comments, S4.6 votes) and S3.7b `/present/<canvas>`'s collaborators.
@@ -2028,7 +2073,7 @@ export function createHub(config = {}) {
           path: authPath,
           method,
           bearer: (request.headers?.authorization ?? '').replace(/^Bearer\s+/i, '').trim() || null,
-          verify: (token) => verifyToken(dataDir, token, secret),
+          verify: verifyPeer,
           matchesScope,
           listDocuments: listDocs,
           listTombstones: () => listTombstones(dataDir),
@@ -2056,7 +2101,7 @@ export function createHub(config = {}) {
           path: authPath,
           method,
           bearer: (request.headers?.authorization ?? '').replace(/^Bearer\s+/i, '').trim() || null,
-          verify: (token) => verifyToken(dataDir, token, secret),
+          verify: verifyPeer,
           matchesScope,
           deleteDocument: (name) => {
             deleteDocument({ name, server, sqlitePath, dataDir, docsTail });
@@ -2084,7 +2129,7 @@ export function createHub(config = {}) {
           path: authPath,
           method,
           bearer: (request.headers?.authorization ?? '').replace(/^Bearer\s+/i, '').trim() || null,
-          verify: (token) => verifyToken(dataDir, token, secret),
+          verify: verifyPeer,
           matchesScope,
           designRoot:
             workspaceMode && repoDir
@@ -2111,6 +2156,24 @@ export function createHub(config = {}) {
       // Cell materializer — the studio child's loopback hop. Hub-internal: in
       // NEITHER canvas allowlist, never proxied, a bare 404 to anyone without
       // the per-boot child token (see handleMaterializeRoute).
+      // Cloud-cell agent relay — the studio child's loopback hop for tokens, roles, nonces and the audit
+      // log (agent-control.mjs). Hub-internal like `/_materialize`: in NEITHER canvas allowlist, never
+      // proxied, a bare 404 to anyone without the per-boot child token.
+      if (authPath === AGENT_CONTROL_PATH && !(studioProxy && isCanvasHost(request))) {
+        try {
+          await handleAgentControlRoute({
+            request,
+            response,
+            method,
+            control: agentControl,
+            token: agentControlToken,
+          });
+        } catch (err) {
+          console.error(`[agent-control] route failed: ${sanitizeForLog(err.message)}`);
+          if (!response.headersSent) response.writeHead(500).end();
+        }
+        bailFromOnRequest();
+      }
       if (authPath === MATERIALIZE_PATH && !(studioProxy && isCanvasHost(request))) {
         try {
           await handleMaterializeRoute({
@@ -2296,7 +2359,7 @@ export function createHub(config = {}) {
           method,
           query: Object.fromEntries(new URL(url, 'http://x').searchParams),
           bearer: (request.headers?.authorization ?? '').replace(/^Bearer\s+/i, '').trim() || null,
-          verify: (token) => verifyToken(dataDir, token, secret),
+          verify: verifyPeer,
           matchesScope,
           designRoot: journalDesignRoot,
           journal,
@@ -2334,7 +2397,7 @@ export function createHub(config = {}) {
           method,
           query: Object.fromEntries(new URL(url, 'http://x').searchParams),
           bearer: (request.headers?.authorization ?? '').replace(/^Bearer\s+/i, '').trim() || null,
-          verify: (token) => verifyToken(dataDir, token, secret),
+          verify: verifyPeer,
           matchesScope,
           repoDir: workspaceMode ? repoDir : null,
           designRoot: journalDesignRoot,
@@ -3319,6 +3382,8 @@ export function createHub(config = {}) {
       stopBackups();
       mirror?.stop();
       rateStore.close();
+      agentRoles?.close();
+      agentRevocations?.close();
       if (walkImportTimer !== null) {
         clearInterval(walkImportTimer);
         walkImportTimer = null;

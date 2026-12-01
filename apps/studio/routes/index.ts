@@ -17,6 +17,7 @@
 import { resolveAccess } from '../access/scope.ts';
 import { createAgentRuns } from '../agent-runs.ts';
 import { type AgentRouteDeps, agentRouteSpecs } from './agent.ts';
+import { type AgentRelayRouteDeps, createAgentRelayRoutes } from './agent-relay.ts';
 import { createAgentsRoutes } from './agents.ts';
 import { type AiRouteDeps, createAiRoutes } from './ai.ts';
 import { type AnnotationRouteDeps, createAnnotationRoutes } from './annotations.ts';
@@ -181,6 +182,12 @@ export interface RouteDeps {
   ds?: DsRouteDeps;
   /** S4.14 — `/_api/votes*`: formal votes (local board ballots, or a proxy to a `votes-v1` hub) */
   votes?: VoteRouteDeps;
+  /**
+   * Cloud-cell agent relay (feature-cloud-cell-agent-byok, Task 2.4) — `/_api/agent/{status,start,stop,confirm}`
+   * (main origin only). Absent, the process-wide relay built from the cell's env serves them: off by default,
+   * every route but `status` refuses while `agentsEnabled` is off.
+   */
+  agentRelay?: AgentRelayRouteDeps;
   /** S6.15 — `POST /_api/help/add-guides`: Help › Help and guides adds the two guide canvases (Q10) */
   helpGuides?: HelpGuidesDeps;
 }
@@ -213,6 +220,8 @@ export function allSpecs(deps: RouteDeps): RouteSpec[] {
     ...createOutboxRoutes(deps.outbox),
     ...createProjectFormatRoutes(deps.projectFormat),
     ...agentRouteSpecs(deps.agent),
+    // Task 2.4 — the cloud cell's agent relay: a frame proxy plus auth, spawns nothing (routes/agent-relay.ts)
+    ...createAgentRelayRoutes(deps.agentRelay),
     ...createShellRoutes({
       ...deps.shell,
       runs: deps.agent.runs,

@@ -107,6 +107,8 @@ export const SWEEP_REQUESTS = {
   '/api/project-config': (tg) => getPost('/api/project-config', tg),
   '/api/project-format': (tg) => getPost('/api/project-format', tg),
   '/_materialize': (tg) => getPost('/_materialize', tg),
+  // cloud-cell agent relay's loopback hop: a bare 404 to anyone without the per-boot bearer (agent-control.mjs)
+  '/_agent-control': (tg) => getPost('/_agent-control', tg),
   '/assets/*': (tg) => [
     ['GET', `/${tg.asset}`],
     ['HEAD', `/${tg.asset}`],

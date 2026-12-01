@@ -1,0 +1,112 @@
+// agent-relay/authority.ts — the relay's door into the HUB, over the loopback hop the hub minted for this
+// process (apps/hub/src/agent-control.mjs). The relay (a frame proxy plus auth, in the cell's studio child)
+// holds no hub secret: minting an agent token, re-reading a person's role, revoking a session, asking for a
+// confirmation nonce and writing the audit log are the hub's own state, so it asks.
+//
+// Everything fails CLOSED: a hub that does not answer is "no role", "no token", "no nonce". The relay then
+// refuses or ends the session; it never guesses a yes.
+
+export type AuthorityRefusal = { ok: false; reason: string };
+
+export interface AgentAuthority {
+  /** The person's CURRENT role and whether it may run an agent (Can edit and up). `null` = unknown, treated as no. */
+  role(subject: string): Promise<{ role: string | null; canSummon: boolean } | null>;
+  mint(args: {
+    sid: string;
+    subject: string;
+  }): Promise<{ ok: true; token: string } | AuthorityRefusal>;
+  revoke(sid: string, reason: string): Promise<void>;
+  /** The cell's own words for deleting `rel`. */
+  describe(args: {
+    sid: string;
+    subject: string;
+    rel: string;
+  }): Promise<{ ok: true; description: string } | AuthorityRefusal>;
+  /** A one-time nonce, only for the SAME words `describe` gave (the browser echoes what it showed). */
+  confirm(args: {
+    sid: string;
+    subject: string;
+    rel: string;
+    description: string;
+  }): Promise<{ ok: true; nonce: string; description: string } | AuthorityRefusal>;
+  audit(event: { kind: string; sid: string; subject: string; detail?: string }): Promise<void>;
+}
+
+export const AGENT_CONTROL_PATH = '/_agent-control';
+
+const REASON_RE = /^[a-z0-9-]{1,40}$/;
+
+/**
+ * The real authority: `POST <url>/_agent-control` with the per-boot bearer. `fetchImpl` is a test seam.
+ */
+export function createControlAuthority(opts: {
+  url: string;
+  token: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): AgentAuthority {
+  const base = opts.url.replace(/\/+$/, '');
+  const doFetch = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 5_000;
+
+  async function call(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+    try {
+      const res = await doFetch(`${base}${AGENT_CONTROL_PATH}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${opts.token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+        redirect: 'manual',
+      });
+      const json = (await res.json()) as unknown;
+      return json && typeof json === 'object' ? (json as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+  const refusal = (r: Record<string, unknown> | null): AuthorityRefusal => ({
+    ok: false,
+    reason:
+      typeof r?.reason === 'string' && REASON_RE.test(r.reason)
+        ? (r.reason as string)
+        : 'unavailable',
+  });
+
+  return {
+    async role(subject) {
+      const r = await call({ op: 'role', subject });
+      if (r?.ok !== true) return null;
+      return {
+        role: typeof r.role === 'string' ? r.role : null,
+        canSummon: r.canSummon === true,
+      };
+    },
+    async mint({ sid, subject }) {
+      const r = await call({ op: 'mint', sid, subject });
+      return r?.ok === true && typeof r.token === 'string'
+        ? { ok: true, token: r.token }
+        : refusal(r);
+    },
+    async revoke(sid, reason) {
+      await call({ op: 'revoke', sid, reason });
+    },
+    async describe({ sid, subject, rel }) {
+      const r = await call({ op: 'describe', sid, subject, rel });
+      return r?.ok === true && typeof r.description === 'string'
+        ? { ok: true, description: r.description }
+        : refusal(r);
+    },
+    async confirm({ sid, subject, rel, description }) {
+      const r = await call({ op: 'confirm', sid, subject, rel, description });
+      return r?.ok === true && typeof r.nonce === 'string' && typeof r.description === 'string'
+        ? { ok: true, nonce: r.nonce, description: r.description }
+        : refusal(r);
+    },
+    async audit({ kind, sid, subject, detail }) {
+      await call({ op: 'audit', kind, sid, subject, detail: detail ?? '' });
+    },
+  };
+}

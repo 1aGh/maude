@@ -32,6 +32,7 @@
 // project format must fence (V2-1.12 §5.4) asks the format itself.
 
 import { hubAccessRefusal } from '../access-gate.mjs';
+import { AGENT_CONTROL_ROWS } from '../agent-control.mjs';
 import { ASSET_PRESENCE_ROWS } from '../asset-presence.mjs';
 import { DS_GRANT_ROWS } from '../ds-grants.mjs';
 import { DS_LIBRARY_ROWS } from '../ds-library.mjs';
@@ -65,6 +66,7 @@ export const HUB_ROUTE_ROWS = Object.freeze([
   ...DS_GRANT_ROWS, // S10.18a-2
   ...SHARE_ROWS, // P8 — a cloud tab's Share sheet / Ask to edit (the desktop's fixed map)
   ...OWNER_PURGE_ROWS, // 2.0.7 #8 — the owner's confirmed bulk purge (owner-purge.mjs)
+  ...AGENT_CONTROL_ROWS, // cloud-cell agent relay's loopback hop (agent-control.mjs)
 ]);
 
 /** The studio's lane (and any path no row names): the pre-v2 write gate. */
@@ -171,6 +173,7 @@ export function classifyHubRequest(
  *   request: object, response: object, method: string, path: string,
  *   canvasHost?: boolean,
  *   verify: (token: string) => object | null,
+ *   agent?: { secret: string, project: string, revocations: object, roleFor: (subject: string) => (string | null) } | null,
  *   respondJson: (status: number, body: object) => void,
  *   deps?: object,
  *   rows?: readonly object[],
@@ -185,6 +188,9 @@ export async function runHubRoutes(ctx) {
     scope,
     canvasDoor: row.canvasDoor === true,
     verify: ctx.verify,
+    // Cloud-cell agent (Task 1.4 wiring, 2.4): an agent bearer is judged by the gate, never by `verify`.
+    // Absent (agents off, or the canvas origin) the gate refuses an agent-shaped bearer outright.
+    agent: ctx.agent ?? null,
   });
   if (refusal) {
     ctx.respondJson(refusal.status, refusal.body);
