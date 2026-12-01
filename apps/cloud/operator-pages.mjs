@@ -1637,6 +1637,7 @@ export function operatorEventsPage({ account, metrics = null, sampled = false })
       title: 'Usage',
       active: 'operator-events',
       lede: 'Server-side product analytics, emitted by the edge and read back over the Analytics Engine SQL API.',
+      actions: '<a class="btn btn--ghost" href="/operator/agents">Agent usage</a>',
       body: card(
         'Analytics is not connected',
         `${note('Events are being written — the binding is part of the Worker. Reading them back needs a separate token with <span class="mono">Account Analytics Read</span> and nothing else:')}
@@ -1658,6 +1659,7 @@ export function operatorEventsPage({ account, metrics = null, sampled = false })
     account,
     title: 'Usage',
     active: 'operator-events',
+    actions: '<a class="btn btn--ghost" href="/operator/agents">Agent usage</a>',
     lede: sampled
       ? 'Analytics Engine sampled this window, so the counts are approximations — shown with a leading ~.'
       : 'Server-side product analytics. Account ids and action names only: no email, no content, no third party.',
@@ -1678,6 +1680,86 @@ export function operatorEventsPage({ account, metrics = null, sampled = false })
           ? `<table class="ma-table"><thead><tr><th scope="col">Event</th><th scope="col" class="ma-num">Count</th></tr></thead><tbody>${byName}</tbody></table>`
           : note('No events in the window.')
       )}`,
+  });
+}
+
+// ------------------------------------------------------------------ agent usage
+
+/**
+ * Who used the cloud agent this month, and the one switch: turn it off (or back on) for an account.
+ * `report` is `agentUsageReport()`'s answer, or `null` when it could not be read (a migration not
+ * applied, D1 down): said plainly, never an empty table that looks like "nobody used it". Hours and
+ * counts only — the report carries no prompt, no file and no key (agent-usage.mjs).
+ */
+export function operatorAgentsPage({ account, report = null, csrf, notice = null, error = null }) {
+  const body = [];
+  if (notice) body.push(`<p class="ok">${esc(notice)}</p>`);
+  if (error) body.push(`<p class="error" role="alert">${esc(error)}</p>`);
+  if (!report) {
+    body.push(
+      card(
+        'Agent usage could not be read',
+        note('The usage table did not answer just now. Nothing was changed. Try again in a minute.')
+      )
+    );
+  } else {
+    const rows = (report.accounts ?? [])
+      .map((a, i) => {
+        const state = !a.enabled
+          ? statusWord('off', 'Off')
+          : a.overCap
+            ? statusWord('warn', 'Over the cap')
+            : statusWord('ok', 'On');
+        const flip = a.enabled
+          ? sheet({
+              title: 'Turn off',
+              action: `/operator/agents/${a.accountId}/switch`,
+              csrf,
+              hidden: { enabled: '0' },
+              note: 'The agent stops starting for this account. A session already running ends at its own limit.',
+              submit: 'Turn the agent off',
+              id: `agent-${i}`,
+              danger: true,
+            })
+          : sheet({
+              title: 'Turn on',
+              action: `/operator/agents/${a.accountId}/switch`,
+              csrf,
+              hidden: { enabled: '1' },
+              submit: 'Turn the agent on',
+              id: `agent-${i}`,
+            });
+        return `<tr>
+        <td>${who({ name: a.email ?? a.accountId, sub: a.accountId, seed: a.email ?? a.accountId, href: `/operator/accounts/${a.accountId}` })}</td>
+        <td class="ma-num">${esc(a.hours)} h</td>
+        <td class="ma-num">${num(a.sessions)}</td>
+        <td class="ma-num">${num(a.openSessions)}</td>
+        <td>${state}${a.alerted ? ' <span class="ma-quiet">alerted</span>' : ''}</td>
+        <td>${flip}</td>
+      </tr>`;
+      })
+      .join('\n');
+    body.push(
+      card(
+        `Agent hours, ${report.month}`,
+        (report.accounts ?? []).length
+          ? `<div class="ma-scroll"><table class="ma-table">
+          <thead><tr><th scope="col">Account</th><th scope="col" class="ma-num">Hours</th><th scope="col" class="ma-num">Sessions</th><th scope="col" class="ma-num">Open now</th><th scope="col">Agent</th><th scope="col"><span class="ma-sr">Switch</span></th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>`
+          : note('Nobody has used the agent this month.')
+      )
+    );
+  }
+  return shell({
+    account,
+    title: 'Agent usage',
+    active: 'operator-events',
+    lede: report
+      ? `Agent time per account, most first. The fair-use cap is ${report.capHours} hours a month. Opening this page is recorded, and so is every switch.`
+      : 'Agent time per account.',
+    actions: '<a class="btn btn--ghost" href="/operator/events">Usage</a>',
+    body: body.join('\n'),
   });
 }
 
@@ -1735,5 +1817,36 @@ export function allOperatorHtml() {
     }),
     operatorNewProjectPage({ account, csrf: 'x'.repeat(32) }),
     operatorEventsPage({ account, metrics: null }),
+    operatorAgentsPage({
+      account,
+      csrf: 'x'.repeat(32),
+      report: {
+        month: '2026-12',
+        capHours: 200,
+        accounts: [
+          {
+            accountId: 'acct_1',
+            email: 'a@example.com',
+            hours: 12.5,
+            sessions: 4,
+            openSessions: 1,
+            overCap: false,
+            alerted: false,
+            enabled: true,
+          },
+          {
+            accountId: 'acct_2',
+            email: 'b@example.com',
+            hours: 210,
+            sessions: 40,
+            openSessions: 0,
+            overCap: true,
+            alerted: true,
+            enabled: false,
+          },
+        ],
+      },
+    }),
+    operatorAgentsPage({ account, report: null, csrf: 'x'.repeat(32) }),
   ].join('\n');
 }

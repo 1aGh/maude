@@ -21,6 +21,7 @@ import {
   money,
   num,
   operatorAccountsPage,
+  operatorAgentsPage,
   operatorEventsPage,
   operatorOverviewPage,
   operatorProjectPage,
@@ -396,6 +397,64 @@ describe('the events page degrades rather than errors', () => {
     });
     assert.match(html, />12</);
     assert.doesNotMatch(html, /~12/);
+  });
+});
+
+// -------------------------------------------------------------- agent usage
+
+describe('the agent usage page', () => {
+  const report = (over = {}) => ({
+    month: '2026-12',
+    capHours: 200,
+    accounts: [
+      {
+        accountId: 'acct_1',
+        email: '<img src=x onerror=alert(1)>@example.com',
+        hours: 12.5,
+        sessions: 4,
+        openSessions: 1,
+        overCap: false,
+        alerted: false,
+        enabled: true,
+      },
+      {
+        accountId: 'acct_2',
+        email: 'b@example.com',
+        hours: 210,
+        sessions: 40,
+        openSessions: 0,
+        overCap: true,
+        alerted: true,
+        enabled: false,
+      },
+    ],
+    ...over,
+  });
+
+  it('escapes what a customer controls, offers the right flip per row, and carries the token', () => {
+    const html = operatorAgentsPage({ account, report: report(), csrf: 'tok'.repeat(10) });
+    assert.doesNotMatch(html, /<img src=x/);
+    assert.match(html, /&lt;img src=x/);
+    assert.match(html, /name="enabled" value="0"/);
+    assert.match(html, /name="enabled" value="1"/);
+    assert.match(html, /Over the cap|Off/);
+    assert.equal((html.match(/name="csrf"/g) ?? []).length, 2);
+    assert.match(html, /200 hours a month/);
+  });
+
+  it('an unreadable report is said, and an empty month is said differently', () => {
+    assert.match(
+      operatorAgentsPage({ account, report: null, csrf: 'x'.repeat(32) }),
+      /could not be read/
+    );
+    assert.match(
+      operatorAgentsPage({ account, report: report({ accounts: [] }), csrf: 'x'.repeat(32) }),
+      /Nobody has used the agent this month/
+    );
+  });
+
+  it('the Usage page links to it', () => {
+    assert.match(operatorEventsPage({ account, metrics: null }), /href="\/operator\/agents"/);
   });
 });
 
