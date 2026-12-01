@@ -89,7 +89,7 @@ fi
 SENTINELS="MAUDE_S3_SECRET_ACCESS_KEY deriveSecret HUB_SECRET MAUDE_PROJECT_TOKEN_KEY MAUDE_TUNNEL_TOKEN CELL_SECRET_MASTER"
 found=""
 for s in $SENTINELS; do
-  for d in opt/maude opt/plugins; do
+  for d in opt/maude; do
     [ -d "$ROOT/$d" ] || continue
     if grep -rqaF --exclude=assert-agent-containment.sh -e "$s" "$ROOT/$d" 2>/dev/null; then
       found="$found $s($d)"
@@ -102,7 +102,7 @@ if [ -n "$found" ]; then
 else
   ok "no cell secret vocabulary in the server or the plugin text"
 fi
-[ -e "$ROOT/opt/maude/bin/maude-server" ] || bad "opt/maude/bin/maude-server is missing"
+[ -e "$ROOT/opt/maude/bin/maude-agent" ] || bad "opt/maude/bin/maude-agent is missing"
 
 # ---- 5. the adapter IS here ----------------------------------------------------
 NM="$ROOT/opt/agent/node_modules"

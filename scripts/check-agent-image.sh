@@ -13,7 +13,7 @@
 #   scripts/check-agent-image.sh --rm-image               # remove the image it built when done
 #
 # `--stub-server` exists because the sidecar's server is the AGENT variant of
-# maude-server, which Task 2.3 builds. Until then the real build is REFUSED by the
+# maude-agent, which Task 2.3 builds. Until then the real build is REFUSED by the
 # containment assertion (a plain studio server carries the cell's secret
 # vocabulary), which is the gate working. The stub image is labelled and the
 # release workflow refuses it.
@@ -63,17 +63,17 @@ bad() { echo "[agent-image] FAIL: $*" >&2; fail=1; }
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/opt/agent/node_modules/@agentclientprotocol/claude-agent-acp/dist" \
-  "$T/opt/agent/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64" "$T/opt/maude/bin" "$T/opt/plugins" "$T/usr/bin"
+  "$T/opt/agent/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64" "$T/opt/maude/bin" "$T/opt/maude/plugins" "$T/usr/bin"
 echo claude > "$T/opt/agent/provider"
 : > "$T/opt/agent/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"
 : > "$T/opt/agent/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"
 chmod 755 "$T/opt/agent/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"
-echo 'clean' > "$T/opt/maude/bin/maude-server"
+echo 'clean' > "$T/opt/maude/bin/maude-agent"
 for t in bwrap socat tini git node; do : > "$T/usr/bin/$t"; chmod 755 "$T/usr/bin/$t"; done
 if ! AGENT_ROOT="$T" AGENT_PROVIDER=claude sh infra/agent/assert-agent-containment.sh >/dev/null 2>&1; then
   bad "the containment assertion refuses a CLEAN fixture — it cannot tell clean from dirty"
 else
-  echo 'x MAUDE_S3_SECRET_ACCESS_KEY x' > "$T/opt/maude/bin/maude-server"
+  echo 'x MAUDE_S3_SECRET_ACCESS_KEY x' > "$T/opt/maude/bin/maude-agent"
   if AGENT_ROOT="$T" AGENT_PROVIDER=claude sh infra/agent/assert-agent-containment.sh >/dev/null 2>&1; then
     bad "the containment assertion passed a fixture that carries the cell's secret name — the gate cannot go red"
   else
@@ -112,7 +112,7 @@ echo "[agent-image] image $IMAGE (server source: ${SOURCE:-unlabelled})"
 # speak ACP (it talks to the gate over an internal host the platform adds).
 RUN=(docker run --rm --network none)
 GOOD_ENV=(-e "MAUDE_AGENT_PROVIDER=${PROVIDER}" -e MAUDE_AGENT_CELL_URL=http://cell.internal
-  -e MAUDE_AGENT_SESSION_ID=check_session_0001 -e MAUDE_NO_EGRESS=1 -e CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1)
+  -e MAUDE_AGENT_SESSION=check_session_0001 -e MAUDE_NO_EGRESS=1 )
 
 # ---- 2. the image's own containment assertion, against the built image ---------
 if "${RUN[@]}" --user 0 --entrypoint /opt/agent/assert-agent-containment.sh "$IMAGE"; then
@@ -159,7 +159,7 @@ refuses "a real-looking provider key" -e "ANTHROPIC_API_KEY=sk-ant-api03-canary-
 refuses "an unlisted variable" -e FOO=canary-7f3a
 
 # ---- 5. read-only to the agent (A-S1) ---------------------------------------------
-RO_PATHS=(/opt/agent/entrypoint.sh /opt/agent/provider /opt/maude/bin/maude-server /opt/plugins/design/README.md)
+RO_PATHS=(/opt/agent/entrypoint.sh /opt/agent/provider /opt/maude/bin/maude-agent /opt/maude/plugins/design/README.md)
 for d in /etc/claude-code/managed-settings.json /etc/codex/config.toml /etc/gemini-cli/settings.json; do
   "${RUN[@]}" --entrypoint test "$IMAGE" -f "$d" && RO_PATHS+=("$d")
 done
@@ -167,7 +167,7 @@ RW_OK=1
 for p in "${RO_PATHS[@]}"; do
   if "${RUN[@]}" --entrypoint sh "$IMAGE" -c "echo x >> '$p'" 2>/dev/null; then bad "the agent's uid can write $p"; RW_OK=0; fi
 done
-if "${RUN[@]}" --entrypoint sh "$IMAGE" -c 'touch /opt/agent/new /opt/plugins/new' 2>/dev/null; then
+if "${RUN[@]}" --entrypoint sh "$IMAGE" -c 'touch /opt/agent/new /opt/maude/plugins/new' 2>/dev/null; then
   bad "the agent's uid can create files under /opt"; RW_OK=0
 fi
 [ "$RW_OK" = 1 ] && ok "runtime config, hooks and plugin text are read-only to the agent: ${RO_PATHS[*]}"

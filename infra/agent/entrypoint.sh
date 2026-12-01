@@ -39,7 +39,7 @@ PLACEHOLDER=maude-gate-placeholder
 
 # ------------------------------------------------------------ the allow-list
 # What the starter (the agent Worker's DO) may pass. Exact names, no patterns.
-STARTER="MAUDE_AGENT_PROVIDER MAUDE_AGENT_CELL_URL MAUDE_AGENT_SESSION_ID MAUDE_NO_EGRESS CLAUDE_CODE_SUBPROCESS_ENV_SCRUB $KEYVAR"
+STARTER="MAUDE_AGENT_PROVIDER MAUDE_AGENT_CELL_URL MAUDE_AGENT_SESSION MAUDE_AGENT_PORT MAUDE_NO_EGRESS CLAUDE_CODE_SUBPROCESS_ENV_SCRUB $KEYVAR"
 # The 8 non-secret identifiers Cloudflare Containers injects into every container
 # (measured in B0). Tolerated by exact name and NEVER passed on (`env -i` below
 # drops them); any other CLOUDFLARE_* is refused.
@@ -82,12 +82,20 @@ valid() {
   || die "MAUDE_AGENT_PROVIDER must be '$BAKED' for this image (one image per provider)"
 valid MAUDE_AGENT_CELL_URL '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$' \
   || die "MAUDE_AGENT_CELL_URL is required: an http(s) URL with no credentials, query or fragment"
-valid MAUDE_AGENT_SESSION_ID '^[A-Za-z0-9_-]{8,128}$' \
-  || die "MAUDE_AGENT_SESSION_ID is required: 8-128 characters of [A-Za-z0-9_-]"
+valid MAUDE_AGENT_SESSION '^[A-Za-z0-9_-]{8,64}$' \
+  || die "MAUDE_AGENT_SESSION is required: 8-64 characters of [A-Za-z0-9_-]"
+if [ -n "${MAUDE_AGENT_PORT+x}" ]; then
+  valid MAUDE_AGENT_PORT '^[0-9]{1,5}$' && [ "$MAUDE_AGENT_PORT" -ge 1 ] && [ "$MAUDE_AGENT_PORT" -le 65535 ] \
+    || die "MAUDE_AGENT_PORT must be a port number"
+fi
 [ "${MAUDE_NO_EGRESS:-}" = "1" ] || die "MAUDE_NO_EGRESS=1 is required"
-# The scrub is the second layer under the placeholder: bubblewrap hides the env from
-# the agent's tool subprocesses (B0: works in the Cloudflare microVM).
-[ "${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-}" = "1" ] || die "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 is required"
+# The subprocess env scrub is the second layer under the placeholder (bubblewrap hides the
+# env from the agent's tool subprocesses; B0: it works in the Cloudflare microVM). The agent
+# entry turns it on in the ADAPTER's env itself, after its own scrub, so the starter need not
+# pass it; if it does, it must say 1. It is not forwarded: the entry reads an exact list.
+if [ -n "${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB+x}" ]; then
+  [ "$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" = "1" ] || die "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, when set, must be 1"
+fi
 
 eval "keyval=\${$KEYVAR:-}"
 if [ -n "$keyval" ] && [ "$keyval" != "$PLACEHOLDER" ]; then
@@ -103,36 +111,36 @@ fi
 # ------------------------------------------------------------------- exec
 HOME_DIR=$(mktemp -d /tmp/agent-home.XXXXXX)
 
-# The per-provider part of the image constants. The adapter finds the vendor's
-# own binary through the variable the catalog names (apps/studio/acp/agents/
-# catalog.ts `agentBinEnv`).
-case "$(uname -m)" in aarch64 | arm64) ARCH=arm64; TRIPLE=aarch64-unknown-linux-musl ;; *) ARCH=x64; TRIPLE=x86_64-unknown-linux-musl ;; esac
+# The image constants the agent entry reads (apps/studio/agent-mode/env.ts). Besides its
+# own names, the only MAUDE_* names it takes are path pointers. It turns everything else it
+# needs on itself (the provider's internal base URL, the subprocess scrub, update and
+# telemetry off in the adapter's env) and drops any other variable, so nothing more is
+# passed: a constant here that the entry does not read is dead, and one it reads as a
+# credential (ANTHROPIC_*, CODEX_*, ...) would refuse the boot.
+case "$(uname -m)" in aarch64 | arm64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
+PROVIDER_ENV="MAUDE_ACP_RUNTIME=/usr/local/bin/node"
 case "$BAKED" in
   claude)
-    # The Anthropic base URL is the egress gate's plain-HTTP internal host
-    # (B0: `anthropic.internal`); the gate adds the key. TLS never starts here.
-    PROVIDER_ENV="ANTHROPIC_BASE_URL=http://anthropic.internal CLAUDE_CODE_EXECUTABLE=$HERE/node_modules/@anthropic-ai/claude-agent-sdk-linux-$ARCH/claude" ;;
-  codex)
-    PROVIDER_ENV="CODEX_PATH=$HERE/node_modules/@openai/codex-linux-$ARCH/vendor/$TRIPLE/bin/codex" ;;
-  gemini)
-    PROVIDER_ENV="" ;;
+    PROVIDER_ENV="$PROVIDER_ENV MAUDE_CLAUDE_BIN=$HERE/node_modules/@anthropic-ai/claude-agent-sdk-linux-$ARCH/claude MAUDE_ACP_ADAPTER_ENTRY=$HERE/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js" ;;
+  codex | gemini)
+    # Found by package name through node_modules/.bin on PATH. The vendor wiring (base
+    # URL, CODEX_HOME) is the entry's, Task 3.1.
+    ;;
 esac
 
-[ "$#" -gt 0 ] || die "no command (the image's CMD starts maude-server --agent)"
+[ "$#" -gt 0 ] || die "no command (the image's CMD runs maude-agent)"
 
-# Values are single tokens (names, URLs, ids), so word-splitting is intended for
-# $PROVIDER_ENV only; everything else is quoted.
+# Values are single tokens (names, URLs, ids, paths without spaces), so word-splitting is
+# intended for $PROVIDER_ENV only; everything else is quoted.
 # shellcheck disable=SC2086
 set -- env -i \
   "PATH=/opt/maude/bin:$HERE/node_modules/.bin:/usr/local/bin:/usr/bin:/bin" \
-  "HOME=$HOME_DIR" LANG=C.UTF-8 NO_PROXY=localhost,127.0.0.1 \
-  DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DO_NOT_TRACK=1 \
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-  "MAUDE_AGENT_ROOT=$HERE" MAUDE_AGENT_PLUGINS=/opt/plugins MAUDE_AGENT_WORKDIR=/work \
+  "HOME=$HOME_DIR" LANG=C.UTF-8 \
   "MAUDE_AGENT_PROVIDER=$MAUDE_AGENT_PROVIDER" \
   "MAUDE_AGENT_CELL_URL=$MAUDE_AGENT_CELL_URL" \
-  "MAUDE_AGENT_SESSION_ID=$MAUDE_AGENT_SESSION_ID" \
-  MAUDE_NO_EGRESS=1 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
+  "MAUDE_AGENT_SESSION=$MAUDE_AGENT_SESSION" \
+  ${MAUDE_AGENT_PORT:+"MAUDE_AGENT_PORT=$MAUDE_AGENT_PORT"} \
+  MAUDE_NO_EGRESS=1 \
   "$KEYVAR=$PLACEHOLDER" \
   $PROVIDER_ENV \
   "$@"

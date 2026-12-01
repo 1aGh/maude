@@ -37,29 +37,35 @@
 #
 # THE READ-ONLY LINE (S1 A-S1). The agent runs as uid 10001. The agent runtime
 # config (/etc/claude-code, /etc/codex, /etc/gemini-cli), the plugin text
-# (/opt/plugins), the adapter and the server (/opt/agent, /opt/maude) are all
+# (/opt/maude/plugins), the adapter and the server (/opt/agent, /opt/maude) are all
 # root-owned and not writable by that uid, and setuid binaries are stripped so
 # the agent's shell has no way to become root. The only writable paths are /work
 # (the scratch checkout) and the per-boot HOME under /tmp.
 
 ARG NODE_IMAGE=node:24.13.0-bookworm-slim@sha256:4660b1ca8b28d6d1906fd644abe34b2ed81d15434d26d845ef0aced307cf4b6f
 ARG BUN_IMAGE=oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895
-# `build` compiles the real server (below). `stub` is for scripts/check-agent-image.sh
-# --stub-server ONLY: it lets the rest of the image be verified before the agent
-# variant of the server exists (Task 2.3), and it is recorded in an image label so a
-# stub image can never be published (agent-image.yml refuses anything but `build`).
+# `build` compiles the real agent entry (below). `stub` is for scripts/check-agent-image.sh
+# --stub-server ONLY: it lets the rest of the image be verified while the entry is not
+# on the base yet, and it is recorded in an image label so a stub image can never be
+# published (agent-image.yml refuses anything but `build`).
 ARG SERVER_SOURCE=build
 
-# ---- Stage 1: the compiled server --------------------------------------------
-# Same shape as the hub image's studio-build stage: a Bun compile of apps/studio,
-# frozen install, the committed client + runtime bundles reused verbatim.
+# ---- Stage 1: the compiled agent entry ----------------------------------------
+# Agent mode is its OWN entry (apps/studio/agent-main.ts, Task 2.3), compiled by
+# apps/studio/scripts/build-agent.sh into dist-agent/maude-agent. It is deliberately
+# not a flag of the desktop or cloud server binary (those must never contain agent
+# code), and it is not `maude-server`: the cell's credential code is not in its import
+# graph, which assert-agent-containment.sh checks on the binary itself.
 #
-# HOW CI PRODUCES IT. There is no separate CI step: this stage IS the build, run
-# by agent-image.yml's gate job (and by scripts/check-agent-image.sh locally). It
-# is not taken from the npm package `@1agh/maude-linux-x64`, because that is
-# published by build-binaries.yml from the same tag, in parallel — an image built
-# in the same run would race it — and because the sidecar needs the AGENT variant
-# of the server (Task 2.3), which the npm binary is not.
+# PLACEHOLDER UNTIL 2.3 IS MERGED. On a base without apps/studio/scripts/build-agent.sh
+# this stage stops with a message saying so (and `--stub-server` verifies the rest).
+#
+# HOW CI PRODUCES IT. There is no separate CI step: this stage IS the build, run by
+# agent-image.yml's gate job (and by scripts/check-agent-image.sh locally), frozen from
+# the committed apps/studio/bun.lock. It is not taken from the npm package
+# `@1agh/maude-linux-x64`: that is the desktop server, and it is published by
+# build-binaries.yml from the same tag, in parallel — an image built in the same run
+# would race it.
 FROM ${BUN_IMAGE} AS server-build
 WORKDIR /build/apps/studio
 COPY apps/studio/package.json apps/studio/bun.lock ./
@@ -67,43 +73,34 @@ COPY apps/studio/package.json apps/studio/bun.lock ./
 COPY patches /build/patches
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY apps/studio ./
-# The studio reaches a few siblings at compile time (see the hub image's
-# studio-build stage). Whole directories rather than the hub's file-by-file list:
-# that list is policed by apps/studio/test/dockerfile-bundler-copies.test.mjs for
-# the cell's import graph, and the agent variant's graph is different and will
-# keep changing while Task 2.3 lands. Nothing copied here is shipped: only the
-# compiled binary leaves this stage.
+# The entry may reach siblings of apps/studio at compile time (cli/lib, the hub's
+# pure modules). Whole directories rather than the hub's file-by-file list, which is
+# policed by a test against the CELL's import graph. Nothing copied here is shipped:
+# only the compiled binary leaves this stage.
 COPY cli /build/cli
 COPY apps/hub/src /build/apps/hub/src
 COPY plugins/design/templates /build/plugins/design/templates
 ARG TARGETARCH
-# Which server to compile. Task 2.3 adds the agent-mode build variant; until it
-# lands there is no variant flag, so the defaults compile the plain release server.
-# THE CONTAINMENT GATE (assert-agent-containment.sh) is what decides whether the
-# result may ship: a plain server holds the cell's secret vocabulary and is
-# REFUSED there. When 2.3 lands, set these two defaults to its flag and output.
-ARG SERVER_BUILD_ARGS=""
-ARG SERVER_OUT_PREFIX="maude-"
-# `rm -f dist/maude-*` first and the binary taken by its exact name — a build
-# context routinely carries binaries for platforms somebody last built (the
-# stale-ELF crash the hub Dockerfile documents).
-RUN rm -f dist/maude-* \
+# `rm -rf dist-agent` first: a build context routinely carries a binary somebody built
+# for another platform (the stale-ELF crash the hub Dockerfile documents).
+RUN rm -rf dist-agent \
+ && test -f scripts/build-agent.sh \
+    || { echo "server-build: apps/studio/scripts/build-agent.sh is missing — agent mode (Task 2.3) is not on this base. Use scripts/check-agent-image.sh --stub-server to verify the rest of the image." >&2; exit 1; } \
  && case "${TARGETARCH:-amd64}" in \
-      amd64) T=bun-linux-x64; S=linux-x64 ;; \
-      arm64) T=bun-linux-arm64; S=linux-arm64 ;; \
+      amd64) T=bun-linux-x64 ;; \
+      arm64) T=bun-linux-arm64 ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
- && MAUDE_SKIP_RUNTIME_BUILD=1 \
-      bun run build.ts --release --target="${T}" ${SERVER_BUILD_ARGS} \
- && test -f "dist/${SERVER_OUT_PREFIX}${S}" \
- && mv "dist/${SERVER_OUT_PREFIX}${S}" /build/maude-server \
- && chmod 0555 /build/maude-server
+ && bash scripts/build-agent.sh "${T}" \
+ && test -f dist-agent/maude-agent \
+ && mv dist-agent/maude-agent /build/maude-agent \
+ && chmod 0555 /build/maude-agent
 
 # The stand-in for verification runs (see SERVER_SOURCE). Not a server: it prints
 # one line and exits, so nothing can mistake it for one.
 FROM ${NODE_IMAGE} AS server-stub
-RUN mkdir -p /build && printf '#!/bin/sh\necho "maude-server STUB: verification image, not a server" >&2\nexit 70\n' > /build/maude-server \
- && chmod 0555 /build/maude-server
+RUN mkdir -p /build && printf '#!/bin/sh\necho "maude-agent STUB: verification image, not the agent" >&2\nexit 70\n' > /build/maude-agent \
+ && chmod 0555 /build/maude-agent
 
 FROM server-${SERVER_SOURCE} AS server
 
@@ -139,18 +136,24 @@ RUN apt-get update \
  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
            /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && useradd --uid 10001 --create-home --shell /bin/sh agent \
- && mkdir -p /work /opt/maude/bin /opt/plugins \
+ && mkdir -p /work /opt/maude/bin /opt/maude/plugins \
  && chown agent:agent /work
 
 COPY --from=agent-deps /opt/agent/node_modules /opt/agent/node_modules
-COPY --from=server /build/maude-server /opt/maude/bin/maude-server
+COPY --from=server /build/maude-agent /opt/maude/bin/maude-agent
 # The bundled design plugin's text. Read-only to the agent (A-S1): a prompt-injected
 # tool call cannot rewrite the instructions the next turn will load.
-COPY plugins/design /opt/plugins/design
+COPY plugins/design /opt/maude/plugins/design
 # The self-host skill walks an operator through deploying a hub and names the
 # operator credentials (HUB_SECRET, the S3 pair) in its prose. It has no use in a
 # sidecar, and the containment gate refuses those names in the plugin text.
-RUN rm -rf /opt/plugins/design/skills/self-host
+RUN rm -rf /opt/maude/plugins/design/skills/self-host
+# How the compiled agent finds that plugin without any environment variable: the studio's
+# path resolution (apps/studio/paths.ts, DDR-045) walks up from the binary
+# (/opt/maude/bin/maude-agent) to a directory holding apps/studio/http.ts, then reaches
+# plugins/<name> two levels above it. The marker is that anchor and nothing else — an empty
+# file, so no studio source ships in this image.
+RUN mkdir -p /opt/maude/apps/studio && : > /opt/maude/apps/studio/http.ts
 # Vendor runtime config: auto-update and telemetry off, in the one place the
 # agent's shell cannot rewrite. Only this provider's tree is copied.
 COPY infra/agent/config/${PROVIDER}/ /etc/
@@ -160,7 +163,7 @@ COPY infra/agent/entrypoint.sh infra/agent/assert-agent-containment.sh /opt/agen
 RUN printf '%s\n' "${PROVIDER}" > /opt/agent/provider \
  && chown -R root:root /opt \
  && chmod -R go-w /opt \
- && chmod 0555 /opt/agent/entrypoint.sh /opt/agent/assert-agent-containment.sh /opt/maude/bin/maude-server \
+ && chmod 0555 /opt/agent/entrypoint.sh /opt/agent/assert-agent-containment.sh /opt/maude/bin/maude-agent \
  && chmod 0444 /opt/agent/provider \
  # No setuid / setgid file survives: the agent's shell must have no way to root.
  && find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -exec chmod a-s {} + \
@@ -172,4 +175,4 @@ USER agent
 WORKDIR /work
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/agent/entrypoint.sh"]
-CMD ["/opt/maude/bin/maude-server", "--agent"]
+CMD ["/opt/maude/bin/maude-agent"]

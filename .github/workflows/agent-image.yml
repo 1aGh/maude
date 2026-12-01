@@ -24,7 +24,7 @@ name: Publish agent images
 # `image =` line, its bump + parity check, and the "declared image must BE the release" step here.
 #
 # UNTIL TASK 2.3 LANDS the gate job is red on a release tag, on purpose: the image's server is the
-# agent variant of maude-server, and a plain studio server carries the cell's secret vocabulary, which
+# agent variant of maude-agent, and a plain studio server carries the cell's secret vocabulary, which
 # the image's containment assertion refuses. Set SERVER_BUILD_ARGS / SERVER_OUT_PREFIX in
 # infra/agent/Dockerfile when 2.3 lands its variant.
 

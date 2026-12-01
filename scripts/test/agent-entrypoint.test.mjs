@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -51,9 +52,8 @@ function goodEnv(provider = 'claude', extra = {}) {
   return {
     MAUDE_AGENT_PROVIDER: provider,
     MAUDE_AGENT_CELL_URL: 'http://cell.internal',
-    MAUDE_AGENT_SESSION_ID: 'sess_0123456789abcdef',
+    MAUDE_AGENT_SESSION: 'sess_0123456789abcdef',
     MAUDE_NO_EGRESS: '1',
-    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
     ...extra,
   };
 }
@@ -99,33 +99,37 @@ test('the allow-list alone boots, and the agent sees only the allow-list plus im
     [...env.keys()].sort(),
     [
       'ANTHROPIC_API_KEY',
-      'ANTHROPIC_BASE_URL',
-      'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
-      'CLAUDE_CODE_EXECUTABLE',
-      'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB',
-      'DISABLE_AUTOUPDATER',
-      'DISABLE_ERROR_REPORTING',
-      'DISABLE_TELEMETRY',
-      'DO_NOT_TRACK',
       'HOME',
       'LANG',
+      'MAUDE_ACP_ADAPTER_ENTRY',
+      'MAUDE_ACP_RUNTIME',
       'MAUDE_AGENT_CELL_URL',
-      'MAUDE_AGENT_PLUGINS',
       'MAUDE_AGENT_PROVIDER',
-      'MAUDE_AGENT_ROOT',
-      'MAUDE_AGENT_SESSION_ID',
-      'MAUDE_AGENT_WORKDIR',
+      'MAUDE_AGENT_SESSION',
+      'MAUDE_CLAUDE_BIN',
       'MAUDE_NO_EGRESS',
-      'NO_PROXY',
       'PATH',
     ],
     'a variable that is not on the list reached the agent'
   );
   assert.equal(env.get('ANTHROPIC_API_KEY'), PLACEHOLDER);
   assert.equal(env.get('MAUDE_NO_EGRESS'), '1');
-  assert.equal(env.get('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB'), '1');
-  assert.equal(env.get('ANTHROPIC_BASE_URL'), 'http://anthropic.internal');
+  assert.match(env.get('MAUDE_CLAUDE_BIN'), /claude-agent-sdk-linux-(x64|arm64)\/claude$/);
+  assert.match(env.get('MAUDE_ACP_ADAPTER_ENTRY'), /claude-agent-acp\/dist\/index\.js$/);
   assert.match(env.get('HOME'), /agent-home\./);
+});
+
+test('the port is optional, validated, and passed on; the scrub flag is optional and never forwarded', () => {
+  const d = image('claude');
+  const r = run(d, goodEnv('claude', { MAUDE_AGENT_PORT: '8080', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' }));
+  assert.equal(r.code, 0, r.err);
+  const env = parseEnv(r.out);
+  assert.equal(env.get('MAUDE_AGENT_PORT'), '8080');
+  assert.equal(env.has('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB'), false);
+  assert.equal(parseEnv(run(d, goodEnv('claude')).out).has('MAUDE_AGENT_PORT'), false);
+  for (const v of ['', '0', '65536', 'abc', '80 80', '-1']) {
+    assert.equal(run(d, goodEnv('claude', { MAUDE_AGENT_PORT: v })).code, 78, `port '${v}'`);
+  }
 });
 
 test('the placeholder may be passed explicitly, and is the only value the key variable may hold', () => {
@@ -206,6 +210,11 @@ const UNEXPECTED = [
   'MAUDE_AGENT_WORKDIR',
   'ANTHROPIC_BASE_URL',
   'CLAUDE_CODE_EXECUTABLE',
+  'MAUDE_CLAUDE_BIN',
+  'MAUDE_ACP_ADAPTER_ENTRY',
+  'MAUDE_ACP_RUNTIME',
+  // The old name of the session variable.
+  'MAUDE_AGENT_SESSION_ID',
 ];
 
 for (const name of UNEXPECTED) {
@@ -253,13 +262,11 @@ test('MAUDE_NO_EGRESS must be exactly 1', () => {
   assert.equal(run(image('claude'), without).code, 78);
 });
 
-test('the subprocess env scrub must be on', () => {
+test('the subprocess env scrub flag, when the starter passes it, must say 1', () => {
   for (const v of ['', '0', 'false']) {
     const r = run(image('claude'), goodEnv('claude', { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: v }));
     assert.equal(r.code, 78, `SCRUB='${v}'`);
   }
-  const { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: _s, ...without } = goodEnv('claude');
-  assert.equal(run(image('claude'), without).code, 78);
 });
 
 test('one image per provider: the provider must be the one baked into the image', () => {
@@ -298,14 +305,14 @@ test('the cell URL is an http(s) URL with no credentials, query or fragment', ()
 });
 
 test('the session id is a short opaque token', () => {
-  for (const v of ['', 'short', 'has space in it', 'a'.repeat(129), 'ok_id_12345\nx', 'semi;colon-id']) {
-    const r = run(image('claude'), goodEnv('claude', { MAUDE_AGENT_SESSION_ID: v }));
+  for (const v of ['', 'short', 'has space in it', 'a'.repeat(65), 'ok_id_12345\nx', 'semi;colon-id']) {
+    const r = run(image('claude'), goodEnv('claude', { MAUDE_AGENT_SESSION: v }));
     assert.equal(r.code, 78, JSON.stringify(v));
   }
 });
 
 test('a value with a newline cannot smuggle a second variable past the name check', () => {
-  const r = run(image('claude'), goodEnv('claude', { MAUDE_AGENT_SESSION_ID: 'sess_0123456789\nHUB_SECRET=x' }));
+  const r = run(image('claude'), goodEnv('claude', { MAUDE_AGENT_SESSION: 'sess_0123456789\nHUB_SECRET=x' }));
   assert.equal(r.code, 78);
 });
 
@@ -329,8 +336,8 @@ function tree(provider = 'claude') {
     return p;
   };
   mk('opt/agent/provider', `${provider}\n`);
-  mk('opt/maude/bin/maude-server', 'a server with no secrets in it', 0o555);
-  mk('opt/plugins/design/README.md', 'plugin text');
+  mk('opt/maude/bin/maude-agent', 'a server with no secrets in it', 0o555);
+  mk('opt/maude/plugins/design/README.md', 'plugin text');
   if (provider === 'claude') {
     mk('opt/agent/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js', '//');
     mk('opt/agent/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude', 'bin', 0o555);
@@ -368,16 +375,16 @@ const REDS = [
   ['netcat in the agent shell', (t) => t.mk('bin/nc', '', 0o555), /network clients/],
   [
     'the cell S3 secret name in the server binary',
-    (t) => t.mk('opt/maude/bin/maude-server', 'xx MAUDE_S3_SECRET_ACCESS_KEY xx', 0o555),
+    (t) => t.mk('opt/maude/bin/maude-agent', 'xx MAUDE_S3_SECRET_ACCESS_KEY xx', 0o555),
     /secret vocabulary/,
   ],
   [
     'deriveSecret in the server binary',
-    (t) => t.mk('opt/maude/bin/maude-server', 'function deriveSecret(){}', 0o555),
+    (t) => t.mk('opt/maude/bin/maude-agent', 'function deriveSecret(){}', 0o555),
     /secret vocabulary/,
   ],
-  ['HUB_SECRET in plugin text', (t) => t.mk('opt/plugins/design/skill.md', 'set HUB_SECRET=1'), /secret vocabulary/],
-  ['a world-writable path under /opt', (t) => t.mk('opt/plugins/design/hook.sh', '#!/bin/sh', 0o777), /writable/],
+  ['HUB_SECRET in plugin text', (t) => t.mk('opt/maude/plugins/design/skill.md', 'set HUB_SECRET=1'), /secret vocabulary/],
+  ['a world-writable path under /opt', (t) => t.mk('opt/maude/plugins/design/hook.sh', '#!/bin/sh', 0o777), /writable/],
 ];
 
 for (const [what, plant, want] of REDS) {
@@ -402,8 +409,8 @@ test('the sentinel list holds the names the plan calls for', () => {
 
 for (const s of SENTINELS) {
   for (const [where, rel, mode] of [
-    ['the server binary', 'opt/maude/bin/maude-server', 0o555],
-    ['plugin text', 'opt/plugins/design/skill.md', 0o444],
+    ['the server binary', 'opt/maude/bin/maude-agent', 0o555],
+    ['plugin text', 'opt/maude/plugins/design/skill.md', 0o444],
   ]) {
     test(`the containment gate goes red on ${s} in ${where}`, () => {
       const t = tree();
@@ -430,13 +437,36 @@ test('the containment gate passes clean codex and gemini trees, and goes red whe
   }
 });
 
-test('the codex image points the adapter at the vendor binary the lockfile installs', () => {
-  const r = run(image('codex'), goodEnv('codex'));
-  assert.equal(r.code, 0, r.err);
-  assert.match(
-    parseEnv(r.out).get('CODEX_PATH'),
-    /node_modules\/@openai\/codex-linux-(x64|arm64)\/vendor\/(x86_64|aarch64)-unknown-linux-musl\/bin\/codex$/
-  );
+test('codex and gemini images pass only the runtime pointer (their adapters resolve by name on PATH)', () => {
+  for (const p of ['codex', 'gemini']) {
+    const r = run(image(p), goodEnv(p));
+    assert.equal(r.code, 0, r.err);
+    const env = parseEnv(r.out);
+    assert.equal(env.get('MAUDE_ACP_RUNTIME'), '/usr/local/bin/node');
+    for (const n of ['MAUDE_CLAUDE_BIN', 'MAUDE_ACP_ADAPTER_ENTRY', 'CODEX_PATH', 'GOOGLE_GEMINI_BASE_URL']) {
+      assert.equal(env.has(n), false, `${p}: ${n}`);
+    }
+  }
+});
+
+// Alignment with the agent entry itself (Task 2.3, apps/studio/agent-mode/env.ts), once it is on this
+// base: every name the entrypoint forwards must be one the entry reads, because the entry refuses a
+// credential-shaped name and drops the rest. Skipped while the entry is not here.
+const AGENT_ENV_TS = join(ROOT, 'apps/studio/agent-mode/env.ts');
+test('every variable the entrypoint forwards is one the agent entry reads', { skip: !existsSync(AGENT_ENV_TS) }, async () => {
+  const { allowedEnvNames, readAgentEnv, PLACEHOLDER_KEY } = await import(AGENT_ENV_TS);
+  assert.equal(PLACEHOLDER_KEY, PLACEHOLDER);
+  for (const p of ['claude', 'codex', 'gemini']) {
+    const r = run(image(p), goodEnv(p, { MAUDE_AGENT_PORT: '8080' }));
+    assert.equal(r.code, 0, r.err);
+    const allowed = allowedEnvNames(p);
+    const env = parseEnv(r.out);
+    for (const name of env.keys()) assert.ok(allowed.has(name), `${p}: the entry does not read ${name}`);
+    // And the entry accepts the environment the entrypoint hands it as a whole.
+    const verdict = readAgentEnv(Object.fromEntries(env));
+    assert.equal(verdict.ok, true, `${p}: ${verdict.message}`);
+    assert.equal(verdict.config.port, 8080);
+  }
 });
 
 test('the containment gate goes red when the adapter is missing (an empty image proves nothing)', () => {
