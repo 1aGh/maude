@@ -165,7 +165,9 @@ export const APP_ACTIONS: ActionDef[] = [
     // absence with a notice, never a silent hole. A browser tab on the desktop server and a read-only
     // link have no cloud story to tell, so for them the row is absent.
     visible: { shell: ['desktop', 'cloud'] },
-    enabled: { shell: ['desktop'] },
+    // Task 2.5 (cloud-cell-agent-byok): a Cloud tab whose cell has the AI switched on (`cloudChat`, the cell's own
+    // `/_api/agent/status`) has the row live; otherwise it stays greyed and ⌘K names where it lives.
+    enabled: { any: [{ shell: ['desktop'] }, { shell: ['cloud'], facts: ['cloudChat'] }] },
     search: { note: 'in the desktop app' },
     // CONTRACT §2: ⌘/ is Ask AI (the AI chat panel, selection attached). v1's ⇧⌘A Assistant moved
     // here with V2-4.5b (rule 13; v2's ⇧⌘A is Select all annotations). Desktop only, as v1.

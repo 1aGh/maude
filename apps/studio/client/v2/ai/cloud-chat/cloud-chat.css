@@ -1,0 +1,194 @@
+/* @layer components — the browser AI chat of a Maude Cloud project (plan feature-cloud-cell-agent-byok, Task 2.5).
+   The island frame, header, cards (`.ai-nc`) and field (`.chat-input`) are the desktop chat's own; this file only
+   styles what the browser panel adds: the Start card, the small transcript, the held-deletion card and the ended
+   strip. Tokens only: no hex, weights ≤ 600, no motion beyond the shared one (reduced motion collapses it). */
+@layer components {
+  .cc-island .cc-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-height: 0;
+  }
+
+  /* ── The Start card and the quiet empty states ── */
+  .cc-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--bg-2);
+    box-shadow: inset 0 0 0 1px var(--border-default);
+  }
+  .cc-title {
+    margin: 0;
+    font-size: var(--type-base);
+    line-height: var(--lh-base);
+    font-weight: var(--w-medium);
+    color: var(--fg-0);
+  }
+  .cc-p {
+    margin: 0;
+    font-size: var(--type-sm);
+    line-height: var(--lh-sm);
+    color: var(--fg-1);
+  }
+  .cc-p a,
+  .cc-md a {
+    color: var(--fg-0);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .cc-fine {
+    margin: 0;
+    font-size: var(--type-xs);
+    line-height: var(--lh-xs);
+    color: var(--fg-2);
+  }
+  .cc-note {
+    margin: 0;
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--type-sm);
+    line-height: var(--lh-sm);
+    color: var(--fg-2);
+    overflow-wrap: anywhere;
+  }
+  .cc-note--error {
+    color: var(--fg-0);
+  }
+
+  /* ── The transcript ── */
+  .cc-feed {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    overflow-y: auto;
+    padding: var(--space-1) var(--space-3);
+  }
+  .cc-msg {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: var(--type-sm);
+    line-height: var(--lh-sm);
+    color: var(--fg-0);
+  }
+  .cc-msg--user {
+    align-self: flex-end;
+    max-width: 86%;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--bg-3);
+    white-space: pre-wrap;
+  }
+  .cc-msg--ai {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .cc-who {
+    font-size: var(--type-xs);
+    line-height: var(--lh-xs);
+    font-weight: var(--w-medium);
+    color: var(--spark-text, var(--fg-2));
+  }
+  .cc-md p,
+  .cc-md ul,
+  .cc-md ol {
+    margin: 0 0 var(--space-2);
+  }
+  .cc-md > :last-child {
+    margin-bottom: 0;
+  }
+  .cc-md ul,
+  .cc-md ol {
+    padding-left: var(--space-5);
+  }
+  .cc-md-h {
+    font-weight: var(--w-semibold);
+  }
+  .cc-md code {
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-xs);
+    background: var(--bg-3);
+    font-size: var(--type-xs);
+  }
+  .cc-code {
+    margin: 0 0 var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    overflow-x: auto;
+    border-radius: var(--radius-sm);
+    background: var(--bg-1);
+    box-shadow: inset 0 0 0 1px var(--border-default);
+  }
+  .cc-code code {
+    padding: 0;
+    background: none;
+    white-space: pre;
+  }
+  .cc-tool {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    font-size: var(--type-xs);
+    line-height: var(--lh-xs);
+    color: var(--fg-2);
+  }
+  .cc-tool-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--fg-2);
+  }
+  .cc-tool[data-status="completed"] .cc-tool-dot {
+    background: var(--presence-agent, var(--fg-1));
+  }
+  .cc-tool[data-status="failed"] .cc-tool-dot {
+    background: var(--fg-0);
+  }
+  .cc-tool-t {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .cc-result {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--bg-2);
+    box-shadow: inset 0 0 0 1px var(--border-default);
+    font-size: var(--type-sm);
+    line-height: var(--lh-sm);
+    color: var(--fg-1);
+  }
+  .cc-working {
+    margin: 0;
+    font-size: var(--type-xs);
+    line-height: var(--lh-xs);
+    color: var(--fg-2);
+  }
+
+  /* ── The field and the ended strip ── */
+  .cc-composer {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-2);
+    padding: 0 var(--space-3) var(--space-2);
+  }
+  .cc-input {
+    flex: 1;
+    min-width: 0;
+    resize: none;
+  }
+  .cc-ended {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: 0 var(--space-3) var(--space-2);
+  }
+  .cc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+}

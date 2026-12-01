@@ -23,6 +23,7 @@ import {
   loadClaim,
   SERVER_UPDATE,
 } from './access-forward.mjs';
+import { handleAgentStartPage } from './agent-start-page.mjs';
 import { handleSessionTicket } from './ai-key-handout.mjs';
 import { track } from './analytics.mjs';
 import { currentAccount, handleAuth } from './auth-routes.mjs';
@@ -322,7 +323,9 @@ export default {
     if (searchSurface) return searchSurface;
 
     // Cloud agent session ticket (Task 1.3): top-level, CSRF-checked form post only.
-    const agentSurface = await handleSessionTicket(request, env, { account });
+    const agentSurface =
+      (await handleAgentStartPage(request, env, { account })) ??
+      (await handleSessionTicket(request, env, { account }));
     if (agentSurface) return agentSurface;
 
     // Identity surface (pages, signup/login, Google, grant mint) — Phase 13.

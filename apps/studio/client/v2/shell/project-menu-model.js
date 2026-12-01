@@ -195,8 +195,11 @@ export function menuCtx({
   dsUpgradeOffered = false,
   // 2.0.7 B2 — the active canvas shows Pages: Preview and Present grey out, Next / Previous page come on
   pagesView = false,
+  // Task 2.5 - this cell has the browser AI chat switched on (`GET /_api/agent/status` says enabled)
+  cloudChat = false,
 } = {}) {
   const facts = new Set();
+  if (cloudChat) facts.add('cloudChat');
   if (pagesView) facts.add('pagesView');
   if (dsUpgradeOffered) facts.add('dsUpgradeOffered');
   if (native) facts.add('native');

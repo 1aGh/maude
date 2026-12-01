@@ -68,6 +68,32 @@ export const RATE = Object.freeze({
   ticket: { limit: 10, windowMs: 60_000 },
 });
 
+/** The cell's main origin for a project: the only place a ticket may be handed back to. */
+export function cellOriginFor(env, projectId) {
+  return `https://${projectId}.${env?.CELL_ZONE ?? 'cloud.maude.sh'}`;
+}
+
+/**
+ * Hand-off mode: the form names where the ticket goes back to (`return`). It must be EXACTLY the
+ * project's own cell origin (`https://<project>.<CELL_ZONE>`, no port, no userinfo, no path, query or
+ * fragment); the value is checked and the Location is built from OUR string, never from the input.
+ * Anything else (another project's cell, an attacker's host, a look-alike) is null.
+ */
+export function agentReturnOrigin(env, projectId, ret) {
+  if (typeof projectId !== 'string' || !PROJECT_RE.test(projectId)) return null;
+  if (typeof ret !== 'string' || ret.length > 300) return null;
+  let u;
+  try {
+    u = new URL(ret);
+  } catch {
+    return null;
+  }
+  const want = cellOriginFor(env, projectId);
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+  if (u.pathname !== '/' || u.search || u.hash) return null;
+  return u.origin === want ? want : null;
+}
+
 const TICKET_RE = /^mat_([A-Za-z0-9_-]{1,2048})\.([A-Za-z0-9_-]{43})$/;
 const PROJECT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MIN_SECRET_CHARS = 32;
@@ -417,6 +443,15 @@ export class AiKeyHandout extends WorkerEntrypoint {
 const NO_STORE = { 'cache-control': 'no-store' };
 const reply = (body, status = 200) => Response.json(body, { status, headers: NO_STORE });
 
+/** Hand-off mode's refusal: back to the Start page with one fixed code (never text from the request). */
+function backToStart(cellOrigin, { projectId, provider, notice }) {
+  const q = new URLSearchParams({ project: projectId, provider, return: cellOrigin, notice });
+  return new Response(null, {
+    status: 303,
+    headers: { location: `/agent/start?${q.toString()}`, ...NO_STORE },
+  });
+}
+
 /**
  * `POST /agent/session` — start an AI session: provider + project in a form,
  * a ticket out. Returns a Response, or `null` when the path is not ours.
@@ -457,21 +492,33 @@ export async function handleSessionTicket(request, env, { account, now = Date.no
   if (!PROVIDERS.includes(provider) || !PROJECT_RE.test(projectId)) {
     return reply({ error: 'bad-request' }, 400);
   }
+  // HAND-OFF MODE (owner, 2026-12-01). A form that carries `return` is the control-plane Start page
+  // (agent-start-page.mjs): the person leaves with a redirect, not a JSON body. The target is the
+  // project's own cell origin or the request is refused; a refusal after this point goes BACK to the
+  // Start page with a fixed notice code instead of a blank JSON page.
+  const handOff = form.has('return');
+  const cellOrigin = handOff ? agentReturnOrigin(env, projectId, String(form.get('return'))) : null;
+  if (handOff && !cellOrigin) return reply({ error: 'bad-request' }, 400);
+  const refuse = (error, status) =>
+    cellOrigin
+      ? backToStart(cellOrigin, { projectId, provider, notice: error })
+      : reply({ error }, status);
+
   if (!(await canEditProject(env, account.id, projectId, { now }))) {
-    return reply({ error: 'no-access' }, 403);
+    return refuse('no-access', 403);
   }
-  if (!(await keyVersionFor(env, account.id, provider))) return reply({ error: 'no-key' }, 409);
+  if (!(await keyVersionFor(env, account.id, provider))) return refuse('no-key', 409);
   // Task 2.6: per-account switch, bad-key limiter (A-N1), hidden fair-use cap. After the access and
   // key checks, so none of it reveals anything to someone who is not a member with a key.
   const blocked = await startRefusal(env, account.id, { now });
   if (blocked) {
     trackRefusal(env, null, { accountId: account.id, projectId, kind: blocked.kind });
-    if (blocked.reason === 'disabled') return reply({ error: 'disabled' }, 403);
-    if (blocked.reason === 'rate-limited') return reply({ error: 'rate-limited' }, 429);
-    return reply({ error: 'unavailable' }, 503);
+    if (blocked.reason === 'disabled') return refuse('disabled', 403);
+    if (blocked.reason === 'rate-limited') return refuse('rate-limited', 429);
+    return refuse('unavailable', 503);
   }
   if (!(await spendBudget(env, `ai-ticket:${account.id}`, RATE.ticket, now))) {
-    return reply({ error: 'rate-limited' }, 429);
+    return refuse('rate-limited', 429);
   }
 
   let issued;
@@ -490,7 +537,19 @@ export async function handleSessionTicket(request, env, { account, now = Date.no
     );
   } catch (err) {
     console.error(`[ai-key-handout] ticket failed: ${err?.name ?? 'Error'}`);
-    return reply({ error: 'unavailable' }, 503);
+    return refuse('unavailable', 503);
+  }
+  if (cellOrigin) {
+    // The ticket rides the URL FRAGMENT: it never reaches a server log, a Referer or a cache. The
+    // cell's shell reads it, clears it from the address bar and posts it to /_api/agent/start.
+    return new Response(null, {
+      status: 303,
+      headers: {
+        location: `${cellOrigin}/#agent-ticket=${encodeURIComponent(issued.ticket)}&agent-provider=${encodeURIComponent(provider)}`,
+        ...NO_STORE,
+        'referrer-policy': 'no-referrer',
+      },
+    });
   }
   return reply({
     ticket: issued.ticket,

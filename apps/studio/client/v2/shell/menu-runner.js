@@ -21,6 +21,8 @@ import { notePasteIntent } from '../../clipboard-relay.ts';
 import { readPasteData } from './paste-forward.js';
 import { openBriefBoardComposer, openNewCanvasDialog } from '../create/new-canvas.js';
 import { createAdvancedHandlers } from '../ai/advanced-handlers.js';
+import { CLOUD_CHAT_DESKTOP_ONLY, cloudChatOpenPlan } from '../ai/cloud-chat/cloud-chat-model.js';
+import { cloudChat } from '../ai/cloud-chat/cloud-chat-store.js';
 import { aiPanelWantsFocus, requestFocusAI } from '../ai/panel-focus.js';
 import { requestViewCode, runErrorOp } from '../code/code-bus.js';
 import { createAccessHandlers } from '../access/access-client.js';
@@ -558,7 +560,11 @@ export function createMenuHandlers(d) {
     // lives instead of doing nothing — the same line "New project…" gives a browser tab.
     'ai.chat': () => {
       if (!d.native) {
-        d.toast('AI chat is in the Maude desktop app.');
+        // Task 2.5: a Cloud tab whose cell has the AI on opens the browser panel (it carries the empty states:
+        // a viewer's note, the key note, the Start hand-off); anywhere else the row says where the AI lives.
+        const said = cloudChatOpenPlan(cloudChat.getState());
+        if (said.say) d.toast(said.say);
+        if (said.open) d.toggleRightPanel('assistant');
         return;
       }
       // S5.8 — the panel already open with focus elsewhere: ⌘/ puts focus in its field, it does not fold
@@ -572,7 +578,7 @@ export function createMenuHandlers(d) {
     // its field (never sent). The empty host knows which board; unbound it does nothing.
     'ai.ask-fill-artboard': () => {
       if (!d.native) {
-        d.toast('AI chat is in the Maude desktop app.');
+        d.toast(CLOUD_CHAT_DESKTOP_ONLY);
         return;
       }
       runFillAsk();

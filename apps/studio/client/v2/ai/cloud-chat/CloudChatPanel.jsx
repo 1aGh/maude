@@ -1,0 +1,518 @@
+// client/v2/ai/cloud-chat/CloudChatPanel.jsx — the AI chat panel of a Maude Cloud project, in the browser
+// (plan feature-cloud-cell-agent-byok, Task 2.5; Design Decisions (UI) 1–4).
+//
+// The desktop's ChatPanel (panels/ChatPanel.jsx) runs Claude Code on this Mac through the Tauri shell. This is
+// its browser sibling: the same island frame, header and cards, a smaller transcript, the same frames
+// (`/_ws/acp`) over the cell's relay (`/_ws/agent`). Which face shows is `viewOf(state)`:
+//
+//   loading   asking the cell whether the AI is on
+//   off       the cell has it switched off: a quiet note
+//   viewer    Can view / Can comment: "Only people who can edit start the AI here."
+//   start     the Start card — the key note (a new-tab link to the control plane's AI keys, never a key field
+//             on this origin) and the one button that hands off to the control plane
+//   live      the transcript, a question card when the AI asks, a held-deletion card when it wants to delete,
+//             and the composer
+//   ended     the same transcript with why it closed, and the way back
+//
+// NOT DRIVABLE BY CANVAS CODE (D-N3). This file and the store add no `message` listener and answer no shell
+// event but "focus the field" (⌘/): a prompt is only ever sent by the composer's own button or Enter.
+//
+// The island is `hidden`, never unmounted (DDR-123), so a running turn keeps streaming while the panel is folded.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StIcon } from '../../../shell/icons.jsx';
+import { FOCUS_AI_EVENT, focusComposer } from '../panel-focus.js';
+import PermissionCard from '../PermissionCard.jsx';
+import { aiAuthorLabel, NOTES, PROVIDER_LABEL, parseMarkdown, viewOf } from './cloud-chat-model.js';
+import { cloudChat as defaultStore, useCloudChat } from './cloud-chat-store.js';
+
+// ───────────────────────────────────────────────────────────────── markdown, drawn
+
+function Inline({ nodes }) {
+  return nodes.map((n, i) => {
+    const key = `${i}:${n.type}`;
+    if (n.type === 'link')
+      return (
+        // A link is a click the person makes: it opens in a new tab, tells the site nothing about this one.
+        <a
+          key={key}
+          href={n.href}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          referrerPolicy="no-referrer"
+        >
+          {n.text}
+        </a>
+      );
+    if (n.type === 'code') return <code key={key}>{n.text}</code>;
+    if (n.type === 'strong') return <strong key={key}>{n.text}</strong>;
+    if (n.type === 'em') return <em key={key}>{n.text}</em>;
+    return <span key={key}>{n.text}</span>;
+  });
+}
+
+export function Markdown({ text }) {
+  const blocks = parseMarkdown(text);
+  return (
+    <div className="cc-md" data-testid="cloud-chat-md">
+      {blocks.map((b, i) => {
+        const key = `${i}:${b.type}`;
+        if (b.type === 'code')
+          return (
+            <pre key={key} className="cc-code">
+              <code>{b.text}</code>
+            </pre>
+          );
+        if (b.type === 'ul' || b.type === 'ol') {
+          const Tag = b.type;
+          return (
+            <Tag key={key}>
+              {b.items.map((it, j) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: a list item has no id; the list is rebuilt whole
+                <li key={j}>
+                  <Inline nodes={it} />
+                </li>
+              ))}
+            </Tag>
+          );
+        }
+        return (
+          <p key={key} className={b.strong ? 'cc-md-h' : undefined}>
+            <Inline nodes={b.inline} />
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────── the transcript
+
+function Item({ it, caption }) {
+  if (it.kind === 'user')
+    return (
+      <div className="cc-msg cc-msg--user" data-testid="cloud-chat-user">
+        {it.text}
+      </div>
+    );
+  if (it.kind === 'agent')
+    return (
+      <div className="cc-msg cc-msg--ai" data-testid="cloud-chat-reply">
+        {caption ? (
+          <span className="cc-who" data-testid="cloud-chat-author">
+            {caption}
+          </span>
+        ) : null}
+        <Markdown text={it.text} />
+      </div>
+    );
+  if (it.kind === 'tool')
+    return (
+      <div className="cc-tool" data-status={it.status} data-testid="cloud-chat-tool">
+        <span className="cc-tool-dot" aria-hidden="true" />
+        <span className="cc-tool-t">{it.title}</span>
+      </div>
+    );
+  if (it.kind === 'result')
+    return (
+      <p className="cc-result" data-testid="cloud-chat-result">
+        {it.text}
+      </p>
+    );
+  return (
+    <p
+      className={`cc-note${it.tone === 'error' ? ' cc-note--error' : ''}`}
+      role={it.tone === 'error' ? 'alert' : undefined}
+      data-testid={it.tone === 'error' ? 'cloud-chat-error' : 'cloud-chat-note'}
+    >
+      {it.text}
+    </p>
+  );
+}
+
+/** A deletion the AI asked for waits for this card: the cell's words, then the person's click. */
+function HeldCard({ held, onDelete, onKeep }) {
+  const { step } = held;
+  if (step === 'kept' || step === 'done') {
+    return (
+      <p className="cc-note" data-testid="cloud-chat-held-done">
+        {step === 'done' ? `Deleted ${held.rel}.` : `Kept ${held.rel}.`}
+      </p>
+    );
+  }
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: an inline card of answer buttons in the chat, not a form fieldset
+    <div
+      className="ai-nc ai-nc-perm"
+      role="group"
+      aria-label="The AI asks before deleting"
+      data-testid="cloud-chat-held"
+      data-step={step}
+    >
+      <p className="ai-nc-t">
+        <span className="ai-nc-ic ai-nc-ic--ask" aria-hidden="true">
+          <StIcon name="help" size={14} />
+        </span>
+        <span className="ai-nc-tt">The AI wants to delete something</span>
+      </p>
+      <p className="ai-nc-d" data-testid="cloud-chat-held-text">
+        {step === 'failed'
+          ? `${held.rel} could not be deleted. Ask the AI to try again.`
+          : (held.description ?? 'Asking the project what this would delete…')}
+      </p>
+      <span className="ai-nc-a">
+        <button
+          type="button"
+          className="btn btn--sm"
+          data-testid="cloud-chat-held-keep"
+          onClick={() => onKeep(held.rel)}
+        >
+          Keep it
+        </button>
+        <button
+          type="button"
+          className="btn btn--sm btn--danger"
+          data-testid="cloud-chat-held-delete"
+          disabled={step !== 'ready'}
+          onClick={() => onDelete(held.rel)}
+        >
+          Delete
+        </button>
+      </span>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────── the faces
+
+function StartCard({ state, links, onStart }) {
+  const provider = state.provider;
+  const name = PROVIDER_LABEL[provider] ?? 'AI';
+  return (
+    <div className="cc-card" data-testid="cloud-chat-start-card">
+      <p className="cc-title">Ask the AI to work on this project</p>
+      <p className="cc-p">
+        It works on a copy of the project, and what it changes comes back as one edit in Version
+        history that you can undo.
+      </p>
+      <p className="cc-p" data-testid="cloud-chat-key-note">
+        {NOTES.keyNeeded(provider)}{' '}
+        {links ? (
+          <a
+            href={links.keysUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="cloud-chat-keys-link"
+          >
+            Add or change your {name} key
+          </a>
+        ) : null}
+      </p>
+      {state.startNote ? (
+        <p className="cc-note cc-note--error" role="alert" data-testid="cloud-chat-start-note">
+          {state.startNote}
+        </p>
+      ) : null}
+      <button
+        type="button"
+        className="btn btn--primary"
+        data-testid="cloud-chat-start"
+        disabled={state.conn === 'starting'}
+        onClick={onStart}
+      >
+        {state.conn === 'starting' ? 'Starting…' : 'Start the AI'}
+      </button>
+      <p className="cc-fine" data-testid="cloud-chat-screenshots-note">
+        {NOTES.screenshots}
+      </p>
+    </div>
+  );
+}
+
+function Composer({ open, running, onSend, onStop }) {
+  const [text, setText] = useState('');
+  const submit = () => {
+    if (onSend(text)) setText('');
+  };
+  return (
+    <div className="chat-input-wrap cc-composer">
+      <textarea
+        className="chat-input cc-input"
+        data-testid="cloud-chat-input"
+        aria-label="Message the AI"
+        rows={2}
+        value={text}
+        placeholder={open ? 'Ask the AI to change something…' : 'The AI is not connected'}
+        disabled={!open}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      {running ? (
+        <button
+          type="button"
+          className="btn btn--sm"
+          data-testid="cloud-chat-stop"
+          onClick={onStop}
+        >
+          Stop
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn btn--sm btn--primary"
+          data-testid="cloud-chat-send"
+          disabled={!open || !text.trim()}
+          onClick={submit}
+        >
+          Send
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Thread({ state, label, store }) {
+  const feedRef = useRef(null);
+  useEffect(() => {
+    const el = feedRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [state.items, state.perms.length, state.running]);
+  const held = Object.values(state.held);
+  return (
+    <>
+      <div
+        className="chat-feed cc-feed"
+        ref={feedRef}
+        data-testid="cloud-chat-feed"
+        aria-live="polite"
+      >
+        {state.checkout === 'filling' ? (
+          <p className="cc-note" data-testid="cloud-chat-checkout">
+            Copying the project for the AI…
+          </p>
+        ) : null}
+        {state.items.map((it, i) => {
+          const prev = state.items[i - 1];
+          const caption = it.kind === 'agent' && prev?.kind !== 'agent' && prev?.kind !== 'tool';
+          return <Item key={it.id} it={it} caption={caption ? label : null} />;
+        })}
+        {state.running ? (
+          <p className="cc-working" data-testid="cloud-chat-working">
+            Working…
+          </p>
+        ) : null}
+        {held.map((h) => (
+          <HeldCard
+            key={h.rel}
+            held={h}
+            onDelete={(rel) => void store.confirmDelete(rel)}
+            onKeep={(rel) => store.keepDelete(rel)}
+          />
+        ))}
+      </div>
+      {state.perms.length ? (
+        <div className="ai-nc-slot" data-testid="cloud-chat-perm-slot">
+          <PermissionCard
+            key={state.perms[0].id}
+            request={state.perms[0]}
+            queueLength={state.perms.length}
+            onRespond={(decision) => store.respondPermission(state.perms[0].id, decision)}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function Ended({ state, store }) {
+  const end = state.end;
+  return (
+    <div className="cc-ended" data-testid="cloud-chat-ended">
+      <p className="cc-note" data-testid="cloud-chat-end-note">
+        {end?.note}
+      </p>
+      <span className="cc-actions">
+        {end?.reconnect ? (
+          <button
+            type="button"
+            className="btn btn--sm"
+            data-testid="cloud-chat-reconnect"
+            onClick={() => void store.reconnect()}
+          >
+            Reconnect
+          </button>
+        ) : null}
+        {end?.restart ? (
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            data-testid="cloud-chat-restart"
+            onClick={() => {
+              store.dismissEnd();
+              store.beginHandoff(state.provider);
+            }}
+          >
+            Start again
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="btn btn--sm btn--ghost"
+          data-testid="cloud-chat-dismiss"
+          onClick={() => store.dismissEnd()}
+        >
+          Clear
+        </button>
+      </span>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────── the panel
+
+/**
+ * @param {object} p
+ * @param {boolean} p.hidden        the island is `hidden`, never unmounted
+ * @param {boolean} [p.resizing]
+ * @param {number} [p.width]
+ * @param {() => void} p.onClose    Hide
+ * @param {string|null} [p.user]    who is signed in (`cfg.cloud.user`) — the "<name>'s AI" label
+ * @param {object} [p.store]        the chat store (tests inject one; the page has one)
+ */
+export function CloudChatPanel({
+  hidden = false,
+  resizing = false,
+  width,
+  onClose,
+  user = null,
+  store = defaultStore,
+}) {
+  const state = useCloudChat(store);
+  const cloudChat = store;
+  const ref = useRef(null);
+  const wasHidden = useRef(hidden);
+  const view = viewOf(state);
+  const label = aiAuthorLabel(user);
+  const links = cloudChat.links();
+
+  // Opening: focus the field once the panel has painted (a composer exists only in a live session).
+  useEffect(() => {
+    const opened = wasHidden.current && !hidden;
+    wasHidden.current = hidden;
+    if (!opened) return undefined;
+    const id = requestAnimationFrame(() => focusComposer(ref.current));
+    return () => cancelAnimationFrame(id);
+  }, [hidden]);
+
+  // ⌘/ with the panel already showing — the only shell event this panel answers, and it only moves focus.
+  useEffect(() => {
+    const on = () => {
+      if (!hidden) focusComposer(ref.current);
+    };
+    window.addEventListener(FOCUS_AI_EVENT, on);
+    return () => window.removeEventListener(FOCUS_AI_EVENT, on);
+  }, [hidden]);
+
+  const onSend = useCallback((t) => store.sendPrompt(t), [store]);
+  const live = view === 'live';
+
+  let body;
+  if (view === 'loading') {
+    body = (
+      <p className="cc-note" data-testid="cloud-chat-loading">
+        Checking the AI…
+      </p>
+    );
+  } else if (view === 'off') {
+    body = (
+      <p className="cc-note" data-testid="cloud-chat-empty-off">
+        {NOTES.off}
+      </p>
+    );
+  } else if (view === 'viewer') {
+    body = (
+      <p className="cc-note" data-testid="cloud-chat-empty-viewer">
+        {NOTES.viewer}
+      </p>
+    );
+  } else if (view === 'start') {
+    body = (
+      <StartCard
+        state={state}
+        links={links}
+        onStart={() => cloudChat.beginHandoff(state.provider)}
+      />
+    );
+  } else {
+    body = (
+      <>
+        <Thread state={state} label={label} store={store} />
+        {view === 'ended' ? (
+          <Ended state={state} store={store} />
+        ) : (
+          <Composer
+            open={state.conn === 'open'}
+            running={state.running}
+            onSend={onSend}
+            onStop={() => cloudChat.cancel()}
+          />
+        )}
+        {state.conn === 'connecting' ? (
+          <p className="cc-note" data-testid="cloud-chat-connecting">
+            Connecting to the AI…
+          </p>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <aside
+      ref={ref}
+      className={`sh-rpanel ai-island cc-island${resizing ? ' is-resizing' : ''}`}
+      style={{
+        ...(width ? { width, flexBasis: width } : {}),
+        ...(hidden ? { display: 'none' } : {}),
+      }}
+      aria-label="AI chat panel"
+      aria-hidden={hidden || undefined}
+      data-testid="ai-chat-island"
+      data-cloud-chat={view}
+    >
+      <div className="chat-bar chat-bar--v2" data-testid="cloud-chat-header">
+        <span className="chat-hd-spark" aria-hidden="true">
+          <StIcon name="sparkle" size={14} />
+        </span>
+        <span className="chat-hd-title">{live || view === 'ended' ? label : 'AI chat'}</span>
+        {live ? (
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            data-testid="cloud-chat-end"
+            onClick={() => void cloudChat.stop()}
+          >
+            End session
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="sh-iconbtn"
+          data-testid="cloud-chat-hide"
+          aria-label="Hide the AI chat panel"
+          title="Hide the AI chat panel"
+          onClick={onClose}
+        >
+          <StIcon name="chevron-down" size={14} />
+        </button>
+      </div>
+      <div className="sh-rp-body sh-rp-body--chat cc-body" data-testid="cloud-chat-body">
+        {body}
+      </div>
+    </aside>
+  );
+}

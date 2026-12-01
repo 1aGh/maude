@@ -10,6 +10,12 @@
 
 import { foldStore } from '../fold/use-fold.js';
 import { AI_FOLD_PANEL, ADVANCED_ROWS } from './advanced-model.js';
+import {
+  CLOUD_CHAT_DESKTOP_ONLY,
+  cloudChatOpenPlan,
+  NOTES,
+} from './cloud-chat/cloud-chat-model.js';
+import { cloudChat } from './cloud-chat/cloud-chat-store.js';
 
 /** Fired on `window` for the open Advanced to take a row. Detail: `{ row }`. */
 export const ADVANCED_ROW_EVENT = 'maude:ai-advanced-row';
@@ -45,7 +51,10 @@ export function aiPanelShown(doc = globalThis.document) {
 export function createAdvancedHandlers(d) {
   const open = (row) => () => {
     if (!d.native) {
-      d.toast?.('AI chat is in the Maude desktop app.');
+      // Task 2.5: the browser AI chat has no Advanced fold; a Cloud tab with the AI on says so, anywhere else the
+      // row says where the AI lives.
+      const on = cloudChatOpenPlan(cloudChat.getState()).open;
+      d.toast?.(on ? NOTES.desktopOnlyAdvanced : CLOUD_CHAT_DESKTOP_ONLY);
       return;
     }
     if (!aiPanelShown()) d.toggleRightPanel?.('assistant');
