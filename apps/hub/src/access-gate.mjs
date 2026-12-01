@@ -20,6 +20,12 @@
 // away as files.
 
 import { legacyClaim, resolveAccess } from '../../studio/access/scope.ts';
+import {
+  authorizeAgentRequest,
+  CONFIRM_HEADER,
+  isAgentToken,
+  AGENT_REFUSAL_DISABLED,
+} from './agent-token.mjs';
 
 /** Today's refusal for a read-only session (Cloud Phase 25 C1) — v1.9.1 shows it verbatim. */
 export const READ_ONLY_REFUSAL = Object.freeze({
@@ -176,6 +182,54 @@ export function presentedBearer(request) {
 }
 
 /**
+ * The agent-token branch (cloud-cell agent, Task 1.4; S1 D-S1/D-S2).
+ *
+ * An agent bearer is judged HERE and nowhere else, whatever the route table
+ * says about the row: the row's `capability` may be null ("this route
+ * authenticates itself"), and an agent token must never ride that. The ROUTE
+ * allow-list, the role re-read on every request (reads included), the
+ * revocation set and the destructive-write nonce all live in
+ * `agent-token.mjs authorizeAgentRequest`; this wrapper only adapts a request
+ * to it and applies the plan pause on top.
+ *
+ * `agent` is `{ secret, project, revocations, roleFor }`. Absent (a hub that
+ * never enabled agents, or the canvas origin, which must pass null) refuses:
+ * an agent-shaped bearer there is not a credential at all.
+ */
+function agentGateRefusal({ request, token, agent, plan }) {
+  if (!agent) return { status: 403, body: { ...AGENT_REFUSAL_DISABLED } };
+  let pathname;
+  try {
+    pathname = new URL(String(request?.url ?? ''), 'http://hub.invalid').pathname;
+  } catch {
+    return { status: 403, body: { ...AGENT_REFUSAL_DISABLED } };
+  }
+  const h = request?.headers?.[CONFIRM_HEADER];
+  let verdict;
+  try {
+    verdict = authorizeAgentRequest({
+      ...agent,
+      token,
+      method: request?.method,
+      path: pathname,
+      confirm: typeof h === 'string' && h ? h : null,
+    });
+  } catch {
+    // A store that cannot be read is a refusal, never a pass.
+    return {
+      status: 503,
+      body: { error: 'Agent access is unavailable.', reason: 'agent-unavailable' },
+    };
+  }
+  if (!verdict.ok) return { status: verdict.status, body: verdict.body };
+  return planPauseRefusal({
+    capability: verdict.capability,
+    role: verdict.role,
+    paused: plan === 'paused',
+  });
+}
+
+/**
  * The capability check `onRequest` runs once per request.
  *
  * `capability` is the classified row's answer for this method (null = no check).
@@ -191,7 +245,10 @@ export function presentedBearer(request) {
  * keep with 402 — AFTER the role check, so a role that could not write anyway
  * keeps today's 403 and learns nothing new. Defaults to this cell's env.
  *
- * @param {{ request: object, capability: string | null, scope: string, canvasDoor?: boolean, verify: (token: string) => object | null, plan?: string | null }} ctx
+ * `agent` (Task 1.4): the agent-token context, see `agentGateRefusal`. An
+ * agent-shaped bearer never reaches `verify` — it is judged there or refused.
+ *
+ * @param {{ request: object, capability: string | null, scope: string, canvasDoor?: boolean, verify: (token: string) => object | null, plan?: string | null, agent?: object | null }} ctx
  * @returns {{ status: number, body: object } | null} a refusal, or null to go on
  */
 export function hubAccessRefusal({
@@ -201,9 +258,14 @@ export function hubAccessRefusal({
   canvasDoor = false,
   verify,
   plan = planPausedFromEnv() ? 'paused' : null,
+  agent = null,
 }) {
+  const presented = presentedBearer(request);
+  if (presented && isAgentToken(presented)) {
+    return agentGateRefusal({ request, token: presented, agent, plan });
+  }
   if (!capability) return null;
-  const token = presentedBearer(request);
+  const token = presented;
   if (!token) return null;
   let match;
   try {
