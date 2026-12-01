@@ -427,7 +427,17 @@ export const AGENT_ROUTES = Object.freeze([
     match: (p) => ACCEPTED_RE('proposals').test(p),
   },
 
+  // Task 2.8 — who last wrote what and through which channel (agent bearer only: agent-provenance-door.mjs).
+  { id: 'provenance-read', methods: READ, cap: 'read', match: (p) => p === '/api/provenance' },
+
   // ---- writes ---------------------------------------------------------------
+  // The sidecar reports what the agent opened this turn (the session and person come from the token).
+  {
+    id: 'reads-report',
+    methods: new Set(['POST']),
+    cap: 'edit',
+    match: (p) => p === '/api/agent/reads',
+  },
   // Canvas source, `.meta.json`, the board: a proposal (the kernel judges each operation).
   {
     id: 'proposal-write',

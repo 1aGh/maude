@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { AGENT_CONTROL_PATH } from '../src/agent-control.mjs';
+import { AGENT_READS_PATH, PROVENANCE_PATH } from '../src/agent-provenance-door.mjs';
 import { DOCUMENT_PATH_PREFIX, DOCUMENTS_PATH } from '../src/documents.mjs';
 import { FILE_DOOR_PREFIX, FILE_LIMITS_PATH } from '../src/file-door.mjs';
 import { FILES_PATH, PROJECT_FILE_PREFIX } from '../src/file-manifest.mjs';
@@ -31,6 +32,8 @@ import { UPLOADS_PREFIX } from '../src/upload-sessions.mjs';
 
 const CONSTANTS = {
   AGENT_CONTROL_PATH,
+  AGENT_READS_PATH,
+  PROVENANCE_PATH,
   DOCUMENT_PATH_PREFIX,
   DOCUMENTS_PATH,
   FILE_DOOR_PREFIX,

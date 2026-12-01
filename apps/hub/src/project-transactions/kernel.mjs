@@ -1431,6 +1431,16 @@ export function createKernel({
 
   async function process(bytes, auth) {
     const { p, label, kind, origin, fence } = parseEnvelope(bytes);
+    // Task 2.8 — the CELL stamps the channel a write arrived through (and for whom), from the
+    // credential it verified. A proposal's own `origin` is the client's word; these three keys are
+    // never read from it (parseEnvelope keeps only a fixed list), and the stamp overwrites any
+    // same-named key, so provenance by channel cannot be spoofed by the writer.
+    if (auth.stamp && typeof auth.stamp === 'object') {
+      for (const k of ['channel', 'subject', 'sid']) delete origin[k];
+      if (typeof auth.stamp.channel === 'string') origin.channel = auth.stamp.channel.slice(0, 32);
+      if (typeof auth.stamp.subject === 'string') origin.subject = auth.stamp.subject.slice(0, 320);
+      if (typeof auth.stamp.sid === 'string') origin.sid = auth.stamp.sid.slice(0, 64);
+    }
     const proposalHash = sha256(bytes);
     const actor = auth.actor;
     const tx = p.transactionId;

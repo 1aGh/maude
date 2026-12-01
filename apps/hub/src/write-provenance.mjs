@@ -302,6 +302,69 @@ export function crossCopyExposure({ destinations, reads, audiences, allCanvases 
   return { held: list.length > 0, destinations: dests, sources: list, narrow };
 }
 
+/**
+ * The proposals door's decision for ONE agent write: `null` = go on, else the refusal body the door
+ * answers 403 with. The person's nonce, minted over exactly the cell's words for the hold, lets it through
+ * once. Pure over its inputs (the verifier is injected so the module stays free of the token module).
+ *
+ * @returns {null | { protocol: 1, status: 'rejected', code: string, reason: string, action: string, held: object, error: string }}
+ */
+export function agentWriteHold({
+  destinations,
+  allCanvases,
+  agent,
+  nonce,
+  provenance,
+  audiences,
+  gate,
+  audit = () => {},
+  verifyConfirmNonce,
+}) {
+  const lookup = audiences?.canvasOnlyAudiences?.() ?? { ok: false, audiences: [] };
+  const reads = provenance.turnReadsOf(agent.sid);
+  const exposure = lookup.ok
+    ? crossCopyExposure({ destinations, reads, audiences: lookup.audiences, allCanvases })
+    : // Who can read these canvases is unknown: hold, naming nothing the person could judge.
+      { held: true, destinations: [...new Set(destinations)].sort(), sources: [], narrow: 0 };
+  if (!exposure.held) return null;
+  const action = describeCrossCopy(exposure);
+  if (nonce) {
+    const verdict = verifyConfirmNonce({
+      secret: gate.secret,
+      nonce,
+      project: gate.project,
+      sid: agent.sid,
+      subject: agent.sub,
+      action,
+      revocations: gate.revocations,
+    });
+    if (verdict.ok) {
+      audit({
+        kind: 'agent-write',
+        sid: agent.sid,
+        subject: agent.sub,
+        detail: `confirmed cross-canvas write ${exposure.destinations.join(',').slice(0, 200)}`,
+      });
+      return null;
+    }
+  }
+  audit({
+    kind: 'agent-held',
+    sid: agent.sid,
+    subject: agent.sub,
+    detail: `cross-canvas ${exposure.destinations.join(',').slice(0, 120)} after reading ${exposure.sources.join(',').slice(0, 120)}`,
+  });
+  return {
+    protocol: 1,
+    status: 'rejected',
+    code: 'confirm-required',
+    reason: 'confirm-required',
+    action,
+    held: { kind: 'cross-canvas', destinations: exposure.destinations, sources: exposure.sources },
+    error: 'This needs the person to confirm it first.',
+  };
+}
+
 /** The cell's canonical words for a held cross-canvas write (what the browser shows and the nonce binds to). */
 export function describeCrossCopy({ destinations, sources }) {
   const d = [...new Set(destinations)].sort();
