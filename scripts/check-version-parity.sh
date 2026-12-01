@@ -177,6 +177,33 @@ if [ -f "$RENDER_TOML_PATH" ]; then
   fi
 fi
 
+# Cloud agent (DDR-253, Task 2.2) — the three maude-agent-<provider> image tags in
+# apps/agent/wrangler.toml ride the release line like the cell and render tags: agent-image.yml
+# builds exactly what they name and the deploy repo rolls it by digest. An rc keeps the last stable
+# release; the three must agree with each other, and (outside an rc) with the package version.
+AGENT_TOML_PATH="$ROOT/apps/agent/wrangler.toml"
+if [ -f "$AGENT_TOML_PATH" ]; then
+  AGENT_TAGS=$(grep '^image = ' "$AGENT_TOML_PATH" | sed -E 's/.*maude-agent-[a-z]+:([^"]+)".*/\1/' | sort -u)
+  AGENT_COUNT=$(printf '%s\n' "$AGENT_TAGS" | grep -c . || true)
+  if [ "$AGENT_COUNT" != 1 ]; then
+    echo "error: apps/agent/wrangler.toml names $AGENT_COUNT different agent image tags (claude, codex and gemini must be one release):" >&2
+    printf '  %s\n' $AGENT_TAGS >&2
+    mismatches=$((mismatches + 1))
+  elif [[ "$AGENT_TAGS" =~ ^v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+    echo "error: apps/agent/wrangler.toml names a prerelease agent image (maude-agent-*:$AGENT_TAGS) — the agent only ever runs a stable release; restore the last stable tag" >&2
+    mismatches=$((mismatches + 1))
+  elif [[ "$AGENT_TAGS" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    if [ "$PKG_IS_RC" = 1 ]; then
+      echo "note: release candidate $PKG_VER — the agent stays on $AGENT_TAGS (apps/agent/wrangler.toml), as it should" >&2
+    elif [ "v$PKG_VER" != "$AGENT_TAGS" ]; then
+      echo "error: version mismatch" >&2
+      printf "  %-50s %s\n" "package.json:" "$PKG_VER" >&2
+      printf "  %-50s %s\n" "apps/agent/wrangler.toml (maude-agent-* tag):" "$AGENT_TAGS" >&2
+      mismatches=$((mismatches + 1))
+    fi
+  fi
+fi
+
 # optionalDependencies pin parity — every @1agh/maude-* entry must equal PKG_VER.
 mismatches=$((mismatches + $(node -e "
   const j = require('$PKG_PATH');

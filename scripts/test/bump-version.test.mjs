@@ -73,6 +73,7 @@ const OTHER_FILES = [
   'apps/desktop/src-tauri/Cargo.lock',
   'apps/cells/wrangler.toml',
   'apps/render/wrangler.toml',
+  'apps/agent/wrangler.toml',
   '.bun-version',
   // check-version-parity.sh asserts the design plugin ships a byte copy of the action manifest
   // (V2-2.4b §5.6), so the throwaway repo carries both.
@@ -111,6 +112,11 @@ function versions() {
 const imageTag = (rel, name) => new RegExp(`/${name}:([^"]+)"`).exec(readText(rel))[1];
 const cellTag = () => imageTag('apps/cells/wrangler.toml', 'maude-cell');
 const renderTag = () => imageTag('apps/render/wrangler.toml', 'maude-render');
+/** The three maude-agent-<provider> tags (Task 2.2): one release, or the list says which differ. */
+const agentTags = () =>
+  ['claude', 'codex', 'gemini'].map((p) =>
+    imageTag('apps/agent/wrangler.toml', `maude-agent-${p}`)
+  );
 
 function assertLockstep(expected) {
   const v = versions();
@@ -216,6 +222,11 @@ test('X.Y.Z-rc.N moves every manifest in lockstep and leaves the fleet on stable
     'an rc must not rewrite the cell image tag (the fleet instruction)'
   );
   assert.equal(renderTag(), 'v1.8.1', 'an rc must not rewrite the render image tag');
+  assert.deepEqual(
+    agentTags(),
+    ['v1.8.1', 'v1.8.1', 'v1.8.1'],
+    'an rc must not rewrite the agent image tags'
+  );
   assert.equal(whatsNewVersion(), null, "What's New entries stay pending through an rc");
   assert.match(r.stdout, /version parity OK: 2\.0\.0-rc\.1/);
   commitAll('rc.1');
@@ -252,12 +263,36 @@ test('parity refuses an rc as the fleet instruction', () => {
   assert.equal(ok.status, 0, ok.stderr);
 });
 
+test('parity refuses an agent image out of line with the others, and an rc agent image', () => {
+  const p = join(dir, 'apps/agent/wrangler.toml');
+  const original = readFileSync(p, 'utf8');
+  try {
+    writeFileSync(p, original.replace(/(\/maude-agent-codex:)v[^"]+"/, '$1v1.7.0"'));
+    const split = run('check-version-parity.sh');
+    assert.equal(split.status, 1, `${split.stdout}\n${split.stderr}`);
+    assert.match(split.stderr, /different agent image tags/);
+    writeFileSync(p, original.replace(/(\/maude-agent-[a-z]+:)v[^"]+"/g, '$1v2.0.0-rc.2"'));
+    const rc = run('check-version-parity.sh');
+    assert.equal(rc.status, 1, `${rc.stdout}\n${rc.stderr}`);
+    assert.match(rc.stderr, /prerelease agent image/);
+  } finally {
+    writeFileSync(p, original);
+  }
+  const ok = run('check-version-parity.sh');
+  assert.equal(ok.status, 0, ok.stderr);
+});
+
 test('promote releases the rc as X.Y.Z and the fleet + feed follow', () => {
   const r = bump('promote');
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assertLockstep('2.0.0');
   assert.equal(cellTag(), 'v2.0.0', 'the stable release rolls the fleet');
   assert.equal(renderTag(), 'v2.0.0');
+  assert.deepEqual(
+    agentTags(),
+    ['v2.0.0', 'v2.0.0', 'v2.0.0'],
+    'the stable release moves all three agent images'
+  );
   assert.equal(whatsNewVersion(), '2.0.0', 'pending entries are stamped with the STABLE release');
   commitAll('2.0.0');
 });
@@ -270,5 +305,6 @@ test('the stable path is unchanged: patch → X.Y.Z+1, fleet tag follows', () =>
   assertLockstep('2.0.1');
   assert.equal(cellTag(), 'v2.0.1');
   assert.equal(renderTag(), 'v2.0.1');
+  assert.deepEqual(agentTags(), ['v2.0.1', 'v2.0.1', 'v2.0.1']);
   assert.equal(whatsNewVersion(), '2.0.1');
 });
