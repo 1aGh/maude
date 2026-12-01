@@ -49,6 +49,7 @@ import { type AskQueue, noteRateLimit, promptLabel } from './ask-queue.ts';
 import { createHubWriteAudience, type WriteAudienceSource } from './audience.ts';
 import { buildStudioBrief } from './bootstrap-brief.ts';
 import { AcpBridge, type BridgeUsage } from './bridge.ts';
+import { readTurnProvenance } from './cloud-agent-provenance.ts';
 import { shellOpensWindow, shellOutlivesCall } from './design-write-verb.ts';
 import { type AiMay, parseMay } from './may-scope.ts';
 import { isNativePluginContext, resolveSessionPlugins } from './plugin-bootstrap.ts';
@@ -1413,7 +1414,10 @@ export function createAcp(ctx: Context, aiActivity?: AiActivity, options: AcpOpt
           return;
         }
       }
-      ({ stopReason, refusal } = await bridge.prompt(text, entry.chatId));
+      // Task 2.9 (S1 A-S4) — files a cloud agent session wrote reach this turn as untrusted input.
+      ({ stopReason, refusal } = await bridge.prompt(text, entry.chatId, {
+        provenance: readTurnProvenance(ctx.paths, text),
+      }));
       // Only a turn that ended on its own publishes; a cancel, a refusal or a
       // token limit leaves its edits for the person (T16).
       if (stopReason === 'end_turn') turnOutcome = 'done';
