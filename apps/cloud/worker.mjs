@@ -79,10 +79,10 @@ import { SCHEMA_SQL } from './schema.mjs';
 import { handleSearch } from './search.mjs';
 import { projectRefFromEvent, verifyStripeSignature } from './stripe-webhook.mjs';
 
-// Cloud agent key handout (DDR-253, plan Task 1.3): a named RPC entrypoint bound only
-// to apps/agent over a service binding. It has no fetch path.
-export { AiKeyHandout } from './ai-key-handout.mjs';
+// Cloud agent entrypoints (DDR-253): named RPC classes bound only to apps/agent over service
+// bindings, no fetch path. AgentUsage: Task 2.6 usage accounting. AiKeyHandout: Task 1.3 key handout.
 export { AgentUsage } from './agent-usage.mjs';
+export { AiKeyHandout } from './ai-key-handout.mjs';
 
 // The main module exports only handlers (the default object, functions):
 // workerd treats every named export as an entrypoint, and a current local
