@@ -65,6 +65,7 @@ import { createInspectRegistry } from './inspect.ts';
 import { listenLoopback, V4_LOOPBACK } from './loopback-listen.ts';
 import { startHeapWatch } from './mem.ts';
 import { bindFirst, PORT_LADDER, portCandidates, resolvePort } from './port.ts';
+import { agentRelay, withAgentSockets } from './routes/agent-relay.ts';
 import { canvasOriginRoutes } from './routes/canvas-origin.ts';
 import { runStageHooks } from './routes/index.ts';
 import { bindShellRuntime, shellPendingWork } from './routes/shell.ts';
@@ -754,6 +755,13 @@ function startServer(port: number, hostname = V4_LOOPBACK): BunServer {
         return new Response('Upgrade failed', { status: 400 });
       }
 
+      // Cloud-cell agent relay (feature-cloud-cell-agent-byok, Task 2.4) — main origin ONLY (never
+      // startCanvasServer). Its own Origin check is NOT skipped in a cell (A-S5): see agent-relay/relay.ts.
+      // Off (the default), a 404, like a cell that never had the feature. Before the generic `/_ws` branch.
+      if (pathname === '/_ws/agent') {
+        return (await agentRelay().upgrade(req, srv as never)) as Response;
+      }
+
       // Legacy inspector WS — JSON frames, designer-facing live tab state.
       if (pathname.startsWith('/_ws')) {
         // CSWSH (Phase 2 gate) — the shell's own socket; a drive-by Origin is refused
@@ -793,7 +801,7 @@ function startServer(port: number, hostname = V4_LOOPBACK): BunServer {
       // D3 — the fall-through half of the same scope the route table gets above.
       return withSession(http.fetch)(req);
     },
-    websocket: ws.handler,
+    websocket: withAgentSockets(ws.handler, agentRelay().websocket),
     error(e) {
       console.error('[bun.serve error]', e);
       return new Response('Server error', { status: 500 });

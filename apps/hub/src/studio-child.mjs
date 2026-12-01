@@ -320,6 +320,18 @@ export function childEnv(env = process.env, { port, formatFile = null, knownCanv
     ...(env.MAUDE_RENDER_CANVAS_BASE
       ? { MAUDE_RENDER_CANVAS_BASE: env.MAUDE_RENDER_CANVAS_BASE }
       : {}),
+    // Cloud-cell agent relay (feature-cloud-cell-agent-byok, Task 2.4) — the flag and the loopback hop to the
+    // hub's `/_agent-control` (per-boot token). The hub secret never rides along: the relay asks the hub.
+    ...(env.MAUDE_AGENTS_ENABLED === '1' &&
+    env.MAUDE_AGENT_CONTROL_URL &&
+    env.MAUDE_AGENT_CONTROL_TOKEN
+      ? {
+          MAUDE_AGENTS_ENABLED: '1',
+          MAUDE_AGENT_CONTROL_URL: env.MAUDE_AGENT_CONTROL_URL,
+          MAUDE_AGENT_CONTROL_TOKEN: env.MAUDE_AGENT_CONTROL_TOKEN,
+          ...(env.MAUDE_AGENT_URL ? { MAUDE_AGENT_URL: env.MAUDE_AGENT_URL } : {}),
+        }
+      : {}),
     // Cell materializer (Task 10) — the loopback hop the static route takes on
     // a disk miss for inert media. All four or none: the token is random per
     // boot, minted by the hub for this child and accepted by nothing else.

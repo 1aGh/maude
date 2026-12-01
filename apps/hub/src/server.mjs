@@ -87,6 +87,14 @@ import {
   selfServicePeople,
   sessionAdminAllowed,
 } from './admin-people.mjs';
+import {
+  AGENT_CONTROL_PATH,
+  createAgentControl,
+  createRoleLookup,
+  handleAgentControlRoute,
+} from './agent-control.mjs';
+import { openAgentRevocations } from './agent-revocations.mjs';
+import { withAgentVerify } from './agent-token.mjs';
 import { assetPrefixFromEnv } from './asset-key.mjs';
 import {
   createHydrateBudget,
@@ -215,14 +223,6 @@ import {
   walkIntervalFromEnv,
 } from './journal.mjs';
 import { createKnownCanvasesFile, storedGrantCanvases } from './known-canvases.mjs';
-import { openAgentRevocations } from './agent-revocations.mjs';
-import {
-  AGENT_CONTROL_PATH,
-  createAgentControl,
-  createRoleLookup,
-  handleAgentControlRoute,
-} from './agent-control.mjs';
-import { withAgentVerify } from './agent-token.mjs';
 import { LOOPBACK_HOSTS, sanitizeForLog } from './log-safety.mjs';
 import {
   cacheBudgetFor,
@@ -290,6 +290,7 @@ import {
   removeToken,
   revokeTokensForOwner,
   rotateToken,
+  setAgentVerifier,
   verifyToken,
 } from './tokens.mjs';
 import { clearTombstone, isTombstoned, listTombstones, recordTombstone } from './tombstones.mjs';
@@ -1022,6 +1023,10 @@ export function createHub(config = {}) {
   const agentGate = agentControl?.gate ?? null;
   /** The peer verifier every handler below uses: a store token, or an agent token re-resolved NOW. */
   const verifyPeer = withAgentVerify((token) => verifyToken(dataDir, token, secret), agentGate);
+  // The doors that verify a peer token THEMSELVES (assets, file door, project config, uploads, manifest) call
+  // `verifyToken` directly: one registered resolver covers them all, so an agent bearer reaches no door by
+  // accident of which module checked it. Cleared (null) when agents are off.
+  setAgentVerifier(agentGate ? withAgentVerify(() => null, agentGate) : null);
 
   const studioEnabled = workspaceMode && process.env.MAUDE_STUDIO_CHILD !== '0';
   // DESKTOP ↔ CLOUD LIVE PAIRING (variant C2) — mint the child's credential.

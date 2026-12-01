@@ -685,8 +685,20 @@ export function recordTokenUse(dataDir, label, now = Date.now()) {
  * @param {string} secret
  * @returns {null | { label: string, createdAt: number, dev?: boolean, scope: string, source: 'file' | 'env' }}
  */
+/**
+ * The cloud-cell agent's verifier (feature-cloud-cell-agent-byok, Task 2.4). Registered once by the hub when
+ * agents are on; an agent-shaped bearer (`mxa1.`) is then resolved HERE for every door that verifies a peer
+ * token itself (assets, file door, project config, uploads, file manifest), exactly as `withAgentVerify` does
+ * for the handlers `server.mjs` hands a `verify` closure. The route allow-list stays the gate's job.
+ */
+let agentVerifier = null;
+export function setAgentVerifier(fn) {
+  agentVerifier = typeof fn === 'function' ? fn : null;
+}
+
 export function verifyToken(dataDir, candidate, secret) {
   if (typeof candidate !== 'string' || candidate.length === 0) return null;
+  if (agentVerifier && candidate.startsWith('mxa1.')) return agentVerifier(candidate);
   let handle;
   try {
     handle = db(dataDir);
