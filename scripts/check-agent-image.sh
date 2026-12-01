@@ -11,12 +11,20 @@
 #   scripts/check-agent-image.sh --image <ref>            # check an image already built (no build)
 #   scripts/check-agent-image.sh --stub-server            # verify everything BUT the real agent binary
 #   scripts/check-agent-image.sh --rm-image               # remove the image it built when done
+#   scripts/check-agent-image.sh --probe-only --image <ref> --provider codex   # only the conformance probe (step 8)
+#   scripts/check-agent-image.sh --probe-out <dir> [--update-fixtures]         # keep the recording / refresh the fixtures
 #
 # `--stub-server` swaps the compiled agent entry (apps/studio/agent-main.ts, built by
 # apps/studio/scripts/build-agent.sh) for a stand-in, so the rest of the image can be
 # checked quickly or on a base where the entry is missing. The stub image is labelled
 # and the release workflow refuses it. The real build is held by the same containment
 # assertion: a binary that carried the cell's secret vocabulary would be REFUSED.
+#
+# STEP 8 is the conformance probe (Task 2.1 S1, 2.2a, 2.7): it RUNS the real `maude-agent` of the image
+# against a loopback scripted model, offline and keyless, records every request the pinned agent makes
+# (simple prompt, tool call, file edit), feeds each through apps/agent/egress-gate.mjs `gate()` and requires
+# it to pass with nothing the agent needs dropped, and requires that nothing went anywhere but the scripted
+# model host. infra/agent/probe/probe.mjs runs in the image, replay-gate.mjs on the host (needs node).
 #
 # Needs docker. Nothing here pulls from or pushes to a registry beyond the base
 # images, and nothing needs a secret: every key is the placeholder or a dummy.
@@ -29,13 +37,19 @@ PROVIDER=claude
 IMAGE=""
 STUB=0
 RM_IMAGE=0
+PROBE_ONLY=0
+PROBE_OUT=""
+UPDATE_FIXTURES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --provider) PROVIDER="${2:-}"; shift 2 ;;
     --image) IMAGE="${2:-}"; shift 2 ;;
     --stub-server) STUB=1; shift ;;
     --rm-image) RM_IMAGE=1; shift ;;
-    -h | --help) sed -n 2,22p "$0"; exit 0 ;;
+    --probe-only) PROBE_ONLY=1; shift ;;
+    --probe-out) PROBE_OUT="${2:-}"; shift 2 ;;
+    --update-fixtures) UPDATE_FIXTURES=1; shift ;;
+    -h | --help) sed -n 2,30p "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -81,6 +95,17 @@ else
   fi
 fi
 
+# The probe's replay half goes red too: a server-side tool, an unknown field, an unlisted beta header.
+if command -v node >/dev/null 2>&1; then
+  if node infra/agent/probe/replay-gate.mjs --self-test >/dev/null 2>&1; then
+    ok "the probe replay goes red on a server-side tool, a dropped field and an unlisted beta header, and green on a clean request"
+  else
+    bad "the probe replay cannot tell a clean request from a server-side tool (node infra/agent/probe/replay-gate.mjs --self-test)"
+  fi
+else
+  bad "node is required to replay the probe through the egress gate"
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "[agent-image] docker is not on PATH — only the fixture half ran" >&2
   [ "$fail" = 0 ] || exit 1
@@ -113,6 +138,59 @@ echo "[agent-image] image $IMAGE (server source: ${SOURCE:-unlabelled})"
 RUN=(docker run --rm --network none)
 GOOD_ENV=(-e "MAUDE_AGENT_PROVIDER=${PROVIDER}" -e MAUDE_AGENT_CELL_URL=http://cell.internal
   -e MAUDE_AGENT_SESSION=check_session_0001 -e MAUDE_NO_EGRESS=1 )
+
+# ---- 8. the conformance probe (Task 2.1 S1, 2.2a, 2.7) ---------------------------------------
+# One container, `--network none`: `*.internal` hosts resolve through /etc/hosts to loopback, every other
+# name goes to the probe's DNS sink, and ports 80/443 are the probe's own sinks (so an update check or a
+# telemetry ping is RECORDED, not lost). The container starts as the image does (the allow-list entrypoint,
+# uid 10001, the placeholder key) and runs `node /probe/probe.mjs`, which drives the real maude-agent.
+# `net.ipv4.ip_unprivileged_port_start=0` lets that uid bind 53/80/443 inside the container's own netns.
+probe_step() {
+  local model_host
+  case "$PROVIDER" in claude) model_host=anthropic.internal ;; codex) model_host=openai.internal ;; gemini) model_host=gemini.internal ;; esac
+  local out="${PROBE_OUT:-$T/probe}"
+  # Codex is probed through the vendor adapter, not maude-agent, until launch-codex.ts builds a profile that
+  # bubblewrap accepts (see runDirect in infra/agent/probe/probe.mjs): the wire is the same, Maude's layer is
+  # not covered, and the gate prints that, not "green".
+  local probe_args=()
+  [ "$PROVIDER" = codex ] && probe_args=(--direct-adapter)
+  rm -rf "$out"; mkdir -p "$out"; chmod 777 "$out"
+  local code=0
+  echo "[agent-image] running the conformance probe ($PROVIDER), this takes a minute or two ..."
+  # The three --security-opt flags model the Cloudflare microVM, where unprivileged user namespaces work
+  # (B0): Docker's default profile blocks them, bubblewrap then cannot start, and Codex fails to create a
+  # session (`bwrap: No permissions to create new namespace`) before it ever sends a request. They change
+  # what the sandbox CAN do, not what the agent sends; nothing here gets a network.
+  docker run --rm --network none --dns 127.0.0.1 --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+    --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+    ${PROBE_DOCKER_ARGS:-} \
+    --add-host "$model_host:127.0.0.1" --add-host cell.internal:127.0.0.1 \
+    "${GOOD_ENV[@]}" \
+    -v "$REPO_ROOT/infra/agent/probe:/probe:ro" -v "$out:/out" \
+    "$IMAGE" node /probe/probe.mjs --out /out ${probe_args[@]+"${probe_args[@]}"} > "$out/probe.log" 2>&1 || code=$?
+  if [ ! -f "$out/result.json" ]; then
+    bad "the probe wrote no result (exit $code): $(tail -c 600 "$out/probe.log")"
+    return 0
+  fi
+  local replay=(node infra/agent/probe/replay-gate.mjs --provider "$PROVIDER" --recorded "$out")
+  [ "$UPDATE_FIXTURES" = 1 ] && replay+=(--update-fixtures)
+  if "${replay[@]}" > "$out/replay.log" 2>&1; then
+    ok "conformance probe green: $(grep -E 'recorded requests pass|no outbound|WARNING' "$out/replay.log" | sed 's/^\[probe-replay\] //' | tr '\n' ';')"
+  else
+    bad "conformance probe red for $PROVIDER:"
+    sed 's/^/    /' "$out/replay.log" >&2
+    tail -c 800 "$out/probe.log" | sed 's/^/    probe: /' >&2
+  fi
+  [ -z "$PROBE_OUT" ] || echo "[agent-image] probe recording kept in $out"
+  return 0
+}
+
+if [ "$PROBE_ONLY" = 1 ]; then
+  probe_step
+  [ "$fail" = 0 ] || { echo "[agent-image] FAILED" >&2; exit 1; }
+  echo "[agent-image] PASS (probe only, $PROVIDER)"
+  exit 0
+fi
 
 # ---- 2. the image's own containment assertion, against the built image ---------
 if "${RUN[@]}" --user 0 --entrypoint /opt/agent/assert-agent-containment.sh "$IMAGE"; then
@@ -207,6 +285,9 @@ if [ "$MB" -gt "$CEILING_MB" ]; then
 else
   ok "${MB} MB (ceiling ${CEILING_MB} MB)"
 fi
+
+# ---- 8. the conformance probe -------------------------------------------------------------
+probe_step
 
 [ "$fail" = 0 ] || { echo "[agent-image] FAILED" >&2; exit 1; }
 echo "[agent-image] PASS ($PROVIDER, ${MB} MB, server source: ${SOURCE:-unlabelled})"
