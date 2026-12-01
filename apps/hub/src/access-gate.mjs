@@ -21,10 +21,10 @@
 
 import { legacyClaim, resolveAccess } from '../../studio/access/scope.ts';
 import {
+  AGENT_REFUSAL_DISABLED,
   authorizeAgentRequest,
   CONFIRM_HEADER,
   isAgentToken,
-  AGENT_REFUSAL_DISABLED,
 } from './agent-token.mjs';
 
 /** Today's refusal for a read-only session (Cloud Phase 25 C1) — v1.9.1 shows it verbatim. */
