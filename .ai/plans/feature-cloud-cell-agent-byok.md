@@ -351,6 +351,7 @@ Execute in order. Each task is a self-contained slice.
 - **Do**: One descriptor each (already in `catalog.ts`). Install `codex-acp` + `@openai/codex` and the Gemini CLI frozen into the image as separate layers, and run the conformance probe at image build. Add the provider choice in the browser panel limited to providers with a saved key, and add their egress host per session.
 - **Files**: `infra/agent/Dockerfile`, lockfile, `apps/studio/agent-mode.ts`, `scripts/check-agent-image.sh`
 - **Validate**: `scripts/check-agent-image.sh`; conformance green per agent
+- **Done (2026-12-01, merge `6e43b57b5`).** Conformance probe at image build (`infra/agent/probe/`, `check-agent-image.sh` step 8): records each agent's real requests against a loopback model and replays them through `gate()`; Claude 11/11, Gemini 25/25, Codex 6/6 model requests pass, no outbound attempts (positive control). Allow-lists corrected from observation; `metadata`/`client_metadata` dropped. Codex provider via read-only `/etc/codex/config.toml` (`base_url = http://openai.internal/v1`), Codex `[features]` off (plugins, apps, browser/computer use…). Cell `current` routes fixed in `CELL_ROUTES`. **Owed:** Codex cannot start a session on Linux through `launch-codex.ts` (bwrap rejects the `none` masks), so Codex is probed through the vendor adapter only; api.openai.com acceptance of the lite-Responses `additional_tools` shape is unverified.
 
 #### Task 2.8: ADD provenance by channel and per-session read records (S1 A-B2, D-S11, A-S3)
 
