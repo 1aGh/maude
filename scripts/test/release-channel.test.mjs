@@ -117,7 +117,7 @@ export function pushTagPatterns(text) {
 // ── The split ───────────────────────────────────────────────────────────────
 
 /** Never for a prerelease: the fleet, render, the hub's `:latest`, the self-host set. */
-const STABLE_ONLY = ['hub-image.yml', 'render-image.yml', 'selfhost-images.yml'];
+const STABLE_ONLY = ['hub-image.yml', 'render-image.yml', 'selfhost-images.yml', 'agent-image.yml'];
 /** Build for an rc too, routed to the prerelease channel. */
 const RC_CAPABLE = ['build-binaries.yml', 'build-desktop.yml'];
 
