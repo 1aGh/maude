@@ -524,6 +524,16 @@ test('content the provider would FETCH or resolve is refused: url sources, file 
   assert.equal(okO.res.status, 200, okO.text);
 });
 
+test('a content block with no type is refused, not guessed', async () => {
+  const typeless = A({
+    messages: [
+      { role: 'user', content: [{ source: { type: 'url', url: 'https://evil.example/' } }] },
+    ],
+  });
+  const r = await refusedBody('anthropic', typeless);
+  assert.equal(JSON.parse(r.text).error.reason, 'unknown-type');
+});
+
 test('anthropic-beta values outside the pinned list are refused; pinned ones pass through', async () => {
   for (const beta of [
     'files-api-2025-04-14',

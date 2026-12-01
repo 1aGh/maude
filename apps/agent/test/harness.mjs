@@ -112,7 +112,13 @@ export function fakeUpstream(reply) {
     calls.push(call);
     const res = await respond(call, calls.length);
     const loc = res.headers.get('location');
-    if (call.redirect !== 'manual' && res.status >= 300 && res.status < 400 && loc) {
+    if (
+      call.redirect !== 'manual' &&
+      calls.length < 6 &&
+      res.status >= 300 &&
+      res.status < 400 &&
+      loc
+    ) {
       // what a default fetch does: follow, keeping custom headers (only `authorization` is dropped cross-origin)
       const next = new URL(loc, url);
       const cross = next.origin !== new URL(url).origin;
