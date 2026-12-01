@@ -618,6 +618,30 @@ export const MIGRATIONS = [
       );`,
     ],
   },
+  {
+    version: 26, // feature-cloud-cell-agent-byok 1.3 — single-use AI session tickets
+    atomic: true,
+    statements: [
+      // One row per ticket the control plane issued when a signed-in person
+      // started an AI session (ai-key-handout.mjs). The signed ticket carries
+      // `id`; the row is what makes it SINGLE-USE (`used_at` is set by one
+      // conditional UPDATE, so a second redemption changes zero rows) and what
+      // makes a forged-but-validly-signed id useless (no row, no key). Holds no
+      // key and nothing derived from one. Rows past `expires_at` are pruned on
+      // the next issue.
+      `CREATE TABLE IF NOT EXISTS ai_session_tickets (
+        id         TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL,
+        provider   TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai', 'gemini')),
+        session_id TEXT NOT NULL,
+        issued_at  INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        used_at    INTEGER
+      );`,
+      'CREATE INDEX IF NOT EXISTS ai_session_tickets_expiry ON ai_session_tickets (expires_at);',
+    ],
+  },
 ];
 
 /** Run one migration's statements plus its schema_migrations row. */

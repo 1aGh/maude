@@ -284,16 +284,50 @@ export async function removeKey(env, accountId, provider, { now = Date.now(), ac
 }
 
 /**
- * INTERNAL — for Task 1.3's service-binding handout, which checks membership,
- * audits and rate-limits BEFORE calling this. Deliberately not wired to any
- * route, and not exported through any page. Returns the plaintext key, or
- * `null` when the account has none; throws `AiKeyError` (`unavailable`,
- * `unreadable`) otherwise. The caller must not log what this returns.
+ * A short, non-secret fingerprint of WHICH write produced a row. Every `putKey`
+ * draws a fresh random IV and DEK IV, so a replaced key (even with the same
+ * text, even in the same millisecond) always changes it, and a removed-then-
+ * re-added one too. It reveals nothing about the key: both IVs are public
+ * nonces. The handout gives it to the egress gate, which asks `keyStatus`
+ * about it every minute (S1 D-S4: a replaced or removed key stops sessions).
  */
-export async function decryptKey(env, accountId, provider) {
+async function versionOf(row) {
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(`${row.iv}.${row.dek_iv}`));
+  return [...new Uint8Array(digest)]
+    .slice(0, 8)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** The version + last four of the account's key for one provider, or `null`. */
+export async function keyVersionFor(env, accountId, provider) {
   if (!PROVIDERS.includes(provider)) throw fail('provider');
   const row = await env.DB.prepare(
-    'SELECT ciphertext, iv, dek_wrapped, dek_iv, kek_version FROM ai_keys WHERE account_id = ? AND provider = ?'
+    'SELECT iv, dek_iv, last4 FROM ai_keys WHERE account_id = ? AND provider = ?'
+  )
+    .bind(accountId, provider)
+    .first();
+  return row ? { keyVersion: await versionOf(row), last4: row.last4 } : null;
+}
+
+/** The plaintext key alone: `decryptKeyVersioned` without the metadata. */
+export async function decryptKey(env, accountId, provider) {
+  const out = await decryptKeyVersioned(env, accountId, provider);
+  return out ? out.key : null;
+}
+
+/**
+ * INTERNAL — for Task 1.3's service-binding handout, which checks membership,
+ * audits and rate-limits BEFORE calling this. Deliberately not wired to any
+ * route, and not exported through any page. Returns `{ key, keyVersion, last4 }`
+ * (the version is of the SAME row that was decrypted), or `null` when the
+ * account has none; throws `AiKeyError` (`unavailable`, `unreadable`)
+ * otherwise. The caller must not log what this returns.
+ */
+export async function decryptKeyVersioned(env, accountId, provider) {
+  if (!PROVIDERS.includes(provider)) throw fail('provider');
+  const row = await env.DB.prepare(
+    'SELECT ciphertext, iv, dek_wrapped, dek_iv, kek_version, last4 FROM ai_keys WHERE account_id = ? AND provider = ?'
   )
     .bind(accountId, provider)
     .first();
@@ -322,7 +356,7 @@ export async function decryptKey(env, accountId, provider) {
       dek,
       unb64(row.ciphertext)
     );
-    return dec.decode(plain);
+    return { key: dec.decode(plain), keyVersion: await versionOf(row), last4: row.last4 };
   } catch {
     // A tag mismatch (wrong account, provider or KEK; a flipped bit) and a
     // corrupt column read the same: one fixed sentence, no cause chained.
