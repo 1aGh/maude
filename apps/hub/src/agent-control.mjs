@@ -51,6 +51,18 @@ const require = createRequire(import.meta.url);
 /** The loopback hop the studio child takes for the relay (like `/_materialize`). */
 export const AGENT_CONTROL_PATH = '/_agent-control';
 
+/**
+ * Its route-table row (routes-v2/index.mjs): no capability and scope `project`, like `/_materialize` — the gate
+ * judges peer tokens, and this door answers for itself with the per-boot bearer + a loopback peer.
+ */
+export const AGENT_CONTROL_ROWS = Object.freeze([
+  Object.freeze({
+    path: AGENT_CONTROL_PATH,
+    cap: Object.freeze({ safe: null, unsafe: null }),
+    scope: 'project',
+  }),
+]);
+
 const SID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_BODY_BYTES = 16 * 1024;
