@@ -82,6 +82,7 @@ import { projectRefFromEvent, verifyStripeSignature } from './stripe-webhook.mjs
 // Cloud agent key handout (DDR-253, plan Task 1.3): a named RPC entrypoint bound only
 // to apps/agent over a service binding. It has no fetch path.
 export { AiKeyHandout } from './ai-key-handout.mjs';
+export { AgentUsage } from './agent-usage.mjs';
 
 // The main module exports only handlers (the default object, functions):
 // workerd treats every named export as an entrypoint, and a current local

@@ -343,6 +343,7 @@ Execute in order. Each task is a self-contained slice.
 - **Files**: `apps/cells/cell-do.mjs`, `apps/cloud/fleet.mjs` / `analytics.mjs`, tests
 - **Validate**: `node --test apps/cells/*.test.mjs apps/cloud/*.test.mjs`
 - **S1 adds**: a per-session token ceiling and request rate limit at the gate, an hour counter per person across projects (D-S12); repeated session starts with a bad key are rate-limited (A-N1); the idle stop counts only the person's own prompts (A-S2).
+- **Done (2026-12-01, `bde35fd9d`, `9507d68eb`, `e02676328`).** `AgentUsage` entrypoint (binding `AGENT_USAGE`; control plane must deploy before the agent), migration v27, hour counter opened atomically at redeem, cap answers `unavailable`, per-account `agent_account_flags`, bad-key limiter (3 × 401 in 15 min), turn clock 20 min, idle counts only the person's prompts, gate meter 60 provider / 600 cell req/min + 100M est. tokens per session. Owed: gate parses provider `usage` for exact tokens; operator view for `agentUsageReport` / `setAccountAgentsEnabled`; the WebSocketPair wrapping must be proven live (F8); the numbers are guesses to tune.
 
 #### Task 2.7: ADD Codex and Gemini to the sidecar (Phase 1, owner's decision)
 
