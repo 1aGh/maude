@@ -73,7 +73,9 @@ export type Fact =
   // 2.0.7 B2 — the active canvas shows Pages (one artboard at a time): Preview and Present are off, paging is on
   | 'pagesView'
   // #113 — keyboard focus is on a checklist row or in an entry's text: Space ticks, ↑ ↓ move between rows
-  | 'checkItemFocused';
+  | 'checkItemFocused'
+  // Task 2.5 (cloud-cell-agent-byok) — this cell has the browser AI chat switched on: `ai.chat` is live in a Cloud tab
+  | 'cloudChat';
 
 /** Declarative predicate — serialisable into the manifest, evaluable in the shell, the iframe and
  *  (role half) the server. Every present field must hold (AND); `any` is an OR of sub-predicates. */

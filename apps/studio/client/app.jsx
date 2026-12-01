@@ -61,6 +61,8 @@ import { TreeRowMenu, useRowMenu } from './tree-row-menu.jsx';
 import { FileTree, FileTreeItem } from './file-tree.jsx';
 import { useTreeDrag } from './use-tree-drag.js';
 import ChatPanel from './panels/ChatPanel.jsx';
+import { CloudChatPanel } from './v2/ai/cloud-chat/CloudChatPanel.jsx';
+import { cloudChatEnabled, useCloudChat } from './v2/ai/cloud-chat/cloud-chat-store.js';
 import DiffView from './panels/DiffView.jsx';
 import SyncConsentDialog from './panels/SyncConsentDialog.jsx';
 import CloudBar from './panels/CloudBar.jsx';
@@ -1937,11 +1939,15 @@ function ShellProjectPill() {
   const activeRole = sessionRole(cfg, activeRel);
   const activeObserver = observerOn(cfg, activeRel);
   const pagesOn = usePagesView();
+  // Task 2.5 - a Cloud tab whose cell has the browser AI chat switched on: `ai.chat` is live in its menus.
+  const cloudChatState = useCloudChat();
+  const cloudChatOn = !native && isCloudTab && cloudChatEnabled(cloudChatState);
   const ctx = useMemo(
     () =>
       menuCtx({
         native,
         cloudTab: isCloudTab,
+        cloudChat: cloudChatOn,
         readOnly: viewerMode,
         observer: activeObserver,
         canvasOpen,
@@ -1962,6 +1968,7 @@ function ShellProjectPill() {
       cloudLinkedHub?.url,
       online,
       pagesOn,
+      cloudChatOn,
     ]
   );
   // V2-4.8a: the megaphone's unseen dot, as a word on the Help row; and no "Back to Home" in a hub that
@@ -3171,7 +3178,17 @@ function ShellTree() {
   });
   // The AI chat island's body. Always mounted (the island is `hidden`, not removed), so its stream survives
   // a Hide (DDR-123).
-  const renderAssistant = () => (
+  const renderAssistant = () => (isNativeApp() ? renderDesktopAssistant() : renderCloudAssistant());
+  // Task 2.5 - a Cloud project in the browser: the same island, the cell's relay behind it (v2/ai/cloud-chat/).
+  const renderCloudAssistant = () => (
+    <CloudChatPanel
+      hidden={!assistantOpen}
+      resizing={resizingFor('assistant')}
+      onClose={() => setAssistantOpen(false)}
+      user={cfg?.cloud?.user ?? null}
+    />
+  );
+  const renderDesktopAssistant = () => (
     <ChatPanel
       hidden={!assistantOpen}
       activeCanvas={activeCanvasFile}

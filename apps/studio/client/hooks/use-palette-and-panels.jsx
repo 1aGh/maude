@@ -18,6 +18,11 @@ import { useDsSearchSystems } from '../v2/ds/use-ds-search.js';
 import { dsSearchRows } from '../v2/search/search-ds.js';
 import { clipSearchRows, useClipRowsVersion } from '../v2/timeline/clip-search.js';
 import { canCommentNow } from '../v2/access/access-client.js';
+import {
+  cloudChatEnabled,
+  useCloudChat,
+  useCloudChatBoot,
+} from '../v2/ai/cloud-chat/cloud-chat-store.js';
 import { menuRunner } from '../v2/shell/menu-runner.js';
 import { panelAvailable as panelAvailableIn } from '../v2/shell/panel-availability.js';
 import { keyHint, menuCtx, menuPaletteRows } from '../v2/shell/project-menu-model.js';
@@ -191,6 +196,11 @@ export function usePaletteAndPanels({
   // S9.22b / S4.17 — the viewer's display name (comment "Mine", annotation "You"); optional
   gitUser = null,
 }) {
+  // Task 2.5 - the browser AI chat of a Cloud project: asks the cell once whether it is on (the fragment hand-off
+  // of a Start is read here too, and cleared from the address bar), and tells the dock and the palette.
+  useCloudChatBoot(cfg);
+  const cloudChatState = useCloudChat();
+  const cloudChatOn = !isNativeApp() && !!cfg?.cloud && cloudChatEnabled(cloudChatState);
   // S9.22b — the Comments panel's actions for whoever holds `comment` (comment-client.js).
   const commentActions = commentPanelActions({
     viewerMode,
@@ -406,6 +416,7 @@ export function usePaletteAndPanels({
       // p8-v1-drop — "Bring it up to the schema" is a ⌘K row while a system is below Conformant
       dsUpgradeOffered: dsUpgradeOffers !== '',
       pagesView: pagesOn,
+      cloudChat: cloudChatOn,
     });
     // V2-4 gate (design blocker 6): a row's key is the registry's live chord in this shell, written by
     // `formatChord` (⌥⇧⌘), or none — never v1's display string (New canvas "N" was Sticky's key, the
@@ -569,7 +580,12 @@ export function usePaletteAndPanels({
   // The rule — what a read-only session lacks, and why Inspector and Layers are NOT among it (Cloud
   // Phase 27 C1) — is panel-availability.js; the shell parity table (V2-4.9) reads the same one.
   const panelAvailable = (id) =>
-    panelAvailableIn(id, { viewerMode, native: isNativeApp(), layersMode });
+    panelAvailableIn(id, {
+      viewerMode,
+      native: isNativeApp(),
+      layersMode,
+      cloudChat: cloudChatOn,
+    });
   const idsForSide = (side) =>
     DOCK_PANELS.filter(
       (p) => panelAvailable(p.id) && (panelSide[p.id] || PANEL_SIDES_DEFAULTS[p.id]) === side
@@ -597,10 +613,10 @@ export function usePaletteAndPanels({
   const leftActive = leftIds.find((id) => panelIsOpen[id]) || null;
   const rightActive = rightIds.find((id) => panelIsOpen[id]) || null;
   // Cloud Phase 25 C2 — the Assistant edits; a viewer's session never mounts it.
-  const leftHostsAssistant =
-    isNativeApp() && !viewerMode && (panelSide.assistant || 'right') === 'left';
-  const rightHostsAssistant =
-    isNativeApp() && !viewerMode && (panelSide.assistant || 'right') === 'right';
+  // Task 2.5 - a cell with the AI switched on hosts it too, for a viewer as well (the panel says who may start it).
+  const hostsAssistant = (isNativeApp() && !viewerMode) || cloudChatOn;
+  const leftHostsAssistant = hostsAssistant && (panelSide.assistant || 'right') === 'left';
+  const rightHostsAssistant = hostsAssistant && (panelSide.assistant || 'right') === 'right';
   const resizingFor = (id) =>
     (panelSide[id] || PANEL_SIDES_DEFAULTS[id]) === 'left' ? dragSide === 'sb' : dragSide === 'rp';
   const activeCanvasFile =

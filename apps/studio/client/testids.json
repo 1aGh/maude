@@ -7030,7 +7030,7 @@
     "hook": "ai-chat-island",
     "kind": "testid",
     "pattern": false,
-    "meaning": "The AI chat panel itself (the `aside` frame, landmark \"AI chat panel\"). Hidden, never unmounted, while folded.",
+    "meaning": "The AI chat panel itself (the `aside` frame, landmark \"AI chat panel\"). Hidden, never unmounted, while folded. In a Cloud project in the browser the frame is `CloudChatPanel` (`data-cloud-chat` names the face).",
     "producer": {
       "file": "apps/studio/client/v2/ai/AiChatIsland.jsx",
       "symbol": "AiChatIsland"
@@ -7039,6 +7039,597 @@
     "consumers": [
       "apps/studio/client/tour/usage-tour.js",
       "apps/studio/client/tour/quick-setup-tour.js"
+    ],
+    "v2": "stable",
+    "alsoProducedBy": [
+      {
+        "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+        "symbol": "CloudChatPanel"
+      }
+    ]
+  },
+  {
+    "hook": "cloud-chat-header",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The browser AI chat's header row (a Cloud project): spark · \"<name>'s AI\" (or \"AI chat\") · End session · Hide.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-hide",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The browser AI chat's Hide icon: folds the island to its corner icon, keeps it mounted.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-end",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "End session: the cell writes the AI's work back and stops it. Shown only while a session is live.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-body",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The browser AI chat's body: one of the faces below, whichever `data-cloud-chat` on the island names (loading · off · viewer · start · live · ended).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-loading",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Quiet line while the cell is asked whether the AI is on.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-empty-off",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Empty state: the cell has the AI switched off. A quiet note, nothing to press.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-empty-viewer",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Empty state for Can view / Can comment: \"Only people who can edit start the AI here.\"",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-start-card",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The Start card: what the AI does, the key note, the Start button.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "StartCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-key-note",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The line saying the AI uses the person's own provider key, with the link to the control plane's Account › AI keys.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "StartCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-keys-link",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The link to Account › AI keys on the control plane; a new tab, never a key field on the cell origin.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "StartCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-start",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Start the AI: this tab navigates (top level) to the control plane's /agent/start page, which hands a single-use ticket back in the URL fragment.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "StartCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-start-note",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Why a start did not go through, in plain words (no key saved, the link ran out, rate limit, not available).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "StartCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-screenshots-note",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The line naming what the cloud AI lacks: screenshots come in a later update; Maude Desktop has them.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "StartCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-feed",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The browser AI chat's transcript.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Thread"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-checkout",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Line while the project is copied for the AI.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Thread"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-user",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The person's own message in the browser AI chat.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Item"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-reply",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "One message of the AI, drawn as image-free markdown.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Item"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-author",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Edit attribution above the AI's reply: \"<name>'s AI\".",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Item"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-md",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The rendered markdown of one reply: no images, links only http(s) and only on a click.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Markdown"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-tool",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "One tool call of the AI (its title and a status dot in `data-status`).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Item"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-result",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The line ending a turn that changed things: \"<name>'s AI changed N things. It is in Version history…\".",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Item"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-note",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "A quiet line in the transcript (stopped, an item the AI could not change).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Item"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-error",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "An error line in the transcript (role alert).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Item"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-working",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The \"Working…\" line while a turn runs.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Thread"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-connecting",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The \"Connecting to the AI…\" line while the socket opens.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-perm-slot",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The slot that holds the AI's question card (the desktop's PermissionCard, `chat-permission-prompt`).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Thread"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-held",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The card shown when the AI asked to delete something; `data-step` is ask · asking · ready · sending · failed.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-held-text",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The cell's own description of the deletion (never the AI's words).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-held-keep",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Keep it: the deletion is not applied.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-held-delete",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Delete: the ONLY thing that sends `apply-delete`, with the nonce the cell minted for its own description.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-held-done",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The settled line of a held deletion: Deleted … or Kept ….",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-input",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The browser AI chat's field (also `textarea.chat-input`, which ⌘/ focuses).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Composer"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-send",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Send the prompt.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Composer"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-stop",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Stop the turn that is running (a cancel; the session stays).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Composer"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-ended",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The strip shown when the socket closed: why, and the way back.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Ended"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-end-note",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Why the session closed, in plain words (stopped, key replaced, role changed, connection lost…).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Ended"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-reconnect",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Reconnect to a session that may still be alive.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Ended"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-restart",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Start again: the Start hand-off once more.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Ended"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-dismiss",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Clear the ended transcript and go back to the Start card.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "Ended"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
     ],
     "v2": "stable"
   },

@@ -11,6 +11,7 @@
 //   3. the two lead decisions: a read-only session gets Settings › General (and nothing of the Mac's), and a
 //      cloud tab says where the AI chat lives instead of staying silent;
 //   4. the embed is governed: `set-mode { preview, caps: none }` rides the V2-4.3b lane.
+
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,13 +19,13 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-
 import { PROBE_IDS } from '../../../scripts/v2-manifest/reach-rules.mjs';
 import { ACTIONS_BY_ID } from '../actions/index.ts';
 import { holds } from '../actions/resolve.ts';
 import { initialMode, MODE_TOOLS, NO_CAPS, visibleSlots } from '../bridge/canvas-modes.ts';
 import { DGN_TABLE } from '../bridge/dgn-protocol.ts';
 import { DockSlot } from '../client/shell/dock.jsx';
+import { cloudChatOpenPlan, INITIAL_CHAT } from '../client/v2/ai/cloud-chat/cloud-chat-model.js';
 import { actionSearchRows, settingsSearchRows } from '../client/v2/search/search-model.js';
 import { rowShown, SETTINGS_ROWS, sectionsFor } from '../client/v2/settings/settings-model.js';
 import { capsFor, setModeMessage } from '../client/v2/shell/canvas-mode.js';
@@ -465,10 +466,16 @@ describe('lead decision (b): a cloud tab says where the AI chat lives', () => {
   });
 
   test('the menu runner answers a click on the greyed row with where it lives, never silence', () => {
+    // Task 2.5 (cloud-cell-agent-byok): the click is answered by `cloudChatOpenPlan` — the panel when the cell has
+    // the AI on, otherwise the same line as before, so a cell that never switched it on still names where it lives.
     const runner = read('client/v2/shell/menu-runner.js');
     expect(runner).toMatch(
-      /'ai\.chat': \(\) => \{\s*if \(!d\.native\) \{\s*d\.toast\('AI chat is in the Maude desktop app\.'\)/
+      /'ai\.chat': \(\) => \{\s*if \(!d\.native\) \{[^}]*cloudChatOpenPlan\(cloudChat\.getState\(\)\);\s*if \(said\.say\) d\.toast\(said\.say\)/s
     );
+    expect(cloudChatOpenPlan(INITIAL_CHAT)).toEqual({
+      open: false,
+      say: 'AI chat is in the Maude desktop app.',
+    });
   });
 });
 
