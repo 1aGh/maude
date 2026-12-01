@@ -6,12 +6,14 @@
 // the agent allow-list in apps/hub/src/agent-token.mjs `AGENT_ROUTES`; anything else the cell
 // refuses, whatever this file asked.
 //
-//   reads    GET /api/files                       the plane-B manifest (assets, design-system files)
+//   reads    GET /api/provenance                  who last wrote what, through which channel (Task 2.8)
+//            GET /api/files                       the plane-B manifest (assets, design-system files)
 //            GET /_project-file/<rel>             one manifest entry's bytes
 //            GET /api/project-config              the sanitized project config
 //            GET /api/projects/current/v1/bootstrap   the canvas documents and their lane hashes
 //            GET /api/projects/current/v1/blobs/<hash> a lane's body
-//   writes   POST /api/projects/current/v1/proposals  canvas source / .meta.json / board / new canvas
+//   writes   POST /api/agent/reads                what the agent opened this turn (Task 2.8)
+//            POST /api/projects/current/v1/proposals  canvas source / .meta.json / board / new canvas
 //            PUT  /api/file/<rel>                 an asset (compare-and-swap on x-maude-expect-hash)
 //            DELETE /api/file/<rel>               an asset — needs the browser-confirmed nonce
 //
@@ -19,6 +21,8 @@
 // disk, bytes are checked against the manifest's hash, sizes are capped, redirects are refused.
 
 import { createHash } from 'node:crypto';
+
+import type { ProvenanceReply } from './provenance.ts';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -176,6 +180,28 @@ export function createCellClient(opts: CellClientOptions) {
         return null;
       }
     },
+    /** Who last wrote what. `null` = the cell could not say (everything is then untrusted). */
+    async provenance(): Promise<ProvenanceReply | null> {
+      try {
+        return await json<ProvenanceReply>('/api/provenance', 'provenance', 8 * 1024 * 1024);
+      } catch {
+        return null;
+      }
+    },
+    /** Report the design-root files the agent opened in `turn`. Never throws: the cell treats silence as "read everything". */
+    async reportReads(report: { turn: number; rels: string[]; wide: boolean }): Promise<boolean> {
+      try {
+        const res = await call('/api/agent/reads', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(report),
+        });
+        await readCapped(res, 64 * 1024, 'reads reply');
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
     bootstrap: () => json<Bootstrap>(`/api/projects/${PROJECT}/v1/bootstrap`, 'bootstrap'),
     async blob(hash: string): Promise<string | null> {
       if (!/^[0-9a-f]{64}$/.test(hash)) return null;
@@ -188,11 +214,16 @@ export function createCellClient(opts: CellClientOptions) {
       const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { body?: unknown };
       return typeof parsed.body === 'string' ? parsed.body : null;
     },
-    async propose(envelope: unknown, format: number): Promise<CellReply> {
+    /** `confirm` is the person's browser-confirmed nonce for a held write (`x-maude-confirm`). */
+    async propose(envelope: unknown, format: number, confirm?: string): Promise<CellReply> {
       return reply(
         await call(`/api/projects/${PROJECT}/v1/proposals`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-maude-format': String(format) },
+          headers: {
+            'content-type': 'application/json',
+            'x-maude-format': String(format),
+            ...(confirm ? { 'x-maude-confirm': confirm } : {}),
+          },
           body: JSON.stringify(envelope),
         })
       );

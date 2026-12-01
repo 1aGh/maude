@@ -56,7 +56,20 @@ export const BROWSER_FRAMES: ReadonlySet<string> = new Set([
   'elicitation-response',
   'sync',
   'apply-delete',
+  'apply-hold',
 ]);
+
+/** Task 2.8 — a held thing that is not a deletion: what the sidecar said it is holding. */
+export interface Hold {
+  kind: 'instruction' | 'cross-canvas';
+  rel: string;
+  sha256?: string;
+  destinations?: string[];
+  sources?: string[];
+}
+const HOLD_KINDS: ReadonlySet<string> = new Set(['instruction', 'cross-canvas']);
+const SHA_RE = /^[0-9a-f]{64}$/;
+const MAX_HOLDS = 200;
 
 export interface AgentRelayOptions {
   /** The cell's `agentsEnabled` flag, read per request (off ⇒ every route refuses). */
@@ -103,8 +116,10 @@ interface Session {
   pending: string[];
   /** Deletions the sidecar reported HELD (the only ones the confirm route accepts). */
   held: Set<string>;
-  /** Nonces this relay minted, for exactly one `rel` each. */
-  nonces: Map<string, { rel: string; exp: number }>;
+  /** Task 2.8 — instruction files and cross-canvas writes the sidecar is holding, keyed `<kind>:<rel>`. */
+  holds: Map<string, Hold>;
+  /** Nonces this relay minted, for exactly one `rel` (and hold kind) each. */
+  nonces: Map<string, { rel: string; exp: number; kind?: Hold['kind'] }>;
   timer: ReturnType<typeof setInterval> | null;
   refreshFailures: number;
   lastWriteback: number;
@@ -323,6 +338,7 @@ export function createAgentRelay(options: AgentRelayOptions) {
         return;
       }
       if (text.startsWith('{"t":"writeback"')) readWriteback(s, text);
+      else if (text.startsWith('{"t":"hold"')) readHold(s, text);
       sendBrowser(s, text);
     };
     const gone = () => {
@@ -359,6 +375,46 @@ export function createAgentRelay(options: AgentRelayOptions) {
     for (const h of held as Array<Record<string, unknown>>) {
       if (h?.kind === 'delete' && typeof h.rel === 'string' && h.rel.length <= 512)
         s.held.add(h.rel);
+    }
+    noteHolds(s, held);
+  }
+
+  /** A `hold` frame: the sidecar's standing list of what it did not load or the cell held. */
+  function readHold(s: Session, text: string) {
+    let frame: { held?: unknown };
+    try {
+      frame = JSON.parse(text);
+    } catch {
+      return;
+    }
+    noteHolds(s, Array.isArray(frame.held) ? frame.held.slice(0, MAX_HOLDS) : []);
+  }
+
+  /** Remember the held instruction files / cross-canvas writes the sidecar named (shape-checked, bounded). */
+  function noteHolds(s: Session, rows: unknown[]) {
+    const strs = (v: unknown) =>
+      Array.isArray(v) &&
+      v.length <= 200 &&
+      v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 512)
+        ? (v as string[])
+        : null;
+    for (const h of rows as Array<Record<string, unknown>>) {
+      if (!h || typeof h.kind !== 'string' || !HOLD_KINDS.has(h.kind)) continue;
+      if (typeof h.rel !== 'string' || !h.rel || h.rel.length > 512) continue;
+      const kind = h.kind as Hold['kind'];
+      const hold: Hold = { kind, rel: h.rel };
+      if (kind === 'instruction') {
+        if (typeof h.sha256 !== 'string' || !SHA_RE.test(h.sha256)) continue;
+        hold.sha256 = h.sha256;
+      } else {
+        const destinations = strs(h.destinations);
+        const sources = strs(h.sources);
+        if (!destinations?.length || !sources) continue;
+        hold.destinations = destinations;
+        hold.sources = sources;
+      }
+      if (s.holds.size >= MAX_HOLDS && !s.holds.has(`${kind}:${h.rel}`)) continue;
+      s.holds.set(`${kind}:${h.rel}`, hold);
     }
   }
 
@@ -522,6 +578,7 @@ export function createAgentRelay(options: AgentRelayOptions) {
       upstreamOpen: false,
       pending: [],
       held: new Set(),
+      holds: new Map(),
       nonces: new Map(),
       timer: null,
       refreshFailures: 0,
@@ -578,16 +635,28 @@ export function createAgentRelay(options: AgentRelayOptions) {
     if (!roleCanSummon(role)) return refuse(403, 'role');
     const body = await readBody(req);
     if (!body) return refuse(400, 'bad-request');
-    if (body.action !== undefined && body.action !== 'delete') return refuse(400, 'bad-action');
+    const action = body.action ?? 'delete';
+    if (action !== 'delete' && action !== 'instruction' && action !== 'cross-canvas')
+      return refuse(400, 'bad-action');
     const rel = body.rel;
     if (typeof rel !== 'string' || !rel || rel.length > 512) return refuse(400, 'bad-rel');
     const sid = bySubject.get(subject);
     const s = sid ? sessions.get(sid) : undefined;
     if (!s || s.stopped) return refuse(404, 'no-session');
-    // Only a deletion the sidecar actually reported HELD can be confirmed: no pre-signing arbitrary files.
-    if (!s.held.has(rel)) return refuse(409, 'not-held');
+    // Only something the sidecar actually reported HELD can be confirmed: no pre-signing arbitrary files.
+    const hold = action === 'delete' ? undefined : s.holds.get(`${action}:${rel}`);
+    if (action === 'delete' ? !s.held.has(rel) : !hold) return refuse(409, 'not-held');
+    const ref = hold
+      ? {
+          rel,
+          kind: hold.kind,
+          sha256: hold.sha256,
+          destinations: hold.destinations,
+          sources: hold.sources,
+        }
+      : { rel };
     if (body.description === undefined) {
-      const d = await authority()!.describe({ sid: s.sid, subject, rel });
+      const d = await authority()!.describe({ sid: s.sid, subject, ...ref });
       return d.ok
         ? json(200, { ok: true, rel, description: d.description })
         : refuse(409, d.reason);
@@ -596,15 +665,15 @@ export function createAgentRelay(options: AgentRelayOptions) {
     const c = await authority()!.confirm({
       sid: s.sid,
       subject,
-      rel,
+      ...ref,
       description: body.description,
     });
     if (!c.ok) {
       audit(s, 'agent-refused', `confirm ${c.reason}`);
       return refuse(c.reason === 'description-changed' ? 409 : 403, c.reason);
     }
-    s.nonces.set(c.nonce, { rel, exp: now() + NONCE_TTL_MS });
-    audit(s, 'agent-delete', `confirmed ${rel.slice(0, 200)}`);
+    s.nonces.set(c.nonce, { rel, exp: now() + NONCE_TTL_MS, ...(hold ? { kind: hold.kind } : {}) });
+    audit(s, hold ? 'agent-write' : 'agent-delete', `confirmed ${action} ${rel.slice(0, 200)}`);
     return json(200, { ok: true, rel, description: c.description, nonce: c.nonce });
   };
 
@@ -681,6 +750,7 @@ export function createAgentRelay(options: AgentRelayOptions) {
         typeof rel === 'string' &&
         typeof nonce === 'string' &&
         minted !== undefined &&
+        minted.kind === undefined &&
         minted.rel === rel &&
         minted.exp > now() &&
         s.held.has(rel);
@@ -692,6 +762,30 @@ export function createAgentRelay(options: AgentRelayOptions) {
       }
       s.held.delete(rel as string);
       sendUpstream(s, JSON.stringify({ t: 'apply-delete', rel, nonce }));
+      return;
+    }
+    if (t === 'apply-hold') {
+      const { rel, nonce, kind } = frame as { rel?: unknown; nonce?: unknown; kind?: unknown };
+      const minted = typeof nonce === 'string' ? s.nonces.get(nonce) : undefined;
+      // The same discipline as a deletion: a nonce THIS relay minted, for THIS kind and file, still fresh,
+      // and the thing must still be held. A cross-canvas nonce is verified and spent again by the cell.
+      const valid =
+        (kind === 'instruction' || kind === 'cross-canvas') &&
+        typeof rel === 'string' &&
+        typeof nonce === 'string' &&
+        minted !== undefined &&
+        minted.kind === kind &&
+        minted.rel === rel &&
+        minted.exp > now() &&
+        s.holds.has(`${kind}:${rel}`);
+      if (typeof nonce === 'string') s.nonces.delete(nonce);
+      if (!valid) {
+        audit(s, 'agent-refused', 'apply-hold without a confirmed nonce');
+        ws.send(errorFrame('apply-hold-refused', 'That was not confirmed.'));
+        return;
+      }
+      s.holds.delete(`${kind}:${rel}`);
+      sendUpstream(s, JSON.stringify({ t: 'apply-hold', kind, rel, nonce }));
       return;
     }
     sendUpstream(s, JSON.stringify(frame));

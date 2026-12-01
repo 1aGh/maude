@@ -8,6 +8,24 @@
 
 export type AuthorityRefusal = { ok: false; reason: string };
 
+/** What a held thing is, as the cell's control wants it named (apps/hub agent-control.mjs `describeHold`). */
+export interface HoldRef {
+  rel: string;
+  kind?: 'delete' | 'instruction' | 'cross-canvas';
+  sha256?: string;
+  destinations?: string[];
+  sources?: string[];
+}
+
+/** The fields of a `HoldRef` the control hop carries, and nothing else. */
+const holdFields = (h: HoldRef): Record<string, unknown> => ({
+  rel: h.rel,
+  ...(h.kind ? { kind: h.kind } : {}),
+  ...(h.sha256 ? { sha256: h.sha256 } : {}),
+  ...(h.destinations ? { destinations: h.destinations } : {}),
+  ...(h.sources ? { sources: h.sources } : {}),
+});
+
 export interface AgentAuthority {
   /** The person's CURRENT role and whether it may run an agent (Can edit and up). `null` = unknown, treated as no. */
   role(subject: string): Promise<{ role: string | null; canSummon: boolean } | null>;
@@ -16,19 +34,18 @@ export interface AgentAuthority {
     subject: string;
   }): Promise<{ ok: true; token: string } | AuthorityRefusal>;
   revoke(sid: string, reason: string): Promise<void>;
-  /** The cell's own words for deleting `rel`. */
-  describe(args: {
-    sid: string;
-    subject: string;
-    rel: string;
-  }): Promise<{ ok: true; description: string } | AuthorityRefusal>;
+  /**
+   * The cell's own words for a held thing: deleting `rel` (the default), loading an instruction file
+   * (`kind: 'instruction'`, with its `sha256`), or a cross-canvas write (`kind: 'cross-canvas'`, with
+   * the canvases it names). Task 2.8.
+   */
+  describe(
+    args: HoldRef & { sid: string; subject: string }
+  ): Promise<{ ok: true; description: string } | AuthorityRefusal>;
   /** A one-time nonce, only for the SAME words `describe` gave (the browser echoes what it showed). */
-  confirm(args: {
-    sid: string;
-    subject: string;
-    rel: string;
-    description: string;
-  }): Promise<{ ok: true; nonce: string; description: string } | AuthorityRefusal>;
+  confirm(
+    args: HoldRef & { sid: string; subject: string; description: string }
+  ): Promise<{ ok: true; nonce: string; description: string } | AuthorityRefusal>;
   audit(event: { kind: string; sid: string; subject: string; detail?: string }): Promise<void>;
 }
 
@@ -93,14 +110,14 @@ export function createControlAuthority(opts: {
     async revoke(sid, reason) {
       await call({ op: 'revoke', sid, reason });
     },
-    async describe({ sid, subject, rel }) {
-      const r = await call({ op: 'describe', sid, subject, rel });
+    async describe({ sid, subject, ...hold }) {
+      const r = await call({ op: 'describe', sid, subject, ...holdFields(hold) });
       return r?.ok === true && typeof r.description === 'string'
         ? { ok: true, description: r.description }
         : refusal(r);
     },
-    async confirm({ sid, subject, rel, description }) {
-      const r = await call({ op: 'confirm', sid, subject, rel, description });
+    async confirm({ sid, subject, description, ...hold }) {
+      const r = await call({ op: 'confirm', sid, subject, description, ...holdFields(hold) });
       return r?.ok === true && typeof r.nonce === 'string' && typeof r.description === 'string'
         ? { ok: true, nonce: r.nonce, description: r.description }
         : refusal(r);

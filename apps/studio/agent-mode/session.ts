@@ -10,8 +10,10 @@
 //   sidecar → relay   hello      { t, protocol, session, provider, agent, checkout }   on connect
 //                     checkout   { t, state: 'filling'|'ready'|'failed', report? }     on change
 //                     writeback  { t, outcomes[], held[], deferred? }                  after a turn
+//                     hold       { t, held[] }                              what the checkout did not load (Task 2.8)
 //   relay → sidecar   sync       { t }                          write back now (a session ending)
 //                     apply-delete { t, rel, nonce }            a deletion the person's browser confirmed
+//                     apply-hold   { t, kind, rel, nonce }      a held instruction file / cross-canvas write confirmed
 //
 // Window verbs answer "desktop only" (agent-mode/provider.ts); the bridge's studio brief says so too.
 
@@ -25,14 +27,17 @@ import { createBridgeGate } from '../acp/policy/bridge-gate.ts';
 import type { CellClient } from './cell-client.ts';
 import {
   applyConfirmedDelete,
+  applyConfirmedHold,
   applyWriteback,
   type CheckoutState,
   type HydrateReport,
   hydrateCheckout,
+  laneFiles,
   planWriteback,
 } from './checkout.ts';
 import type { AgentEnvConfig } from './env.ts';
 import type { SessionLayout } from './provider.ts';
+import { createReadTracker } from './reads.ts';
 
 export const PROTOCOL = 1;
 /** The panel's "web off" switch is not the person's here: a cloud session has no web (S1: web off). */
@@ -78,8 +83,39 @@ export function createAgentSession(deps: AgentSessionDeps) {
   let turnActive = false;
   let state: CheckoutState | null = null;
   let status: CheckoutStatus = { state: 'filling' };
+  // Task 2.8 — what the agent opened, reported to the cell at the end of each turn.
+  const reads = createReadTracker({ work: layout.work, design: join(layout.work, '.design') });
   const transcriptPath = join(layout.chat, 'transcript.jsonl');
   const storePath = join(layout.chat, 'session.json');
+
+  /** What the checkout did not load or the cell held, as the `held` rows the browser's confirm card reads. */
+  function heldRows() {
+    const rows: Record<string, unknown>[] = [];
+    if (state?.heldInstructions.size)
+      for (const [rel, h] of state.heldInstructions)
+        rows.push({
+          rel,
+          kind: 'instruction',
+          sha256: h.sha256,
+          reason: 'another person wrote this instruction file; it is loaded only if you confirm it',
+        });
+    if (state?.heldProposals.size)
+      for (const [rel, h] of state.heldProposals)
+        rows.push({
+          rel,
+          kind: 'cross-canvas',
+          action: h.action,
+          destinations: h.destinations,
+          sources: h.sources,
+          reason: 'the AI read other canvases that some people who can see this one cannot',
+        });
+    return rows;
+  }
+  /** A `hold` frame is the standing list: sent when the checkout fills and again whenever a person attaches. */
+  const emitHold = () => {
+    const held = heldRows();
+    if (held.length) emit({ t: 'hold', held });
+  };
 
   const emit = (frame: Frame) => {
     try {
@@ -94,6 +130,8 @@ export function createAgentSession(deps: AgentSessionDeps) {
       state = r.state;
       status = { state: 'ready', report: r.report };
       emit({ t: 'checkout', ...status });
+      // Instruction files another person wrote are not loaded: name them so the person can confirm one.
+      emitHold();
     },
     (err: unknown) => {
       status = { state: 'failed', error: err instanceof Error ? err.message : String(err) };
@@ -133,14 +171,17 @@ export function createAgentSession(deps: AgentSessionDeps) {
         projectLabel: 'this project',
         commandsAvailable: false,
         ...(claude ? {} : { agentCli: true }),
-      })}\n\n${CLOUD_BRIEF_ADDENDUM}`,
+      })}\n\n${CLOUD_BRIEF_ADDENDUM}${status.state === 'ready' ? `\n\n${status.report.provenanceBrief}` : ''}`,
       plugins: claude ? deps.plugins : undefined,
       // No folder grants in a cloud session: the agent reads the checkout and the bundled plugin only.
       readOnlyRoots: () => [],
       readRoots: () => [],
       ownPorts: () => [],
       detachedFor: () => (sink ? 0 : now() - detachedSince),
-      onUpdate: (update, seq) => emit({ t: 'update', update, seq }),
+      onUpdate: (update, seq) => {
+        reads.feed(update);
+        emit({ t: 'update', update, seq });
+      },
       onPermissionRequest: (id, req, scope) =>
         emit({
           t: 'permission-request',
@@ -177,9 +218,24 @@ export function createAgentSession(deps: AgentSessionDeps) {
     return b;
   }
 
+  /**
+   * Tell the cell what the agent opened this turn, BEFORE the writeback: the cell decides its cross-canvas
+   * copy hold from these (apps/hub write-provenance.mjs). A report that fails is silence, and silence is
+   * read as "read everything" — it only ever holds more.
+   */
+  async function reportReads(st: CheckoutState) {
+    const r = reads.take();
+    const laneOwner = new Map<string, string>();
+    for (const d of st.docs.values())
+      for (const rel of Object.values(laneFiles(d.path))) laneOwner.set(rel, d.path);
+    const rels = [...new Set(r.rels.map((rel) => laneOwner.get(rel) ?? rel))];
+    await client.reportReads({ turn: r.turn, rels, wide: r.wide });
+  }
+
   /** Send what the agent changed back through the cell's doors. */
   async function writeBack(label?: string) {
     if (!state) return;
+    await reportReads(state);
     const plan = planWriteback(state);
     const result = await applyWriteback(client, state, plan, { session: chatId, label });
     if (!result.clean) emit({ t: 'writeback', outcomes: result.outcomes, held: result.held });
@@ -291,6 +347,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
             },
           });
           if (bridge) emit({ t: 'background', tasks: bridge.backgroundTasks });
+          emitHold();
           return;
         }
         case 'prompt':
@@ -334,6 +391,24 @@ export function createAgentSession(deps: AgentSessionDeps) {
         case 'sync':
           await checkout;
           if (!turnActive) await writeBack("The AI's edit");
+          return;
+        case 'apply-hold':
+          await checkout;
+          if (
+            state &&
+            (frame.kind === 'instruction' || frame.kind === 'cross-canvas') &&
+            typeof frame.rel === 'string' &&
+            typeof frame.nonce === 'string'
+          ) {
+            const outcomes = await applyConfirmedHold(
+              client,
+              state,
+              frame.kind,
+              frame.rel,
+              frame.nonce
+            );
+            emit({ t: 'writeback', outcomes, held: [] });
+          }
           return;
         case 'apply-delete':
           await checkout;

@@ -47,6 +47,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { DEV_SERVER_ROOT } from '../paths.ts';
 import type { ProjectRole } from './roles.ts';
 import { type Access, type GrantRole, resolveAccess } from './scope.ts';
+import { runAsCanvasFrame } from './write-origin.ts';
 
 /** The query parameter the capability rides in. */
 export const FRAME_PARAM = 'fc';
@@ -275,9 +276,14 @@ export function currentFrameKey(): string | null {
 
 const frameAls = new AsyncLocalStorage<FrameScope>();
 
-/** Run `fn` as a canvas-listener request with this frame. */
+/**
+ * Run `fn` as a canvas-listener request with this frame. Task 2.8 — the request is also marked as a
+ * canvas-frame WRITE ORIGIN, bound to the frame's OPENER (`scope.subject`, the member the capability was
+ * minted for): whatever the canvas's own code writes is recorded as code-in-a-frame acting for the
+ * person who opened it, never as that person's own hand (access/write-origin.ts).
+ */
 export function runInFrame<T>(scope: FrameScope, fn: () => T): T {
-  return frameAls.run(scope, fn);
+  return frameAls.run(scope, () => runAsCanvasFrame(scope.subject ?? '', fn));
 }
 
 /** THIS request's frame, or undefined on the main origin (no narrowing). */
