@@ -201,6 +201,14 @@ export function usePaletteAndPanels({
   useCloudChatBoot(cfg);
   const cloudChatState = useCloudChat();
   const cloudChatOn = !isNativeApp() && !!cfg?.cloud && cloudChatEnabled(cloudChatState);
+  // A Start came back from the control plane: the person lands with the chat open, not folded.
+  const cloudChatLanded = useRef(false);
+  const cloudChatLandedNow = cloudChatOn && cloudChatState.landed;
+  useEffect(() => {
+    if (!cloudChatLandedNow || cloudChatLanded.current) return;
+    cloudChatLanded.current = true;
+    openRightPanel('assistant');
+  }, [cloudChatLandedNow, openRightPanel]);
   // S9.22b — the Comments panel's actions for whoever holds `comment` (comment-client.js).
   const commentActions = commentPanelActions({
     viewerMode,

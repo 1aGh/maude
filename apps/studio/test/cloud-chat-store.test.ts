@@ -168,6 +168,14 @@ describe('boot and the Start hand-off', () => {
     expect(FakeSocket.all).toHaveLength(1);
     expect(FakeSocket.all[0].url).toBe(`wss://alligators.cloud.maude.sh/_ws/agent?sid=${SID}`);
     expect(t.store.getState().conn).toBe('connecting');
+    // the shell opens the panel for a person who just came back from the control plane
+    expect(t.store.getState().landed).toBe(true);
+  });
+
+  test('a page that was not opened by a hand-off does not ask the shell to open the panel', async () => {
+    const t = setup({});
+    await t.store.boot();
+    expect(t.store.getState().landed).toBe(false);
   });
 
   test('the ticket never rides a query string or any URL the page requests', async () => {

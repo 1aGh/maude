@@ -199,7 +199,7 @@ export function createCloudChatStore(deps = {}) {
     // The AI's side replays from `lastSeq`; what the person typed is placed among it from storage.
     const fresh = state.sessionId !== sid;
     set((s) => ({
-      ...(fresh ? { ...INITIAL_CHAT, status: s.status } : s),
+      ...(fresh ? { ...INITIAL_CHAT, status: s.status, landed: s.landed } : s),
       sessionId: sid,
       provider: provider || s.provider,
       conn: 'connecting',
@@ -323,6 +323,7 @@ export function createCloudChatStore(deps = {}) {
       try {
         handoff = takeTicketFromHash(loc?.hash ?? '');
         if (handoff) {
+          set({ landed: true });
           // Out of the address bar before anything else runs: it is a credential for two minutes.
           hist?.replaceState?.(
             hist.state ?? null,
@@ -414,7 +415,7 @@ export function createCloudChatStore(deps = {}) {
 
     /** Leave the ended view for the Start card. */
     dismissEnd() {
-      set({ ...INITIAL_CHAT, status: state.status });
+      set({ ...INITIAL_CHAT, status: state.status, landed: state.landed });
     },
 
     /** ONLY the Delete button of a held-deletion card calls this. */
