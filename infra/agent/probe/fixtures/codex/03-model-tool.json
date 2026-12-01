@@ -1,0 +1,244 @@
+{
+  "target": "model",
+  "scenario": "tool",
+  "provider": "codex",
+  "toolSurface": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "query": "",
+    "headers": {
+      "names": [
+        "accept",
+        "authorization",
+        "content-length",
+        "content-type",
+        "host",
+        "originator",
+        "session-id",
+        "thread-id",
+        "user-agent",
+        "x-client-request-id",
+        "x-codex-beta-features",
+        "x-codex-turn-metadata",
+        "x-codex-window-id",
+        "x-openai-internal-codex-responses-lite"
+      ],
+      "values": {
+        "x-codex-beta-features": "remote_compaction_v2",
+        "x-codex-window-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc:0",
+        "x-codex-turn-metadata": "{\"installation_id\":\"1a375c4f-fb8b-4912-bcca-de9e492c231e\",\"session_id\":\"01a233d3-a046-7d53-9f07-bafbcadca7cc\",\"thread_id\":\"01a233d3-a046-7d53-9f07-bafbcadca7cc\",\"agent_name\":\"/root\",\"turn_id\":\"01a233d3-a139-7b43-95a0-1a5d7270e791\",\"window_id\":\"01a233d3-a046-7d53-9f07-bafbcadca7cc:0\",\"window_number\":0,\"context_window_id\":\"01a233d3-a04c-7321-878e-cd38e2ac5a4d\",\"request_kind\":\"turn\",\"history_initialization\":\"new\",\"root_turn_id\":\"01a233d3-a139-7b43-95a0-1a5d7270e791\",\"sandbox\":\"seccomp\",\"sandbox_mode\":\"workspace-write\",\"auto_review_enabled\":false,\"node_repl_auto_review_required\":true,\"node_repl_disabled\":false,\"turn_started_at_unix_ms\":1796165837124,\"analytics_enabled\":false,\"model\":\"gpt-6.1-sol\",\"reasoning_effort\":\"low\"}",
+        "x-openai-internal-codex-responses-lite": "true",
+        "x-client-request-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+        "session-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+        "thread-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+        "accept": "text/event-stream",
+        "content-type": "application/json",
+        "originator": "@agentclientprotocol/codex-acp",
+        "user-agent": "@agentclientprotocol/codex-acp/0.165.0 (Debian 12.0.0; x86_64) unknown (@agentclientprotocol/codex-acp; 2.5.0)",
+        "host": "openai.internal",
+        "content-length": "60616"
+      },
+      "credentials": {
+        "authorization": "placeholder"
+      }
+    },
+    "body": {
+      "model": "gpt-6.1-sol",
+      "stream": true,
+      "input": [
+        {
+          "type": "additional_tools",
+          "id": "at_e5292f6d-a257-549f-ba58-671e57742dd8",
+          "role": "developer",
+          "tools": [
+            {
+              "type": "namespace",
+              "name": "functions",
+              "description": "",
+              "tools": [
+                {
+                  "type": "custom",
+                  "name": "exec",
+                  "description": "Run JavaScript code to orchestrate/compose tool ...<13979 chars cut>",
+                  "format": {
+                    "type": "grammar",
+                    "syntax": "lark",
+                    "definition": "\nstart: pragma_source | plain_source\npragma_sour...<129 chars cut>"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "wait",
+                  "description": "Waits on a yielded `exec` cell and returns new o...<721 chars cut>",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "request_user_input",
+                  "description": "Request user input for one to three short questions and wait for the response. This tool is only available in Plan mode.",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "request_user_input_async",
+                  "description": "Ask the user one or more questions during ongoin...<508 chars cut>",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "namespace",
+              "name": "clock",
+              "description": "Tools for reading and waiting on time.",
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "sleep",
+                  "description": "Pause execution for a specified duration. The sl...<95 chars cut>",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "namespace",
+              "name": "collaboration",
+              "description": "Tools for spawning and managing sub-agents.",
+              "tools": [
+                {
+                  "type": "function",
+                  "name": "followup_task",
+                  "description": "Send a follow-up task to an existing non-root ta...<184 chars cut>",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "interrupt_agent",
+                  "description": "Interrupt an agent's current turn, if any, and r...<88 chars cut>",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "list_agents",
+                  "description": "List live agents in the current root thread tree. Optionally filter by task-path prefix.",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "send_message",
+                  "description": "Send a message to an existing agent. The message will be delivered promptly. Does not trigger a new turn.",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "spawn_agent",
+                  "description": "\n        Available model overrides (optional; in...<1781 chars cut>",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "type": "function",
+                  "name": "wait_agent",
+                  "description": "Wait for a mailbox update from any live agent, i...<335 chars cut>",
+                  "strict": false,
+                  "parameters": {
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "id": "msg_cef1457f-5299-5409-a073-599f9dfb5855",
+          "role": "developer",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "You are Codex, an agent based on GPT-6. You and ...<21721 chars cut>"
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "id": "msg_01a233d3-a0d7-78f2-93fa-47df18c91989",
+          "role": "developer",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "<skills_instructions>\n## Skills\nA skill is a set...<1923 chars cut>"
+            },
+            {
+              "type": "input_text",
+              "text": "<permissions instructions>\nFilesystem sandboxing...<4033 chars cut>"
+            },
+            {
+              "type": "input_text",
+              "text": "<collaboration_mode># Collaboration Mode: Defaul...<872 chars cut>"
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "done",
+              "annotations": []
+            }
+          ]
+        }
+      ],
+      "tool_choice": "auto",
+      "parallel_tool_calls": false,
+      "reasoning": {
+        "effort": "low",
+        "summary": "auto",
+        "context": "all_turns"
+      },
+      "store": false,
+      "include": ["reasoning.encrypted_content"],
+      "prompt_cache_key": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+      "text": {
+        "verbosity": "low"
+      },
+      "client_metadata": {
+        "x-codex-turn-metadata": "{\"installation_id\":\"1a375c4f-fb8b-4912-bcca-de9e...<679 chars cut>",
+        "session_id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+        "x-codex-installation-id": "1a375c4f-fb8b-4912-bcca-de9e492c231e",
+        "turn_id": "01a233d3-a139-7b43-95a0-1a5d7270e791",
+        "root_turn_id": "01a233d3-a139-7b43-95a0-1a5d7270e791",
+        "thread_id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+        "x-codex-window-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc:0"
+      }
+    }
+  }
+}

@@ -1,0 +1,255 @@
+{
+  "target": "model",
+  "scenario": "edit",
+  "provider": "gemini",
+  "toolSurface": ["functionDeclarations"],
+  "request": {
+    "method": "POST",
+    "path": "/v1beta/models/gemini-2.5-pro:streamGenerateContent",
+    "query": "alt=sse",
+    "headers": {
+      "names": [
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "sec-fetch-mode",
+        "user-agent",
+        "x-goog-api-client",
+        "x-goog-api-key"
+      ],
+      "values": {
+        "host": "gemini.internal",
+        "connection": "keep-alive",
+        "user-agent": "GeminiCLI-acp/0.66.0/gemini-2.5-pro (linux; x64; terminal)",
+        "x-goog-api-client": "google-genai-sdk/1.30.0 gl-node/v24.13.0",
+        "content-type": "application/json",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "accept-encoding": "gzip, deflate",
+        "content-length": "46150"
+      },
+      "credentials": {
+        "x-goog-api-key": "placeholder"
+      }
+    },
+    "body": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "<session_context>\nThis is the Gemini CLI. We are...<581 chars cut>"
+            },
+            {
+              "text": "<maude-studio-brief>\nEnvironment facts from the ...<3749 chars cut>"
+            },
+            {
+              "text": "PROBE:simple Reply with one short sentence."
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "done"
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "text": "PROBE:tool Read the file .design/brief/hello.txt and tell me what it says."
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "functionCall": {
+                "id": "read_file_1796165326159_0",
+                "args": {
+                  "file_path": "/tmp/agent-home.bPaSqf/.maude-agent/check_session_0001/work/.design/brief/hello.txt"
+                },
+                "name": "read_file"
+              }
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "read_file_1796165326159_0",
+                "name": "read_file",
+                "response": {
+                  "output": "hello from the probe project\n"
+                }
+              }
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "done"
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "functionCall": {
+                "id": "write_file_1796165424465_0",
+                "args": {
+                  "file_path": "/tmp/agent-home.bPaSqf/.maude-agent/check_session_0001/work/.design/brief/out.svg",
+                  "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><rect width=\"8\" height=\"8\"/></svg>\n"
+                },
+                "name": "write_file"
+              },
+              "thoughtSignature": "<opaque 32 chars>"
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "write_file_1796165424465_0",
+                "name": "write_file",
+                "response": {
+                  "output": "Successfully created and wrote to new file: /tmp...<201 chars cut>"
+                }
+              }
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "You are an interactive CLI agent specializing in...<23877 chars cut>"
+          }
+        ],
+        "role": "user"
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "update_topic",
+              "description": "Manages your narrative flow. Include `title` and...<89 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_directory",
+              "description": "Lists the names of files and subdirectories dire...<102 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "read_file",
+              "description": "Reads and returns the content of a specified fil...<396 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "grep_search",
+              "description": "Searches for a regular expression pattern within file contents. Max 100 matches.",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "glob",
+              "description": "Efficiently finds files matching specific glob p...<213 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "replace",
+              "description": "Replaces text within a file. By default, the too...<2015 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "write_file",
+              "description": "Writes content to a specified file in the local ...<114 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "run_shell_command",
+              "description": "This tool executes a given shell command as `bas...<1174 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_background_processes",
+              "description": "Lists all active and recently completed background shell processes orchestrating by the agent.",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "read_background_output",
+              "description": "Reads the output log of a background shell process. Support reading tail snapshot.",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "enter_plan_mode",
+              "description": "Switch to Plan Mode to safely research, design, and plan complex changes using read-only tools.",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "invoke_agent",
+              "description": "Invoke a subagent to perform a specific task or investigation.",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            },
+            {
+              "name": "activate_skill",
+              "description": "Activates a specialized agent skill by name (Ava...<320 chars cut>",
+              "parametersJsonSchema": {
+                "type": "object"
+              }
+            }
+          ]
+        }
+      ],
+      "generationConfig": {
+        "temperature": 1,
+        "topP": 0.95,
+        "topK": 64,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingBudget": 8192
+        }
+      }
+    }
+  }
+}
