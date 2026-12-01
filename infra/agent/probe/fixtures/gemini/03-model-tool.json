@@ -1,0 +1,96 @@
+{
+  "target": "model",
+  "scenario": "tool",
+  "provider": "gemini",
+  "toolSurface": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "query": "",
+    "headers": {
+      "names": [
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "sec-fetch-mode",
+        "user-agent",
+        "x-goog-api-client",
+        "x-goog-api-key"
+      ],
+      "values": {
+        "host": "gemini.internal",
+        "connection": "keep-alive",
+        "user-agent": "GeminiCLI-acp/0.66.0/gemini-2.5-pro (linux; x64; terminal)",
+        "x-goog-api-client": "google-genai-sdk/1.30.0 gl-node/v24.13.0",
+        "content-type": "application/json",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "accept-encoding": "gzip, deflate",
+        "content-length": "7610"
+      },
+      "credentials": {
+        "x-goog-api-key": "placeholder"
+      }
+    },
+    "body": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "<session_context>\nThis is the Gemini CLI. We are...<581 chars cut>"
+            },
+            {
+              "text": "<maude-studio-brief>\nEnvironment facts from the ...<3749 chars cut>"
+            },
+            {
+              "text": "PROBE:simple Reply with one short sentence."
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "parts": [
+            {
+              "text": "done"
+            }
+          ],
+          "role": "model"
+        },
+        {
+          "parts": [
+            {
+              "text": "PROBE:tool Read the file .design/brief/hello.txt and tell me what it says."
+            }
+          ],
+          "role": "user"
+        }
+      ],
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "\nYou are a specialized Task Routing AI. Your sol...<2127 chars cut>"
+          }
+        ],
+        "role": "user"
+      },
+      "generationConfig": {
+        "temperature": 1,
+        "topP": 0.95,
+        "topK": 64,
+        "responseMimeType": "application/json",
+        "responseJsonSchema": {
+          "type": "object"
+        },
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "HIGH"
+        }
+      }
+    }
+  }
+}

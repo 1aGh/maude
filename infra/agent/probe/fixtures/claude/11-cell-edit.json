@@ -1,0 +1,36 @@
+{
+  "target": "cell",
+  "scenario": "edit",
+  "provider": "claude",
+  "request": {
+    "method": "PUT",
+    "path": "/api/file/brief/out.svg",
+    "query": "",
+    "headers": {
+      "names": [
+        "accept",
+        "accept-encoding",
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "user-agent",
+        "x-maude-content-sha256",
+        "x-maude-expect-hash"
+      ],
+      "values": {
+        "content-type": "application/octet-stream",
+        "x-maude-content-sha256": "6487549cb989d010c171511d0ab8dfad74801aaf2da0dd51aa96688b43dfe921",
+        "x-maude-expect-hash": "none",
+        "connection": "keep-alive",
+        "user-agent": "Bun/1.4.2",
+        "accept": "*/*",
+        "host": "cell.internal",
+        "accept-encoding": "gzip, deflate, br, zstd",
+        "content-length": "96"
+      },
+      "credentials": {}
+    },
+    "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><rect width=\"8\" height=\"8\"/></svg>\n"
+  }
+}

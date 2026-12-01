@@ -1,0 +1,336 @@
+{
+  "target": "model",
+  "scenario": "tool",
+  "provider": "claude",
+  "toolSurface": ["untyped"],
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages",
+    "query": "beta=true",
+    "headers": {
+      "names": [
+        "accept",
+        "accept-encoding",
+        "anthropic-beta",
+        "anthropic-dangerous-direct-browser-access",
+        "anthropic-version",
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "user-agent",
+        "x-api-key",
+        "x-app",
+        "x-claude-code-session-id",
+        "x-stainless-arch",
+        "x-stainless-lang",
+        "x-stainless-os",
+        "x-stainless-package-version",
+        "x-stainless-retry-count",
+        "x-stainless-runtime",
+        "x-stainless-runtime-version",
+        "x-stainless-timeout"
+      ],
+      "values": {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "user-agent": "claude-cli/2.1.202 (external, sdk-ts, agent-sdk/0.3.202)",
+        "x-claude-code-session-id": "8cfa4d9a-63a9-448b-a5fa-71f0a1d396ca",
+        "x-stainless-arch": "x64",
+        "x-stainless-lang": "js",
+        "x-stainless-os": "Linux",
+        "x-stainless-package-version": "0.94.0",
+        "x-stainless-retry-count": "0",
+        "x-stainless-runtime": "node",
+        "x-stainless-runtime-version": "v26.3.0",
+        "x-stainless-timeout": "600",
+        "anthropic-beta": "claude-code-20250219,context-1m-2025-08-07,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,effort-2025-11-24",
+        "anthropic-dangerous-direct-browser-access": "true",
+        "anthropic-version": "2023-06-01",
+        "x-app": "cli",
+        "connection": "keep-alive",
+        "host": "anthropic.internal",
+        "accept-encoding": "gzip, deflate, br, zstd",
+        "content-length": "104974"
+      },
+      "credentials": {
+        "x-api-key": "placeholder"
+      }
+    },
+    "body": {
+      "model": "claude-opus-4-8",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "<system-reminder>\nAs you answer the user's quest...<258 chars cut>"
+            },
+            {
+              "type": "text",
+              "text": "PROBE:simple Reply with one short sentence."
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": "Available agent types for the Agent tool:\n- clau...<16028 chars cut>"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "done"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "PROBE:tool Read the file .design/brief/hello.txt and tell me what it says."
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "toolu_3",
+              "name": "Read",
+              "input": {
+                "file_path": "/tmp/agent-home.Jmk9na/.maude-agent/check_session_0001/work/.design/brief/hello.txt"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "tool_use_id": "toolu_3",
+              "type": "tool_result",
+              "content": "1\thello from the probe project\n2\t",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ],
+      "system": [
+        {
+          "type": "text",
+          "text": "x-anthropic-billing-header: cc_version=2.1.202.b0d; cc_entrypoint=sdk-ts;"
+        },
+        {
+          "type": "text",
+          "text": "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        },
+        {
+          "type": "text",
+          "text": "\nYou are an interactive agent that helps users w...<9256 chars cut>",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tools": [
+        {
+          "name": "Agent",
+          "description": "Launch a new agent to handle complex, multi-step...<1398 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "AskUserQuestion",
+          "description": "Use this tool only when you are blocked on a dec...<1049 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "Bash",
+          "description": "Executes a bash command and returns its output.\n...<4517 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "CronCreate",
+          "description": "Schedule a prompt to be enqueued at a future tim...<2876 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "CronDelete",
+          "description": "Cancel a cron job previously scheduled with Cron...<119 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "CronList",
+          "description": "List all cron jobs scheduled via CronCreate, both durable (.claude/scheduled_tasks.json) and session-only.",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "Edit",
+          "description": "Performs exact string replacement in a file.\n\n- ...<312 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "EnterPlanMode",
+          "description": "Use this tool proactively when you're about to s...<3963 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "EnterWorktree",
+          "description": "Use this tool ONLY when explicitly instructed to...<2983 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "ExitPlanMode",
+          "description": "Use this tool when you are in plan mode and have...<1801 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "ExitWorktree",
+          "description": "Exit a worktree session created by EnterWorktree...<1875 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "NotebookEdit",
+          "description": "Replaces, inserts, or deletes a single cell in a...<571 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "Read",
+          "description": "Reads a file from the local filesystem.\n\n- `file...<790 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "ReportFindings",
+          "description": "Report code-review findings as a typed list so t...<526 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "ScheduleWakeup",
+          "description": "Schedule when to resume work in /loop dynamic mo...<2855 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "SendMessage",
+          "description": "# SendMessage\n\nSend a message to another agent.\n...<680 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "Skill",
+          "description": "Execute a skill within the main conversation\n\nWh...<1665 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "TaskCreate",
+          "description": "Use this tool to create a structured task list f...<2098 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "TaskGet",
+          "description": "Use this tool to retrieve a task by its ID from ...<684 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "TaskOutput",
+          "description": "DEPRECATED: Background tasks return their output...<1001 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "TaskStop",
+          "description": "\n- Stops a running background task by its ID\n- T...<330 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "TaskUpdate",
+          "description": "Use this tool to update a task in the task list....<2195 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "Workflow",
+          "description": "Execute a workflow script that orchestrates mult...<18949 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "Write",
+          "description": "Writes a file to the local filesystem, overwriti...<192 chars cut>",
+          "input_schema": {
+            "type": "object"
+          }
+        }
+      ],
+      "metadata": {
+        "user_id": "{\"device_id\":\"dc4b106e0e49cf4dfac39638927064ba66...<102 chars cut>"
+      },
+      "max_tokens": 64000,
+      "thinking": {
+        "type": "adaptive"
+      },
+      "context_management": {
+        "edits": [
+          {
+            "type": "clear_thinking_20251015",
+            "keep": "all"
+          }
+        ]
+      },
+      "output_config": {
+        "effort": "high"
+      },
+      "stream": true
+    }
+  }
+}

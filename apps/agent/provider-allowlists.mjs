@@ -107,7 +107,9 @@ const A_CLIENT_TOOL = obj({
 
 export const ANTHROPIC_BODY = obj({
   model: MODEL,
-  messages: arr(obj({ role: en('user', 'assistant'), content: strOr(arr(A_BLOCK)) })),
+  // `system` as a message role is the `mid-conversation-system` beta (claude 2.1.202 sends the agent list
+  // that way, probe 2.7): more input text for the model, with the same content blocks as a user turn.
+  messages: arr(obj({ role: en('user', 'assistant', 'system'), content: strOr(arr(A_BLOCK)) })),
   system: strOr(arr(A_TEXT)),
   max_tokens: true,
   stop_sequences: true,
@@ -160,6 +162,10 @@ export const ANTHROPIC_BETAS = Object.freeze([
   'context-1m-2025-08-07',
   'extended-cache-ttl-2025-04-11',
   'output-128k-2025-02-19',
+  // Added from the conformance probe (claude 2.1.202, Task 2.7). Both change how the model's own turn is
+  // formatted or counted; neither names a file, a URL, a tool server or a stored object.
+  'thinking-token-count-2026-05-13',
+  'mid-conversation-system-2026-04-07',
 ]);
 
 // ----------------------------------------------------------------- OpenAI
@@ -186,15 +192,51 @@ const O_MESSAGE = obj({
   id: true,
   status: true,
 });
+// Client-side tools only. Hosted `web_search*`, `file_search`, `mcp`, `code_interpreter`,
+// `image_generation`, `computer_use_preview` and the container-backed `shell` are refused by
+// being absent. This block sits ABOVE the input items because an `additional_tools` item carries tools.
+const O_FUNCTION = obj({
+  type: en('function'),
+  name: true,
+  description: true,
+  parameters: true,
+  strict: true,
+});
+const O_CUSTOM = obj({ type: en('custom'), name: true, description: true, format: true });
+// A namespace only groups client-side tools under a name (codex 0.165 sends `functions`, `clock`,
+// `collaboration`): what is inside is judged by the same two shapes, so a hosted tool hidden in a namespace
+// is an unknown type and refuses the request.
+const O_NAMESPACE = obj({
+  type: en('namespace'),
+  name: true,
+  description: true,
+  tools: arr(tagged('type', { function: O_FUNCTION, custom: O_CUSTOM }), 512),
+});
+const O_TOOL = tagged('type', {
+  function: O_FUNCTION,
+  custom: O_CUSTOM,
+  local_shell: obj({ type: en('local_shell') }),
+  namespace: O_NAMESPACE,
+});
+
 const O_ITEM = tagged(
   'type',
   {
     message: O_MESSAGE,
+    // The tool definitions of a turn, carried in the INPUT instead of `tools` (codex 0.165, default model:
+    // `x-openai-internal-codex-responses-lite`). Judged exactly like `tools`: nothing but client-side tools.
+    additional_tools: obj({
+      type: en('additional_tools'),
+      id: true,
+      role: en('developer'),
+      tools: arr(O_TOOL, 512),
+    }),
     function_call: obj({
       type: en('function_call'),
       id: true,
       call_id: true,
       name: true,
+      namespace: true,
       arguments: true,
       status: true,
     }),
@@ -210,6 +252,7 @@ const O_ITEM = tagged(
       id: true,
       call_id: true,
       name: true,
+      namespace: true,
       input: true,
     }),
     custom_tool_call_output: obj({
@@ -244,33 +287,15 @@ const O_ITEM = tagged(
   { untagged: O_MESSAGE }
 );
 
-// Client-side tools only. Hosted `web_search*`, `file_search`, `mcp`, `code_interpreter`,
-// `image_generation`, `computer_use_preview` and the container-backed `shell` are refused by
-// being absent.
-const O_FUNCTION = obj({
-  type: en('function'),
-  name: true,
-  description: true,
-  parameters: true,
-  strict: true,
-});
-const O_CUSTOM = obj({ type: en('custom'), name: true, description: true, format: true });
-
 export const OPENAI_BODY = obj({
   model: MODEL,
   input: strOr(arr(O_ITEM, 65536)),
   instructions: true,
-  tools: arr(
-    tagged('type', {
-      function: O_FUNCTION,
-      custom: O_CUSTOM,
-      local_shell: obj({ type: en('local_shell') }),
-    }),
-    512
-  ),
+  tools: arr(O_TOOL, 512),
   tool_choice: strOr(obj({ type: en('function', 'custom'), name: true })),
   parallel_tool_calls: true,
-  reasoning: obj({ effort: true, summary: true, generate_summary: true }),
+  // `context` (codex 0.165: `all_turns`) says which earlier reasoning the model may keep: a parameter, no reference.
+  reasoning: obj({ effort: true, summary: true, generate_summary: true, context: true }),
   text: obj({ format: true, verbosity: true }),
   stream: true,
   stream_options: obj({ include_obfuscation: true }),
@@ -355,8 +380,10 @@ export const PROVIDERS = Object.freeze({
     upstream: 'https://api.anthropic.com',
     credential: { header: 'x-api-key', prefix: '' },
     routes: [
-      { methods: POST, path: '/v1/messages', query: {} },
-      { methods: POST, path: '/v1/messages/count_tokens', query: {} },
+      // `?beta=true` is the SDK's own marker that the request uses the beta namespace (measured on
+      // claude 2.1.202, probe 2.7): a flag with one value, no capability of its own.
+      { methods: POST, path: '/v1/messages', query: { beta: ['true'] } },
+      { methods: POST, path: '/v1/messages/count_tokens', query: { beta: ['true'] } },
     ],
     forward: ['content-type', 'accept'],
     fixedHeaders: { 'anthropic-version': '2023-06-01' },
@@ -436,6 +463,14 @@ const READ = Object.freeze(['GET', 'HEAD']);
 const PROJECT_ID = '[A-Za-z0-9._-]{1,128}';
 
 export const CELL_ROUTES = Object.freeze([
+  // The sidecar names its project by the cell's own alias `current` (agent-mode/cell-client.ts `PROJECT`):
+  // it does not know the project id, only the cell it runs next to. These come BEFORE `accepted-read` /
+  // `proposal-write`, whose `<id>` must equal the session's project and which would refuse `current` as a
+  // foreign one. The alias is a literal, so it can name no other project (probe 2.7 found this: without
+  // these lines the checkout's first request, `bootstrap`, is a 403).
+  { id: 'current-bootstrap', methods: READ, path: '/api/projects/current/v1/bootstrap' },
+  { id: 'current-blob', methods: READ, prefix: '/api/projects/current/v1/blobs/' },
+  { id: 'current-proposal-write', methods: POST, path: '/api/projects/current/v1/proposals' },
   { id: 'files-manifest', methods: READ, path: '/api/files' },
   {
     id: 'journal',

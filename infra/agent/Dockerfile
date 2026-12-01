@@ -154,6 +154,11 @@ RUN rm -rf /opt/maude/plugins/design/skills/self-host
 # plugins/<name> two levels above it. The marker is that anchor and nothing else — an empty
 # file, so no studio source ships in this image.
 RUN mkdir -p /opt/maude/apps/studio && : > /opt/maude/apps/studio/http.ts
+# The compiled entry finds a NON-Claude adapter (codex-acp) the way the studio does: by node resolution
+# from that same anchor (apps/studio/acp/probe.ts `resolveAdapterEntry`, which honours the
+# MAUDE_ACP_ADAPTER_ENTRY override for Claude's adapter only). One link makes the frozen install at
+# /opt/agent/node_modules the package tree the anchor sees; the link is root-owned like everything in /opt.
+RUN ln -s /opt/agent/node_modules /opt/maude/node_modules
 # Vendor runtime config: auto-update and telemetry off, in the one place the
 # agent's shell cannot rewrite. Only this provider's tree is copied.
 COPY infra/agent/config/${PROVIDER}/ /etc/

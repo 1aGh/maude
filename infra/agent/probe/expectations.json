@@ -1,0 +1,18 @@
+{
+  "_": "What the conformance probe is allowed to find, per provider (infra/agent/probe/README in replay-gate.mjs). `dropped`: a request field the gate drops on purpose and the agent does not need (JSON path, array positions folded). `refused`: a request the gate refuses and the agent measurably tolerates (METHOD path). Both are ratchets: an entry the probe no longer needs fails the run, so the list can only shrink or be re-argued in review.",
+  "claude": {
+    "dropped": {
+      "metadata": "`metadata.user_id` carries a device id and the Claude Code session id. The provider needs neither to answer, and not forwarding them keeps the person's device out of the request."
+    },
+    "refused": {
+      "HEAD /": "Claude Code's connection pre-warm of the base URL. It has no body and no capability; the gate has no route for it and the turn still ends (measured on claude 2.1.202)."
+    }
+  },
+  "codex": {
+    "dropped": {
+      "client_metadata": "Codex's per-turn ids: `x-codex-turn-metadata` holds the installation id and the session and thread ids. The provider needs none of them to answer, and not forwarding them keeps the install out of the request."
+    },
+    "refused": {}
+  },
+  "gemini": { "dropped": {}, "refused": {} }
+}

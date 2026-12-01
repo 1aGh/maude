@@ -15,9 +15,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
 import {
+  CODEX_GATE_PROVIDER,
+  codexGateConfigProblem,
   DESKTOP_ONLY_MESSAGE,
+  GateConfigMissingError,
   maudeShimScript,
-  ProviderNotWiredError,
+  PROVIDER_INTERNAL_HOST,
   pointProviderAtGate,
   WINDOW_VERBS,
 } from '../agent-mode/provider.ts';
@@ -27,6 +30,10 @@ import { AgentBootRefused, startAgentMode } from '../agent-mode.ts';
 import { fakeCell, sha } from './_agent-mode-cell.ts';
 
 const ADAPTER = join(import.meta.dir, 'fixtures', 'agent-mode-adapter.mjs');
+const IMAGE_CONFIG = join(import.meta.dir, '..', '..', '..', 'infra', 'agent', 'config');
+const IMAGE_CODEX_CONFIG = join(IMAGE_CONFIG, 'codex', 'codex', 'config.toml');
+const IMAGE_CLAUDE_MANAGED = join(IMAGE_CONFIG, 'claude', 'claude-code', 'managed-settings.json');
+const IMAGE_GEMINI_SETTINGS = join(IMAGE_CONFIG, 'gemini', 'gemini-cli', 'settings.json');
 const SESSION = 's_abcdefgh12';
 const RELAY_SECRET = 'relay-secret-0123456789abcdefghijklmnop';
 const HOME_TSX = `import { DesignCanvas } from '@maude/canvas-lib';\nexport default () => <DesignCanvas />;\n`;
@@ -136,7 +143,7 @@ describe('boot', () => {
     expect(process.env.PATH).toBe(savedEnv.PATH);
   });
 
-  test('a real key in the key var refuses; a provider without gate wiring refuses', async () => {
+  test('a real key in the key var refuses; a codex session whose system config does not name the gate refuses', async () => {
     const real = await startAgentMode({
       env: baseEnv({ ANTHROPIC_API_KEY: 'a-real-key-value' }),
     }).catch((e) => e);
@@ -147,8 +154,11 @@ describe('boot', () => {
         OPENAI_API_KEY: PLACEHOLDER_KEY,
         ANTHROPIC_API_KEY: undefined as never,
       }),
+      codexSystemConfig: join(home, 'no-such-config.toml'),
     }).catch((e) => e);
-    expect(codex.code).toBe('provider-not-wired');
+    expect(codex.code).toBe('gate-config-missing');
+    // refused BEFORE anything was written: no placeholder stored, no session folder
+    expect(existsSync(join(home, '.config/maude/keys.json'))).toBe(false);
   });
 
   test('needs no .design/, writes no _server.json, and keeps state beside the checkout, not in it', async () => {
@@ -328,9 +338,81 @@ describe('provider wiring', () => {
     expect(st.stored).toEqual([['gemini', PLACEHOLDER_KEY]]);
   });
 
-  test('codex has no wiring yet and says so, storing nothing', () => {
+  test('codex: the placeholder in the key slot, MODEL_PROVIDER in the env, and the image config must name the gate', () => {
     const st = store();
-    expect(() => pointProviderAtGate('codex', home, {}, st)).toThrow(ProviderNotWiredError);
-    expect(st.stored).toEqual([]);
+    const env: Record<string, string | undefined> = {};
+    expect(
+      pointProviderAtGate('codex', home, env, st, { codexSystemConfig: IMAGE_CODEX_CONFIG })
+    ).toEqual({ baseUrl: 'http://openai.internal' });
+    expect(env.MODEL_PROVIDER).toBe(CODEX_GATE_PROVIDER);
+    expect(st.stored).toEqual([['codex', PLACEHOLDER_KEY]]);
+    // Codex's own config lives in the Maude-owned CODEX_HOME the bridge writes; this wiring writes nothing there
+    expect(existsSync(join(home, '.codex'))).toBe(false);
+    expect(existsSync(join(home, '.claude'))).toBe(false);
+  });
+
+  test('codex refuses, storing nothing, when the system config is missing or does not send it to the gate', () => {
+    const cases: Array<[string, string | null]> = [
+      ['missing', null],
+      ['empty', ''],
+      ['no provider table', 'model_provider = "maude_gate"\n'],
+      [
+        'the built-in provider',
+        readFileSync(IMAGE_CODEX_CONFIG, 'utf8').replace(
+          'model_provider = "maude_gate"',
+          'model_provider = "openai"'
+        ),
+      ],
+      [
+        'a vendor base URL',
+        readFileSync(IMAGE_CODEX_CONFIG, 'utf8').replace(
+          'http://openai.internal/v1',
+          'https://api.openai.com/v1'
+        ),
+      ],
+      [
+        'websockets on',
+        readFileSync(IMAGE_CODEX_CONFIG, 'utf8').replace(
+          'supports_websockets = false',
+          'supports_websockets = true'
+        ),
+      ],
+      [
+        'provider named only in a comment',
+        readFileSync(IMAGE_CODEX_CONFIG, 'utf8').replace(
+          'model_provider = "maude_gate"',
+          '# model_provider = "maude_gate"'
+        ),
+      ],
+    ];
+    for (const [label, body] of cases) {
+      const st = store();
+      const file = join(home, `codex-${label.replace(/\W+/g, '-')}.toml`);
+      if (body !== null) writeFileSync(file, body);
+      expect(
+        () => pointProviderAtGate('codex', home, {}, st, { codexSystemConfig: file }),
+        label
+      ).toThrow(GateConfigMissingError);
+      expect(st.stored, label).toEqual([]);
+    }
+  });
+
+  test('the image config files name the same internal hosts as the wiring, and keep update checks and telemetry off', () => {
+    const toml = readFileSync(IMAGE_CODEX_CONFIG, 'utf8');
+    expect(codexGateConfigProblem(toml)).toBeNull();
+    expect(toml).toContain(`base_url = "${PROVIDER_INTERNAL_HOST.codex}/v1"`);
+    expect(toml).toMatch(/^check_for_update_on_startup = false$/m);
+    expect(toml).toMatch(/\[analytics\]\s+enabled = false/);
+    const claude = JSON.parse(readFileSync(IMAGE_CLAUDE_MANAGED, 'utf8'));
+    expect(claude.env).toMatchObject({ DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' });
+    // the base URL is stated twice on purpose: in the user settings the entry writes (provider.ts), and in
+    // the managed settings the agent's shell cannot rewrite (managed settings out-rank user settings)
+    expect(claude.env.ANTHROPIC_BASE_URL).toBe(PROVIDER_INTERNAL_HOST.claude);
+    const gemini = JSON.parse(readFileSync(IMAGE_GEMINI_SETTINGS, 'utf8'));
+    expect(gemini.privacy.usageStatisticsEnabled).toBe(false);
+    expect(gemini.general.disableAutoUpdate).toBe(true);
+    // none of them points anywhere but the gate (no vendor host in the image's own config)
+    for (const text of [toml, JSON.stringify(claude), JSON.stringify(gemini)])
+      expect(text).not.toMatch(/api\.openai\.com|api\.anthropic\.com|googleapis\.com/);
   });
 });
