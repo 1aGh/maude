@@ -171,3 +171,6 @@ apps/desktop/e2e/_e2e-evidence/
 # apps/hub commit their own bun.lock — DDR-009). Root only.
 /bun.lock
 /.ai/research/
+
+# agent entry binary (apps/studio/scripts/build-agent.sh)
+apps/studio/dist-agent/

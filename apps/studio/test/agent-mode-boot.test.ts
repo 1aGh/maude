@@ -1,4 +1,4 @@
-// Task 2.3 — `maude-server --agent` end to end over a mock ACP adapter and a fake cell: the boot
+// Task 2.3 — the agent entry end to end over a mock ACP adapter and a fake cell: the boot
 // refuses on a secret, needs no `.design/`, fills a checkout, runs the EXISTING bridge, carries the
 // agent's edit back through the cell, and hands the agent child a placeholder and nothing else.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';

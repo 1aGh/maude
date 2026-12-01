@@ -1,4 +1,4 @@
-// agent-mode.ts — `maude-server --agent` (plan feature-cloud-cell-agent-byok, Task 2.3; DDR-253).
+// agent-mode.ts — the agent entry (`agent-main.ts`) (plan feature-cloud-cell-agent-byok, Task 2.3; DDR-253).
 //
 // The same compiled binary as a project server (DDR-009), in the mode that runs inside the agent
 // container next to a cloud cell: no studio UI, no canvas origin, no `.design/` precondition, no
@@ -16,9 +16,9 @@
 // agent token (DDR-253 §1, B0 amendment). `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` rides along on the
 // adapter env as the second layer (acp/agents/chat-key.ts).
 //
-// Reached from server.ts's `--agent` branch, before `createContext()`, exactly like `runHome()`.
-// Not part of the cloud cell's binary: the cell must hold no agent code (cloud-build.ts — the lead
-// adds this file to CLOUD_ELIMINATED).
+// Reached only from its own entry point, `agent-main.ts` ("the agent entry"). server.ts and every module
+// the desktop or cloud server build reaches never import it, so the cloud cell's binary holds no agent
+// code and cloud-build.ts / check-cloud-binary.sh are untouched.
 
 import { mkdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -193,7 +193,7 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
   };
 }
 
-/** server.ts's `--agent` branch: boot, or refuse loudly (exit 78, the entrypoint's own refusal code). */
+/** The agent entry's boot (`agent-main.ts`): boot, or refuse loudly (exit 78, the entrypoint's own refusal code). */
 export async function runAgent(): Promise<void> {
   let handle: AgentHandle;
   try {
@@ -214,5 +214,3 @@ export async function runAgent(): Promise<void> {
   process.on('SIGTERM', exit);
   process.on('SIGINT', exit);
 }
-
-if (import.meta.main) await runAgent();

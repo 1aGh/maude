@@ -112,15 +112,6 @@ import { createWs, isLoopbackHost, isSameOriginWs, parseCollabSlug, type WsData 
 // themselves). Stdout/stderr behavior is unchanged.
 installLogRing();
 
-// Task 2.3 (plan feature-cloud-cell-agent-byok) — `--agent` is the agent sidecar's boot mode inside a
-// cloud cell's agent container: no UI, no canvas origin, no `.design/`, no `_server.json`. It hands off
-// BEFORE the self-heal below (a read-only, egress-less container must never `bun install` or build)
-// and before `createContext()`, exactly like `--home`. Not in the cloud cell's binary (cloud-build.ts).
-if (process.argv.includes('--agent')) {
-  await (await import('./agent-mode.ts')).runAgent();
-  await new Promise<never>(() => {});
-}
-
 // Phase 19 / DDR-044 — covers the marketplace-cache-install gap where
 // node_modules/ ships empty (git clone honors .gitignore). Auto-installs +
 // builds on first boot; opt out with MAUDE_NO_AUTOBUILD=1.

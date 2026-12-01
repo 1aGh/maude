@@ -1,4 +1,4 @@
-// agent-mode/env.ts — what `maude-server --agent` may read from its environment.
+// agent-mode/env.ts — what the agent entry (`agent-main.ts`) may read from its environment.
 //
 // The sidecar runs next to a cloud cell on the PERSON'S OWN API key (DDR-253, B0 amendment): the
 // container holds NO real key and NO token. It carries a placeholder key and a provider base URL that
