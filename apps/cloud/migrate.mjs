@@ -592,6 +592,32 @@ export const MIGRATIONS = [
       'ALTER TABLE projects ADD COLUMN changes TEXT;',
     ],
   },
+  {
+    version: 25, // feature-cloud-cell-agent-byok 1.1 — a person's own AI provider keys, encrypted
+    atomic: true,
+    statements: [
+      // One row per (account, provider). NEVER holds a key in the clear: the
+      // key is AES-GCM-encrypted under a per-row data key (`ciphertext`+`iv`),
+      // the data key wrapped by the control plane's KEK secret (`dek_wrapped`
+      // +`dek_iv`), both layers bound to account ‖ provider ‖ kek_version as
+      // AAD (ai-keys.mjs, S1 D-S5). `last4` is the only readable part and is
+      // what the page and audit_log show. CASCADE is belt and braces:
+      // deleteAccount() removes the rows itself, since it keeps the account row.
+      `CREATE TABLE IF NOT EXISTS ai_keys (
+        account_id  TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        provider    TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai', 'gemini')),
+        ciphertext  TEXT NOT NULL,
+        iv          TEXT NOT NULL,
+        dek_wrapped TEXT NOT NULL,
+        dek_iv      TEXT NOT NULL,
+        kek_version INTEGER NOT NULL,
+        last4       TEXT NOT NULL,
+        created_at  INTEGER NOT NULL,
+        rotated_at  INTEGER,
+        PRIMARY KEY (account_id, provider)
+      );`,
+    ],
+  },
 ];
 
 /** Run one migration's statements plus its schema_migrations row. */
