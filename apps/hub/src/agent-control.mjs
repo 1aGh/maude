@@ -24,6 +24,9 @@
 //   revoke   { sid, reason }                   → {}                           ends the session at the gate
 //   describe { sid, subject, rel }             → { description }              the cell's words for a delete
 //   confirm  { sid, subject, rel, description }→ { nonce, description }       only for the SAME words
+//     …both take `kind`: 'delete' (default) | 'instruction' { rel, sha256 } | 'cross-canvas'
+//     { destinations, sources } (Task 2.8: a held instruction file, a held cross-canvas copy)
+//   reads    { sid, subject }                  → { reads }                    what the session opened (audit)
 //   audit    { kind, sid, subject, detail }    → {}                           kept activity log
 //
 // The role is read from the token store the browser sessions live in (`tokens.db`, opened read-only, a
@@ -45,6 +48,11 @@ import {
 } from './agent-token.mjs';
 import { can, projectRoleForAccount, rankOf } from './role-matrix.mjs';
 import { tokensDbPath } from './tokens.mjs';
+import {
+  describeCrossCopy,
+  describeInstructionLoad,
+  validProvenanceRel,
+} from './write-provenance.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -73,6 +81,8 @@ export const AGENT_AUDIT_KINDS = Object.freeze([
   'agent-write',
   'agent-delete',
   'agent-refused',
+  'agent-held',
+  'agent-reads',
 ]);
 
 const sameSecret = (offered, expected) => {
@@ -173,6 +183,7 @@ export function createAgentControl({
   roleFor,
   audit = () => {},
   now = () => Date.now(),
+  provenance = null,
 }) {
   if (!secret) throw new Error('agent control needs the hub secret');
   if (!project) throw new Error('agent control needs a project id');
@@ -202,6 +213,38 @@ export function createAgentControl({
     const entry = matchAgentRoute('DELETE', path);
     if (entry?.destructive !== true) return null;
     return describeAgentAction({ method: 'DELETE', path });
+  }
+
+  /**
+   * The cell's words for a held thing, by kind. `null` = not something a person can confirm here.
+   * Cross-canvas and instruction holds are NOT file-door requests, so their nonce is bound to the cell's
+   * own sentence for them (write-provenance.mjs), spent by the proposals door / the relay respectively.
+   */
+  function describeHold(body) {
+    const kind = typeof body.kind === 'string' ? body.kind : 'delete';
+    if (kind === 'delete') return describeDelete(body.rel);
+    if (kind === 'instruction') {
+      if (!validProvenanceRel(body.rel) || typeof body.sha256 !== 'string') return null;
+      if (!/^[0-9a-f]{64}$/.test(body.sha256)) return null;
+      return describeInstructionLoad({ rel: body.rel, sha256: body.sha256 });
+    }
+    if (kind === 'cross-canvas') {
+      const list = (v) =>
+        Array.isArray(v) && v.length > 0 && v.length <= 200 && v.every(validProvenanceRel)
+          ? v
+          : null;
+      const destinations = list(body.destinations);
+      // `sources` may be empty: "who can read this is unknown" holds without naming a source.
+      const sources =
+        Array.isArray(body.sources) &&
+        body.sources.length <= 200 &&
+        body.sources.every(validProvenanceRel)
+          ? body.sources
+          : null;
+      if (!destinations || !sources) return null;
+      return describeCrossCopy({ destinations, sources });
+    }
+    return null;
   }
 
   function liveSession(sid, subject) {
@@ -251,18 +294,20 @@ export function createAgentControl({
       return ok();
     },
 
-    describe({ sid, subject, rel }) {
+    describe(body) {
+      const { sid, subject } = body;
       if (!validSid(sid) || !validSubject(subject)) return refuse(400, 'bad-request');
       if (!liveSession(sid, subject)) return refuse(403, 'not-yours');
-      const description = describeDelete(rel);
+      const description = describeHold(body);
       if (!description) return refuse(400, 'not-confirmable');
       return ok({ description });
     },
 
-    confirm({ sid, subject, rel, description }) {
+    confirm(body) {
+      const { sid, subject, description } = body;
       if (!validSid(sid) || !validSubject(subject)) return refuse(400, 'bad-request');
       if (!liveSession(sid, subject)) return refuse(403, 'not-yours');
-      const action = describeDelete(rel);
+      const action = describeHold(body);
       if (!action) return refuse(400, 'not-confirmable');
       // What the person clicked is what the cell will do: the browser echoes the words it SHOWED.
       if (description !== action) return refuse(409, 'description-changed');
@@ -270,6 +315,13 @@ export function createAgentControl({
       if (!role || !can(role, 'edit')) return refuse(403, 'role');
       const nonce = mintConfirmNonce({ secret, project, sid, subject, action, now: now() });
       return ok({ nonce, description: action });
+    },
+
+    /** What the session reported opening, for the audit: the person who runs it sees only their own. */
+    reads({ sid, subject }) {
+      if (!validSid(sid) || !validSubject(subject)) return refuse(400, 'bad-request');
+      if (sessions.get(sid) !== subject) return refuse(403, 'not-yours');
+      return ok({ reads: provenance ? provenance.readsOf(sid).slice(0, 5_000) : [] });
     },
 
     audit({ kind, sid, subject, detail }) {

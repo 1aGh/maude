@@ -74,6 +74,7 @@ import {
   normalizeGroup,
 } from './file-membership.mjs';
 import { headObject } from './s3.mjs';
+import { channelOfMatch } from './write-provenance.mjs';
 
 const require = createRequire(import.meta.url);
 // better-sqlite3 is a runtime-external native binding (see build.ts). Loading
@@ -1294,6 +1295,10 @@ export function handleJournalRoutes({
   respondJson,
   isLoopback = false,
   checkRateLimit,
+  /** Task 2.8 — write provenance by channel (write-provenance.mjs); null = not recorded. */
+  provenance = null,
+  /** The token label of the cell's own studio child (the only writer a nudge hint is read from). */
+  loopbackSyncLabel = null,
 }) {
   if (path === JOURNAL_PATH) {
     if (method !== 'GET') {
@@ -1406,6 +1411,17 @@ export function handleJournalRoutes({
       return true;
     }
     const paths = Array.isArray(body?.paths) ? body.paths : [];
+    // Task 2.8 — which door the CHILD says these writes came through. Read only from the child's own
+    // credential and only for the two channels it can speak for; absent or unknown it falls to the
+    // least trusted one (`canvas-frame`), never to the shell's.
+    const hintChannel = typeof body?.by?.channel === 'string' ? body.by.channel : null;
+    const channel = channelOfMatch(match, { hint: hintChannel, loopbackSyncLabel });
+    const hinted =
+      loopbackSyncLabel !== null && match.label === loopbackSyncLabel && channel === hintChannel;
+    const subject =
+      hinted && typeof body?.by?.subject === 'string' && body.by.subject
+        ? body.by.subject.slice(0, 320)
+        : (match.owner ?? match.label ?? '');
     let noted = 0;
     for (const raw of paths.slice(0, MAX_NUDGE_PATHS)) {
       // Shape only — the project-file shape the file door admits (a narrower
@@ -1420,6 +1436,11 @@ export function handleJournalRoutes({
       const row = journal.recordWrite({ designRoot, path: raw, source: 'studio-report' });
       // Nothing there to read: the child removed or renamed it away.
       if (row === null) journal.recordGone?.({ designRoot, path: raw, source: 'studio-report' });
+      try {
+        provenance?.noteWrite({ rel: raw, channel, subject });
+      } catch {
+        /* a provenance line never fails a nudge */
+      }
     }
     // THE ANSWER LEAKS NOTHING. `noted` counts syntactically-valid paths — a
     // pure function of the request, which the caller could compute itself. It

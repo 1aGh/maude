@@ -62,6 +62,10 @@ export const LEGACY_ROWS = Object.freeze([
   },
   // The studio child's loopback nudge.
   { path: '/api/journal/report', cap: { safe: null, unsafe: 'edit' }, scope: 'none' },
+  // Task 2.8 — an agent session's provenance doors (agent-provenance-door.mjs): the door answers a bare
+  // 404 to every credential that is not an agent token, so the table's own capability is the floor only.
+  { path: '/api/provenance', cap: { safe: 'read', unsafe: 'edit' }, scope: 'project' },
+  { path: '/api/agent/reads', cap: { safe: null, unsafe: 'edit' }, scope: 'project' },
   // #167 T5.3 — "Adopt as code": the route keeps its own owner-only gate (isProjectOwnerMatch).
   { path: '/api/journal/adopt', cap: { safe: null, unsafe: 'edit' }, scope: 'none' },
   {

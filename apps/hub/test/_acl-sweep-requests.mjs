@@ -109,6 +109,11 @@ export const SWEEP_REQUESTS = {
   '/_materialize': (tg) => getPost('/_materialize', tg),
   // cloud-cell agent relay's loopback hop: a bare 404 to anyone without the per-boot bearer (agent-control.mjs)
   '/_agent-control': (tg) => getPost('/_agent-control', tg),
+  // Task 2.8 — an agent session's provenance doors: a bare 404 to every credential that is not an agent token
+  '/api/provenance': (tg) => getPost('/api/provenance', tg),
+  '/api/agent/reads': (tg) => [
+    ['POST', '/api/agent/reads', json({ turn: 1, rels: [tg.path, tg.css], wide: false })],
+  ],
   '/assets/*': (tg) => [
     ['GET', `/${tg.asset}`],
     ['HEAD', `/${tg.asset}`],

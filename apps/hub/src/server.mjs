@@ -93,6 +93,11 @@ import {
   createRoleLookup,
   handleAgentControlRoute,
 } from './agent-control.mjs';
+import {
+  AGENT_READS_PATH,
+  handleAgentProvenanceRoutes,
+  PROVENANCE_PATH,
+} from './agent-provenance-door.mjs';
 import { openAgentRevocations } from './agent-revocations.mjs';
 import { withAgentVerify } from './agent-token.mjs';
 import { assetPrefixFromEnv } from './asset-key.mjs';
@@ -291,6 +296,7 @@ import {
   revokeTokensForOwner,
   rotateToken,
   setAgentVerifier,
+  tokensDbPath,
   verifyToken,
 } from './tokens.mjs';
 import { clearTombstone, isTombstoned, listTombstones, recordTombstone } from './tombstones.mjs';
@@ -298,6 +304,7 @@ import { handleUploadSessions, UPLOADS_PREFIX } from './upload-sessions.mjs';
 import { countLinkedOidc } from './users.mjs';
 import { BACKUP_PREFIX, conversionGate, createV2Conversion } from './v2-convert.mjs';
 import { createWorkspaceAgent, slugFromDocName } from './workspace-agent.mjs';
+import { channelOfMatch, createAudienceLookup, openWriteProvenance } from './write-provenance.mjs';
 import { checkoutCanvasPathsIn } from './workspace-files.mjs';
 import { ensureWorkspaceId } from './workspace-identity.mjs';
 
@@ -1009,6 +1016,9 @@ export function createHub(config = {}) {
     workspaceMode && process.env.MAUDE_AGENTS_ENABLED === '1' && Boolean(secret);
   const agentRevocations = agentsEnabled ? openAgentRevocations({ dataDir }) : null;
   const agentRoles = agentsEnabled ? createRoleLookup({ dataDir }) : null;
+  // Task 2.8 — provenance by channel + the agent sessions' read records. Recorded only where agents are on
+  // (the one place the answer is read); a file with no record is "unknown", and unknown is untrusted.
+  const writeProvenance = agentsEnabled ? openWriteProvenance({ dataDir }) : null;
   const agentControl = agentsEnabled
     ? createAgentControl({
         secret,
@@ -1016,9 +1026,14 @@ export function createHub(config = {}) {
         revocations: agentRevocations,
         roleFor: (subject) => agentRoles.roleFor(subject),
         audit,
+        provenance: writeProvenance,
       })
     : null;
   const agentControlToken = agentControl ? randomBytes(32).toString('hex') : null;
+  const audienceLookup = agentsEnabled ? createAudienceLookup({ dataDir, tokensDbPath }) : null;
+  /** An agent line in the kept activity log: the PERSON is the actor, the session the target. */
+  const agentAudit = ({ kind, sid, subject, detail }) =>
+    audit({ kind, actor: subject ?? '', target: sid ?? '', detail: detail ?? '' });
   /** `{ secret, project, revocations, roleFor }` for the gate; null = agents off. */
   const agentGate = agentControl?.gate ?? null;
   /** The peer verifier every handler below uses: a store token, or an agent token re-resolved NOW. */
@@ -1231,6 +1246,14 @@ export function createHub(config = {}) {
     if (m) {
       return {
         actor: m.owner || m.label,
+        // Task 2.8 — the channel is read from the credential (an agent token, a person's sign-in token,
+        // the studio child's loopback label); the child's one hint is honoured for its own label only.
+        channel: channelOfMatch(m, {
+          hint: String(req.headers?.['x-maude-write-channel'] ?? '') || null,
+          loopbackSyncLabel: LOOPBACK_SYNC_TOKEN_LABEL,
+        }),
+        subject: m.agent?.sub ?? m.owner ?? m.label,
+        agent: m.agent ?? null,
         readOnly: !!m.readOnly,
         scope: m.scope ?? '*',
         // V2-1.16 L4 (S9.5): the claim, so the routes can scope a canvas-only session.
@@ -1246,7 +1269,14 @@ export function createHub(config = {}) {
       };
     }
     if (presentsCellSecret(req, secret))
-      return { actor: 'operator', readOnly: false, admin: true, owner: true };
+      return {
+        actor: 'operator',
+        channel: 'hub-api',
+        subject: 'operator',
+        readOnly: false,
+        admin: true,
+        owner: true,
+      };
     // A cloud cell's project OWNER, on a token the control plane minted
     // for them (the dashboard's "switch how the project saves"): the
     // same offline-verified token the export route takes, owner role
@@ -1957,6 +1987,8 @@ export function createHub(config = {}) {
             secret,
             designRoot: journalDesignRoot,
             journal,
+            provenance: writeProvenance,
+            loopbackSyncLabel: LOOPBACK_SYNC_TOKEN_LABEL,
             onWritten: noteCheckoutWrite,
             onPinned: notePinnedWrite,
             onDeleted: noteCheckoutDelete,
@@ -2228,6 +2260,35 @@ export function createHub(config = {}) {
           return;
         }
       }
+      // Task 2.8 — an agent session's provenance doors (agent-provenance-door.mjs). Never from the canvas
+      // origin; a bare 404 to every credential that is not an agent token.
+      if (
+        (authPath === PROVENANCE_PATH || authPath === AGENT_READS_PATH) &&
+        !(studioProxy && isCanvasHost(request))
+      ) {
+        let readsBody = null;
+        if (method === 'POST') {
+          try {
+            readsBody = await readJsonBody(request, { maxBytes: 512 * 1024 });
+          } catch {
+            readsBody = null;
+          }
+        }
+        const handled = handleAgentProvenanceRoutes({
+          path: authPath,
+          method,
+          bearer: (request.headers?.authorization ?? '').replace(/^Bearer\s+/i, '').trim() || null,
+          verify: verifyPeer,
+          body: readsBody,
+          provenance: writeProvenance,
+          audit: agentAudit,
+          respondJson: (status, payload) => respondAdminJson(response, status, payload),
+        });
+        if (handled) {
+          bailFromOnRequest();
+          return;
+        }
+      }
       // The owner's project config (name, groups, design systems) for a cell
       // whose checkout has none — see project-config-door.mjs.
       if (authPath === PROJECT_CONFIG_PATH && !(studioProxy && isCanvasHost(request))) {
@@ -2268,6 +2329,8 @@ export function createHub(config = {}) {
           secret,
           designRoot: journalDesignRoot,
           journal,
+          provenance: writeProvenance,
+          loopbackSyncLabel: LOOPBACK_SYNC_TOKEN_LABEL,
           onWritten: noteCheckoutWrite,
           onPinned: notePinnedWrite,
           onDeleted: noteCheckoutDelete,
@@ -2368,6 +2431,8 @@ export function createHub(config = {}) {
           matchesScope,
           designRoot: journalDesignRoot,
           journal,
+          provenance: writeProvenance,
+          loopbackSyncLabel: LOOPBACK_SYNC_TOKEN_LABEL,
           body: journalBody,
           // The nudge is for the process sharing this disk. `clientIp` already
           // resolves the trusted-proxy chain, so a forwarded request from the
@@ -2924,6 +2989,11 @@ export function createHub(config = {}) {
   accepted = createAcceptedRevisions({
     server,
     store: projectStore,
+    // Task 2.8 — provenance by channel, and the cross-canvas copy hold for an agent's writes.
+    provenance: writeProvenance,
+    audiences: audienceLookup,
+    agentGate,
+    agentAudit,
     // "Changes" is exact: a commit here opens the count's one-minute cache.
     onRevision: () => acceptedChanges?.touch(),
     projectId: process.env.MAUDE_TENANT_ID || 'local',
@@ -3389,6 +3459,8 @@ export function createHub(config = {}) {
       rateStore.close();
       agentRoles?.close();
       agentRevocations?.close();
+      writeProvenance?.close();
+      audienceLookup?.close();
       if (walkImportTimer !== null) {
         clearInterval(walkImportTimer);
         walkImportTimer = null;

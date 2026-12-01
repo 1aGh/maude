@@ -71,6 +71,7 @@ import {
   resolveProjectFileTarget,
 } from './file-manifest.mjs';
 import { matchesScope, verifyToken } from './tokens.mjs';
+import { channelOfMatch } from './write-provenance.mjs';
 
 /** `PUT /api/file/<rel>` — the single door. */
 export const FILE_DOOR_PREFIX = '/api/file/';
@@ -397,6 +398,24 @@ async function streamAndHash(request, abs, { maxBytes, budget }) {
 }
 
 /**
+ * Task 2.8 — who last wrote `path`, and through which door (write-provenance.mjs). The channel is read
+ * from the credential, never from the request; a failure here never fails the write.
+ */
+function noteProvenance(ctx, match, path) {
+  if (!ctx.provenance) return;
+  try {
+    ctx.provenance.noteWrite({
+      rel: path,
+      channel: channelOfMatch(match, { loopbackSyncLabel: ctx.loopbackSyncLabel ?? null }),
+      subject: match.agent?.sub ?? match.owner ?? match.label ?? '',
+      sid: match.agent?.sid ?? null,
+    });
+  } catch {
+    /* a provenance line never fails a write */
+  }
+}
+
+/**
  * Handle `PUT /api/file/<rel>`. Returns true when it answered.
  *
  * @param {object} ctx
@@ -534,7 +553,7 @@ export async function handleFileDoor(ctx) {
   const expect = String(request.headers?.['x-maude-expect-hash'] ?? '').trim();
 
   if (method === 'DELETE') {
-    return await handleDelete({ ctx, response, landing, target, expect, role });
+    return await handleDelete({ ctx, response, landing, target, expect, role, match });
   }
   // `x-maude-expect-seq: <n>` — the tombstone this peer decided over (2.1.1 T9). `none` cannot
   // tell "I saw it deleted and am creating it anew" from "my view predates the delete", and
@@ -667,6 +686,7 @@ export async function handleFileDoor(ctx) {
       ctx.onWritten?.({ path: landing, bytes: r.total, label: match.label });
     }
 
+    noteProvenance(ctx, match, landing);
     const seq = ctx.journal ? seqFor(ctx.journal, landing) : null;
     respondJson(response, 200, {
       ok: true,
@@ -710,8 +730,9 @@ export async function handleFileDoor(ctx) {
  * raced somebody's edit loses the race and says so, which is the whole point:
  * an edit beats a delete, and the peer re-decides against the hash it is told.
  */
-async function handleDelete({ ctx, response, landing, target, expect, role }) {
+async function handleDelete({ ctx, response, landing, target, expect, role, match }) {
   const r = await deleteCheckoutFile({ ctx, landing, target, expect, role });
+  if (r.status >= 200 && r.status < 300) noteProvenance(ctx, match, landing);
   if (r.text !== undefined) respond(response, r.status, r.text);
   else respondJson(response, r.status, r.json);
   return true;

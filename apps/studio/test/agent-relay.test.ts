@@ -45,6 +45,11 @@ function fakeAuthority(): Rig {
   };
   const canSummon = (r: string | null | undefined) => r === 'member' || r === 'owner';
   let n = 0;
+  // Task 2.8 — the cell's words for a hold kind (a deletion is the default).
+  const words = (h: { rel: string; kind?: string }) =>
+    h.kind && h.kind !== 'delete' ? `${h.kind.toUpperCase()} ${h.rel}` : `DELETE file:${h.rel}`;
+  const holdRefs: Array<Record<string, unknown>> = [];
+  (rig as unknown as { holdRefs: typeof holdRefs }).holdRefs = holdRefs;
   rig.authority = {
     async role(subject) {
       const role = rig.roles.get(subject) ?? null;
@@ -59,11 +64,12 @@ function fakeAuthority(): Rig {
     async revoke(sid) {
       rig.revoked.push(sid);
     },
-    async describe({ rel }) {
-      return { ok: true, description: `DELETE file:${rel}` };
+    async describe(ref) {
+      return { ok: true, description: words(ref) };
     },
-    async confirm({ rel, description }) {
-      if (description !== `DELETE file:${rel}`) return { ok: false, reason: 'description-changed' };
+    async confirm({ description, ...ref }) {
+      holdRefs.push(ref);
+      if (description !== words(ref)) return { ok: false, reason: 'description-changed' };
       n += 1;
       return { ok: true, nonce: `mxc1.nonce-${n}`, description };
     },
@@ -844,6 +850,130 @@ describe('apply-delete (A-S6)', () => {
 });
 
 // ------------------------------------------------------------ audit + stop
+
+// ------------------------------------- Task 2.8: the two other held kinds ride the same flow
+
+describe('apply-hold (instruction files, cross-canvas writes)', () => {
+  const SHA = 'a'.repeat(64);
+  const INSTR = { rel: 'AGENTS.md', kind: 'instruction', sha256: SHA, reason: 'x' };
+  const CROSS = {
+    rel: 'ui/x.tsx',
+    kind: 'cross-canvas',
+    destinations: ['ui/x.tsx'],
+    sources: ['ui/y.tsx'],
+    reason: 'x',
+  };
+  async function withHolds() {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    h.sidecar.push({
+      t: 'hold',
+      held: [INSTR, { rel: 'bad.md', kind: 'instruction', sha256: 'nope' }],
+    });
+    h.sidecar.push({ t: 'writeback', outcomes: [], held: [CROSS] });
+    await until(() => c.frames.filter((f) => f.includes('"writeback"')).length === 1);
+    return { h, c };
+  }
+  const confirmFor = async (
+    h: Awaited<ReturnType<typeof withHolds>>['h'],
+    action: string,
+    rel: string
+  ) => {
+    const words = `${action.toUpperCase()} ${rel}`;
+    const preview = await (await h.post('/_api/agent/confirm', { action, rel })).json();
+    expect(preview.description).toBe(words);
+    return (await (await h.post('/_api/agent/confirm', { action, rel, description: words })).json())
+      .nonce as string;
+  };
+
+  test('the cell describes an instruction file by its hash and a cross-canvas write by its canvases', async () => {
+    const { h, c } = await withHolds();
+    const n1 = await confirmFor(h, 'instruction', 'AGENTS.md');
+    const n2 = await confirmFor(h, 'cross-canvas', 'ui/x.tsx');
+    expect(n1).toStartWith('mxc1.');
+    expect(n2).toStartWith('mxc1.');
+    const refs = (h.rig as unknown as { holdRefs: Array<Record<string, unknown>> }).holdRefs;
+    expect(refs[0]).toMatchObject({ kind: 'instruction', rel: 'AGENTS.md', sha256: SHA });
+    expect(refs[1]).toMatchObject({
+      kind: 'cross-canvas',
+      destinations: ['ui/x.tsx'],
+      sources: ['ui/y.tsx'],
+    });
+    c.ws.close();
+  });
+
+  test('only what the sidecar named can be confirmed; a malformed hold row was never kept', async () => {
+    const { h, c } = await withHolds();
+    for (const rel of ['bad.md', 'GEMINI.md']) {
+      const res = await h.post('/_api/agent/confirm', { action: 'instruction', rel });
+      expect(res.status).toBe(409);
+    }
+    // an instruction hold cannot be confirmed as a deletion, or as the other kind
+    expect((await h.post('/_api/agent/confirm', { rel: 'AGENTS.md' })).status).toBe(409);
+    expect(
+      (await h.post('/_api/agent/confirm', { action: 'cross-canvas', rel: 'AGENTS.md' })).status
+    ).toBe(409);
+    expect((await h.post('/_api/agent/confirm', { action: 'wipe', rel: 'AGENTS.md' })).status).toBe(
+      400
+    );
+    c.ws.close();
+  });
+
+  test('apply-hold goes upstream only with a nonce this relay minted for that kind and file, once', async () => {
+    const { h, c } = await withHolds();
+    c.send({ t: 'apply-hold', kind: 'instruction', rel: 'AGENTS.md' });
+    c.send({ t: 'apply-hold', kind: 'instruction', rel: 'AGENTS.md', nonce: 'mxc1.made-up' });
+    await until(() => c.frames.filter((f) => f.includes('apply-hold-refused')).length === 2);
+    expect(h.sidecar.received).toHaveLength(0);
+
+    const nonce = await confirmFor(h, 'instruction', 'AGENTS.md');
+    // the wrong kind, the wrong file: refused, and the nonce is burnt either way
+    c.send({ t: 'apply-hold', kind: 'cross-canvas', rel: 'AGENTS.md', nonce });
+    await until(() => c.frames.filter((f) => f.includes('apply-hold-refused')).length === 3);
+    const nonce2 = await confirmFor(h, 'instruction', 'AGENTS.md');
+    c.send({ t: 'apply-hold', kind: 'instruction', rel: 'AGENTS.md', nonce: nonce2 });
+    await until(() => h.sidecar.received.length === 1);
+    expect(JSON.parse(h.sidecar.received[0] as string)).toEqual({
+      t: 'apply-hold',
+      kind: 'instruction',
+      rel: 'AGENTS.md',
+      nonce: nonce2,
+    });
+    // spent
+    c.send({ t: 'apply-hold', kind: 'instruction', rel: 'AGENTS.md', nonce: nonce2 });
+    await until(() => c.frames.filter((f) => f.includes('apply-hold-refused')).length === 4);
+    expect(h.sidecar.received).toHaveLength(1);
+    c.ws.close();
+  });
+
+  test('a deletion nonce cannot release a hold, nor a hold nonce a deletion', async () => {
+    const { h, c } = await withHolds();
+    h.sidecar.push({
+      t: 'writeback',
+      outcomes: [],
+      held: [{ rel: 'assets/a.png', kind: 'delete', reason: 'x' }],
+    });
+    await until(() => c.frames.filter((f) => f.includes('"writeback"')).length === 2);
+    const del = (
+      await (
+        await h.post('/_api/agent/confirm', {
+          rel: 'assets/a.png',
+          description: 'DELETE file:assets/a.png',
+        })
+      ).json()
+    ).nonce;
+    c.send({ t: 'apply-hold', kind: 'instruction', rel: 'assets/a.png', nonce: del });
+    await c.waitFor((f) => f.includes('apply-hold-refused'));
+    const hold = await confirmFor(h, 'instruction', 'AGENTS.md');
+    c.send({ t: 'apply-delete', rel: 'AGENTS.md', nonce: hold });
+    await c.waitFor((f) => f.includes('apply-delete-refused'));
+    expect(h.sidecar.received).toHaveLength(0);
+    c.ws.close();
+  });
+});
 
 describe('audit and stop', () => {
   test('every session start, stop and writeback outcome is audited; prompts never are', async () => {

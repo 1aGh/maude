@@ -24,6 +24,11 @@ export interface FakeCellInit {
   /** override one manifest entry's hash (a corrupted transfer) */
   badHash?: Record<string, string>;
   extraManifest?: { path: string; sha256: string; size: number }[];
+  /** Task 2.8 — what `GET /api/provenance` answers; absent = the cell cannot say (404). */
+  provenance?: {
+    you: { subject: string; sid?: string };
+    writes: Record<string, { channel: string; subject: string; at?: number }>;
+  };
 }
 
 export interface Seen {
@@ -61,6 +66,7 @@ export function fakeCell(init: FakeCellInit = {}) {
   const proposals: any[] = [];
   const puts: { rel: string; expect: string; bytes: Uint8Array }[] = [];
   const deletes: { rel: string; expect: string; confirm: string | undefined }[] = [];
+  const reads: { turn: number; rels: string[]; wide: boolean }[] = [];
   let proposalReply: (env: any) => { status: number; body: unknown } = () => ({
     status: 200,
     body: { protocol: 1, status: 'accepted', revision: 4 },
@@ -101,6 +107,14 @@ export function fakeCell(init: FakeCellInit = {}) {
       return b
         ? new Response(b as unknown as BodyInit, { status: 200 })
         : new Response('not found', { status: 404 });
+    }
+    if (url.pathname === '/api/provenance')
+      return init.provenance
+        ? json(200, { protocol: 1, ...init.provenance })
+        : json(404, { error: 'not found' });
+    if (url.pathname === '/api/agent/reads' && method === 'POST') {
+      reads.push(JSON.parse(String(initReq.body)));
+      return json(200, { ok: true });
     }
     if (url.pathname === '/api/project-config')
       return json(200, { name: 'Test project', canvasGroups: [] });
@@ -159,6 +173,7 @@ export function fakeCell(init: FakeCellInit = {}) {
     proposals,
     puts,
     deletes,
+    reads,
     files,
     blobs,
     onProposal(fn: typeof proposalReply) {

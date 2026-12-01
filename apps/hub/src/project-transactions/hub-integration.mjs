@@ -21,6 +21,8 @@ import { createRunsPoke, createRunsRoutes, RUNS_CAPABILITY, RUNS_ROUTE } from '.
 import { importBaseline } from './baseline.mjs';
 import { createKernel, MAX_UNDO_TARGETS } from './kernel.mjs';
 import { applyLane, LANE_NAMES, laneHash, readLane } from './lanes.mjs';
+import { verifyConfirmNonce } from '../agent-token.mjs';
+import { agentWriteHold } from '../write-provenance.mjs';
 import { asFormat, DEFAULT_FORMAT } from './store-core.mjs';
 
 export const ACCEPTED_ORIGIN = 'maude-accepted';
@@ -123,6 +125,17 @@ export function createAcceptedRevisions({
   runsPoke = null,
   /** One revision was just accepted through this hub (change-stats.mjs counts it). Must not throw. */
   onRevision = () => {},
+  /**
+   * Task 2.8 — provenance by channel (write-provenance.mjs). `provenance` records the last write per
+   * canvas path; `audiences` lists the canvas-only sessions that read less than the project (the
+   * cross-canvas copy hold); `agentGate` is the agent control's `{ secret, project, revocations }` so a
+   * held agent write can be confirmed by the person's nonce; `agentAudit` writes the audit line.
+   * Every one is optional: absent, the lane behaves exactly as before.
+   */
+  provenance = null,
+  audiences = null,
+  agentGate = null,
+  agentAudit = () => {},
 }) {
   let state = { mode: 'legacy', epoch: 0, revision: 0, formatVersion: DEFAULT_FORMAT };
   // T19/T29 — the coordinator's own readiness and counters, apart from the
@@ -1153,6 +1166,75 @@ export function createAcceptedRevisions({
     return out;
   }
 
+  /** Task 2.8 — remember who last wrote each canvas an accepted action touched, and through which channel. */
+  async function noteAcceptedWrites(accepted, who) {
+    if (!provenance || !who.channel) return;
+    try {
+      const rowOf = await rowsOf();
+      const paths = new Set();
+      for (const e of accepted.effects ?? []) {
+        const path = rowOf(e.doc)?.path;
+        if (typeof path === 'string') paths.add(path);
+      }
+      for (const rel of paths) {
+        provenance.noteWrite({
+          rel,
+          channel: who.channel,
+          subject: who.subject ?? who.actor,
+          sid: who.agent?.sid ?? null,
+        });
+      }
+    } catch {
+      /* a provenance line never fails a write */
+    }
+  }
+
+  /** The canvases (design-root paths) a proposal body writes; null when the body is not readable. */
+  async function proposalDestinations(bytes) {
+    let p;
+    try {
+      p = JSON.parse(typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
+    } catch {
+      return null;
+    }
+    const ops = Array.isArray(p?.action?.operations) ? p.action.operations : [];
+    const rowOf = await rowsOf();
+    const out = new Set();
+    for (const op of ops) {
+      if (!op || typeof op !== 'object') continue;
+      if (op.op === 'doc.create' && typeof op.path === 'string') out.add(op.path);
+      else if (typeof op.doc === 'string') {
+        const path = rowOf(op.doc)?.path;
+        if (typeof path === 'string') out.add(path);
+      }
+    }
+    return [...out];
+  }
+
+  /**
+   * The cross-canvas copy hold (S1 D-S11): `null` = go on, else the refusal body (write-provenance.mjs
+   * `agentWriteHold` holds the rule and its limits).
+   */
+  async function crossCopyHold({ bytes, who, request }) {
+    const dests = await proposalDestinations(bytes);
+    // A body this door cannot read the targets of is the kernel's to refuse, not ours to guess at.
+    if (!dests || dests.length === 0) return null;
+    const all = (await kernel.bootstrap()).docs
+      .filter((d) => d.retired !== true && typeof d.path === 'string')
+      .map((d) => d.path);
+    return agentWriteHold({
+      destinations: dests,
+      allCanvases: all,
+      agent: who.agent,
+      nonce: String(request.headers?.['x-maude-confirm'] ?? ''),
+      provenance,
+      audiences,
+      gate: agentGate,
+      audit: agentAudit,
+      verifyConfirmNonce,
+    });
+  }
+
   /**
    * `/api/projects/:project/v1/<route>[/<id>]`. Returns true when handled.
    * `auth(request)` → `{ actor, readOnly, scope, admin }` or null.
@@ -1296,9 +1378,29 @@ export function createAcceptedRevisions({
           return true;
         }
         const bytes = await readBody(request);
+        // Task 2.8 — an agent's write to a canvas somebody with a narrower grant can read, after it read
+        // a canvas that somebody cannot, waits for the PERSON's confirmation (S1 D-S11). The cell
+        // enforces it: the sidecar's own check is a convenience the agent's shell could skip.
+        if (who.agent && provenance && agentGate) {
+          const hold = await crossCopyHold({ bytes, who, request });
+          if (hold) {
+            respondJson(403, hold);
+            return true;
+          }
+        }
         const t0 = performance.now();
         const { status, body } = await kernel.submit(bytes, {
           actor: who.actor,
+          // The channel is read from the credential the gate verified, never from the proposal.
+          ...(who.channel
+            ? {
+                stamp: {
+                  channel: who.channel,
+                  subject: who.subject ?? who.actor,
+                  ...(who.agent ? { sid: who.agent.sid } : {}),
+                },
+              }
+            : {}),
           readOnly,
           // S1.6/S1.7 — the per-op role gate: `delete` (trash.clear) is the
           // project owner's, never a canvas-only session's (S1-trash.md §5).
@@ -1306,6 +1408,7 @@ export function createAcceptedRevisions({
           ...(canvasOnly ? { inScope: proposalScope(canvasOnly) } : {}),
         });
         metrics.record(body, performance.now() - t0);
+        if (status === 200 && body?.status === 'accepted') await noteAcceptedWrites(body, who);
         respondJson(status, body);
         return true;
       }
