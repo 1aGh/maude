@@ -130,9 +130,11 @@ new_sqlite_classes = ["ProjectStore"]
 # DEPLOY ORDER: `maude-agent` must exist before this config deploys (a binding to a missing Worker
 # fails the deploy), and maude-agent binds `maude-cells` back, which already exists. So: agent first,
 # then cells. Until maude-agent is deployed, DO NOT roll this config to the fleet.
-[[services]]
-binding = "AGENT"
-service = "maude-agent"
+# Commented out until maude-agent is deployed (lead, 2026-12-01): a release from main would
+# otherwise fail the cells deploy. agent-outbound.mjs answers an error while the binding is absent.
+# [[services]]
+# binding = "AGENT"
+# service = "maude-agent"
 
 [vars]
 # The zone whose subdomains are projects: `<tenant>.cloud.maude.sh`.

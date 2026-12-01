@@ -96,9 +96,13 @@ test('no secret value lives in the file; the secrets are named in comments only'
   assert.match(toml, /AGENT_KILL/);
 });
 
-test('the cells Worker binds this one back', () => {
-  const cells = stripComments(readFileSync(here('../../cells/wrangler.toml'), 'utf8'));
-  assert.match(cells, /\[\[services\]\]\nbinding = "AGENT"\nservice = "maude-agent"/);
+test('the cells Worker binding to this one stays off until maude-agent is deployed', () => {
+  // Lead, 2026-12-01: a binding to a missing Worker fails the cells deploy, so the binding
+  // ships commented out; enabling it is an owner step after the first maude-agent deploy.
+  const raw = readFileSync(here('../../cells/wrangler.toml'), 'utf8');
+  assert.match(raw, /# \[\[services\]\]\n# binding = "AGENT"\n# service = "maude-agent"/);
+  const cells = stripComments(raw);
+  assert.doesNotMatch(cells, /binding = "AGENT"/);
   const cellsWorker = readFileSync(here('../../cells/worker.mjs'), 'utf8');
   assert.match(cellsWorker, /\[AGENT_HOST\]: agentOutbound/);
 });
