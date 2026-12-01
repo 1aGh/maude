@@ -98,7 +98,7 @@ for s in $SENTINELS; do
 done
 if [ -n "$found" ]; then
   bad "the cell's secret vocabulary is in the sidecar's own files:$found
-      The sidecar needs the agent variant of the server (Task 2.3); a plain studio server carries these."
+      The sidecar runs the agent entry (agent-main.ts), not a studio server; a studio server carries these."
 else
   ok "no cell secret vocabulary in the server or the plugin text"
 fi

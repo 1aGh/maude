@@ -23,10 +23,9 @@ name: Publish agent images
 # lockstep (bump-version.sh / check-version-parity.sh) yet. Task 2.2 adds both together: the
 # `image =` line, its bump + parity check, and the "declared image must BE the release" step here.
 #
-# UNTIL TASK 2.3 LANDS the gate job is red on a release tag, on purpose: the image's server is the
-# agent variant of maude-agent, and a plain studio server carries the cell's secret vocabulary, which
-# the image's containment assertion refuses. Set SERVER_BUILD_ARGS / SERVER_OUT_PREFIX in
-# infra/agent/Dockerfile when 2.3 lands its variant.
+# The image runs the compiled agent entry (apps/studio/agent-main.ts, Task 2.3), built inside the image
+# from the committed bun.lock. The gate job refuses the image if that binary carries the cell's secret
+# vocabulary.
 
 on:
   push:

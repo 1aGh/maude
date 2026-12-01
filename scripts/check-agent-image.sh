@@ -9,14 +9,14 @@
 #   scripts/check-agent-image.sh                          # build + check the claude image
 #   scripts/check-agent-image.sh --provider codex
 #   scripts/check-agent-image.sh --image <ref>            # check an image already built (no build)
-#   scripts/check-agent-image.sh --stub-server            # verify everything BUT the real server
+#   scripts/check-agent-image.sh --stub-server            # verify everything BUT the real agent binary
 #   scripts/check-agent-image.sh --rm-image               # remove the image it built when done
 #
-# `--stub-server` exists because the sidecar's server is the AGENT variant of
-# maude-agent, which Task 2.3 builds. Until then the real build is REFUSED by the
-# containment assertion (a plain studio server carries the cell's secret
-# vocabulary), which is the gate working. The stub image is labelled and the
-# release workflow refuses it.
+# `--stub-server` swaps the compiled agent entry (apps/studio/agent-main.ts, built by
+# apps/studio/scripts/build-agent.sh) for a stand-in, so the rest of the image can be
+# checked quickly or on a base where the entry is missing. The stub image is labelled
+# and the release workflow refuses it. The real build is held by the same containment
+# assertion: a binary that carried the cell's secret vocabulary would be REFUSED.
 #
 # Needs docker. Nothing here pulls from or pushes to a registry beyond the base
 # images, and nothing needs a secret: every key is the placeholder or a dummy.
@@ -46,7 +46,7 @@ case "$PROVIDER" in claude | codex | gemini) ;; *) echo "provider must be claude
 # image + the 102 MB plain compiled server (claude 900+102, codex 1117+102, gemini 603+102),
 # ~12% headroom: a ceiling with 100 MB of slack never fires. The plan's F4 guessed 800 MB for
 # Claude; node (116 MB), git with its perl (~110 MB) and the vendor's 250 MB native binary put
-# the honest number near 1 GB. Re-measure when Task 2.3's server variant replaces the plain one.
+# the honest number near 1 GB. Re-measure with the real agent binary.
 case "$PROVIDER" in
   claude) CEILING_MB=1120 ;;
   codex) CEILING_MB=1370 ;;
@@ -96,7 +96,7 @@ if [ -z "$IMAGE" ]; then
   echo "[agent-image] building $IMAGE ..."
   if ! docker build -f infra/agent/Dockerfile "${ARGS[@]}" -t "$IMAGE" .; then
     echo "[agent-image] FAIL: the image did not build. If the log above ends in the containment assertion naming the" >&2
-    echo "              cell's secret vocabulary, the server is not the agent variant yet (Task 2.3); use --stub-server" >&2
+    echo "              cell's secret vocabulary, the agent binary is not clean; use --stub-server" >&2
     echo "              to check the rest of the image meanwhile." >&2
     exit 1
   fi
