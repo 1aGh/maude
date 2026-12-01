@@ -1,0 +1,9 @@
+{
+  "name": "@maude/agent",
+  "private": true,
+  "type": "module",
+  "description": "Maude Cloud agent sidecar host: the egress gate every agent request leaves through.",
+  "scripts": {
+    "test": "node --test --test-force-exit test/*.test.mjs"
+  }
+}
