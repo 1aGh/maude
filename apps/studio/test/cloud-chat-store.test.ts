@@ -471,6 +471,118 @@ describe('a held deletion', () => {
   });
 });
 
+describe('a held instruction file or cross-canvas write', () => {
+  const rows = [
+    { kind: 'instruction', rel: 'AGENTS.md', sha256: 'c'.repeat(64) },
+    {
+      kind: 'cross-canvas',
+      rel: 'ui/a.tsx',
+      action: 'the AI’s own text',
+      destinations: ['ui/a.tsx'],
+      sources: ['ui/b.tsx'],
+    },
+  ];
+  const words = (b: Record<string, unknown> | null) =>
+    b?.action === 'instruction'
+      ? `Load the instruction file "${b?.rel}" written by Ana`
+      : `Save a change to "${b?.rel}" that used 1 other canvas`;
+  const routes = {
+    'POST /_api/agent/confirm': (b: Record<string, unknown> | null) =>
+      b?.description === undefined
+        ? { body: { ok: true, rel: b?.rel, description: words(b) } }
+        : { body: { ok: true, rel: b?.rel, description: b?.description, nonce: 'nonce-h' } },
+  };
+
+  test('the cell is asked in the hold’s own kind, and NOTHING is sent until the person clicks', async () => {
+    const { store, sock, calls } = await live({ routes });
+    sock.frame({ t: 'hold', held: rows });
+    await settle();
+    await settle();
+    expect(store.getState().held['instruction:AGENTS.md'].step).toBe('ready');
+    expect(store.getState().held['instruction:AGENTS.md'].description).toBe(
+      'Load the instruction file "AGENTS.md" written by Ana'
+    );
+    expect(store.getState().held['cross-canvas:ui/a.tsx'].description).toBe(
+      'Save a change to "ui/a.tsx" that used 1 other canvas'
+    );
+    const asks = calls.filter((c) => c.path === '/_api/agent/confirm').map((c) => c.body);
+    expect(asks).toEqual([
+      { action: 'instruction', rel: 'AGENTS.md' },
+      { action: 'cross-canvas', rel: 'ui/a.tsx' },
+    ]);
+    expect(sock.sent.some((s) => s.t === 'apply-hold' || s.t === 'apply-delete')).toBe(false);
+  });
+
+  test('the click echoes the cell’s words for a nonce, then sends apply-hold with it', async () => {
+    const { store, sock, calls } = await live({ routes });
+    sock.frame({ t: 'hold', held: rows });
+    await settle();
+    await settle();
+    expect(await store.confirmHeld('instruction:AGENTS.md')).toBe(true);
+    const confirm = calls.filter((c) => c.path === '/_api/agent/confirm').at(-1);
+    expect(confirm?.body).toEqual({
+      action: 'instruction',
+      rel: 'AGENTS.md',
+      description: 'Load the instruction file "AGENTS.md" written by Ana',
+    });
+    expect(sock.sent.at(-1)).toEqual({
+      t: 'apply-hold',
+      kind: 'instruction',
+      rel: 'AGENTS.md',
+      nonce: 'nonce-h',
+    });
+    expect(store.getState().held['instruction:AGENTS.md'].step).toBe('sent');
+    // the other card was not touched
+    expect(store.getState().held['cross-canvas:ui/a.tsx'].step).toBe('ready');
+    expect(await store.confirmHeld('cross-canvas:ui/a.tsx')).toBe(true);
+    expect(sock.sent.at(-1)).toEqual({
+      t: 'apply-hold',
+      kind: 'cross-canvas',
+      rel: 'ui/a.tsx',
+      nonce: 'nonce-h',
+    });
+  });
+
+  test('a kept card, a card not ready, or one never held sends nothing', async () => {
+    const { store, sock } = await live({ routes });
+    sock.frame({ t: 'hold', held: rows });
+    expect(await store.confirmHeld('instruction:AGENTS.md')).toBe(false); // still asking
+    await settle();
+    await settle();
+    store.keepHeld('instruction:AGENTS.md');
+    expect(await store.confirmHeld('instruction:AGENTS.md')).toBe(false);
+    expect(await store.confirmHeld('instruction:never.md')).toBe(false);
+    expect(sock.sent.some((s) => s.t === 'apply-hold')).toBe(false);
+  });
+
+  test('a refused nonce leaves the card failed and sends nothing', async () => {
+    const { store, sock } = await live({
+      routes: {
+        'POST /_api/agent/confirm': (b: Record<string, unknown> | null) =>
+          b?.description === undefined
+            ? { body: { ok: true, rel: b?.rel, description: 'Load it' } }
+            : { status: 409, body: { ok: false, reason: 'description-changed' } },
+      },
+    });
+    sock.frame({ t: 'hold', held: rows });
+    await settle();
+    await settle();
+    expect(await store.confirmHeld('cross-canvas:ui/a.tsx')).toBe(false);
+    expect(store.getState().held['cross-canvas:ui/a.tsx'].step).toBe('failed');
+    expect(sock.sent.some((s) => s.t === 'apply-hold')).toBe(false);
+  });
+
+  test('a deletion still goes out as apply-delete, never apply-hold', async () => {
+    const { store, sock } = await live({ routes });
+    sock.frame({ t: 'writeback', outcomes: [], held: [{ kind: 'delete', rel: 'a.tsx' }] });
+    await settle();
+    await settle();
+    expect(await store.confirmDelete('a.tsx')).toBe(true);
+    expect(sock.sent.at(-1)?.t).toBe('apply-delete');
+    expect(sock.sent.some((s) => s.t === 'apply-hold')).toBe(false);
+  });
+});
+
 describe('the panel is not drivable by canvas code (D-N3)', () => {
   test('the cloud chat sources register no message listener and read no shell command event', async () => {
     const { readFileSync } = await import('node:fs');

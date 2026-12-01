@@ -17,7 +17,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { canvasOfSlug, createWsVisibility, seesSlug } from './access/filters.ts';
-import { frameRefusal, runInFrame } from './access/frame.ts';
+import { frameRefusal, frameSubjectOf, runAsShell, runInFrame } from './access/frame.ts';
 import {
   accessForDesktop,
   acpRefusal,
@@ -556,7 +556,13 @@ function withSession<T extends unknown[]>(
     yieldRefusal(req) ??
     runWithAccess(http.accessOf(req), () =>
       runInSession(WORKSPACE ? normalizeSessionKey(req.headers.get(SESSION_HEADER)) : '', () =>
-        withSaveRequest(req, () => handler(req, ...rest))
+        // Task 2.8 — a request on the trusted main origin is the person's own hands: the write
+        // nudge tells the hub it came through `browser-shell`, for the member the proxy vouched.
+        // `withSession` wraps only the main listener (the routes table and the `fetch` fall-through);
+        // the canvas and capture listeners run `runAsCanvasFrame` through `runInFrame`.
+        runAsShell(WORKSPACE ? (frameSubjectOf(req.headers) ?? '') : '', () =>
+          withSaveRequest(req, () => handler(req, ...rest))
+        )
       )
     );
 }

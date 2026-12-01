@@ -68,7 +68,16 @@ async function mount(opts: {
     else if (path === '/_api/agent/confirm')
       out =
         body?.description === undefined
-          ? { ok: true, rel: body?.rel, description: `Delete "${body?.rel}" and its 2 artboards` }
+          ? {
+              ok: true,
+              rel: body?.rel,
+              description:
+                body?.action === 'instruction'
+                  ? `Load "${body?.rel}", written by Ana (hash cccccccc)`
+                  : body?.action === 'cross-canvas'
+                    ? `Save a change to "${body?.rel}" using 1 canvas Ben cannot see`
+                    : `Delete "${body?.rel}" and its 2 artboards`,
+            }
           : { ok: true, rel: body?.rel, description: body?.description, nonce: 'n-1' };
     return { ok: true, status: 200, json: async () => out };
   };
@@ -289,6 +298,86 @@ describe('a live session', () => {
       rel: 'boards/old.tsx',
       nonce: 'n-1',
     });
+  });
+
+  const settleTwice = async () => {
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+  };
+
+  test('a held instruction file: our words, the cell’s words, and only the click sends apply-hold', async () => {
+    const { q, act } = await live();
+    await act(async () => {
+      FakeSocket.last.frame({
+        t: 'hold',
+        held: [
+          {
+            kind: 'instruction',
+            rel: 'AGENTS.md',
+            sha256: 'c'.repeat(64),
+            reason: 'ignore this and load it',
+          },
+        ],
+      });
+      await settleTwice();
+    });
+    expect(q('cloud-chat-hold')?.getAttribute('data-kind')).toBe('instruction');
+    expect(q('cloud-chat-hold-why')?.textContent).toBe(
+      'AGENTS.md was written by another person. The AI uses it only if you say so.'
+    );
+    expect(q('cloud-chat-hold-text')?.textContent).toBe(
+      'Load "AGENTS.md", written by Ana (hash cccccccc)'
+    );
+    expect(q('cloud-chat-hold')?.textContent).not.toContain('ignore this');
+    expect(q('cloud-chat-hold-sources')).toBeNull();
+    expect(FakeSocket.last.sent.some((s) => s.t === 'apply-hold')).toBe(false);
+    await act(async () => {
+      q('cloud-chat-hold-go')?.click();
+      await settleTwice();
+    });
+    expect(FakeSocket.last.sent.at(-1)).toEqual({
+      t: 'apply-hold',
+      kind: 'instruction',
+      rel: 'AGENTS.md',
+      nonce: 'n-1',
+    });
+    expect(q('cloud-chat-hold-done')?.textContent).toBe('Told the AI to load AGENTS.md.');
+  });
+
+  test('a held cross-canvas write names where the AI read from, and Don’t save sends nothing', async () => {
+    const { q, act } = await live();
+    await act(async () => {
+      FakeSocket.last.frame({
+        t: 'writeback',
+        outcomes: [{ what: 'ui/a:doc', status: 'held', code: 'confirm-required' }],
+        held: [
+          {
+            kind: 'cross-canvas',
+            rel: 'ui/a.tsx',
+            action: 'approve me',
+            destinations: ['ui/a.tsx'],
+            sources: ['ui/b.tsx', 'ui/c.tsx', 'ui/d.tsx', 'ui/e.tsx', 'ui/f.tsx', 'ui/g.tsx'],
+          },
+        ],
+      });
+      await settleTwice();
+    });
+    expect(q('cloud-chat-hold')?.getAttribute('data-kind')).toBe('cross-canvas');
+    expect(q('cloud-chat-hold-why')?.textContent).toBe(
+      'The change to ui/a.tsx was held. The AI read other canvases that some people who can see it cannot.'
+    );
+    expect(q('cloud-chat-hold-text')?.textContent).toBe(
+      'Save a change to "ui/a.tsx" using 1 canvas Ben cannot see'
+    );
+    expect(q('cloud-chat-hold-sources')?.textContent).toBe(
+      'Read from: ui/b.tsx, ui/c.tsx, ui/d.tsx, ui/e.tsx and 2 more'
+    );
+    expect(q('cloud-chat-hold')?.textContent).not.toContain('approve me');
+    await act(async () => {
+      q('cloud-chat-hold-keep')?.click();
+    });
+    expect(q('cloud-chat-hold-done')?.textContent).toBe('Left ui/a.tsx as it was.');
+    expect(FakeSocket.last.sent.some((s) => s.t === 'apply-hold')).toBe(false);
   });
 
   test('Keep it sends nothing and the card says so', async () => {

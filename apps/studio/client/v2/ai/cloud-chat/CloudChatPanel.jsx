@@ -10,8 +10,8 @@
 //   viewer    Can view / Can comment: "Only people who can edit start the AI here."
 //   start     the Start card — the key note (a new-tab link to the control plane's AI keys, never a key field
 //             on this origin) and the one button that hands off to the control plane
-//   live      the transcript, a question card when the AI asks, a held-deletion card when it wants to delete,
-//             and the composer
+//   live      the transcript, a question card when the AI asks, a held card when it wants to delete, to load
+//             another person's instruction file or to save a change that used other canvases, and the composer
 //   ended     the same transcript with why it closed, and the way back
 //
 // NOT DRIVABLE BY CANVAS CODE (D-N3). This file and the store add no `message` listener and answer no shell
@@ -130,53 +130,124 @@ function Item({ it, caption }) {
   );
 }
 
-/** A deletion the AI asked for waits for this card: the cell's words, then the person's click. */
-function HeldCard({ held, onDelete, onKeep }) {
-  const { step } = held;
-  if (step === 'kept' || step === 'done') {
+/**
+ * Our own words for each kind of held thing (never the AI's): the card's title, what was held and why, the
+ * two buttons, and the line it settles to. The cell's description of the exact action follows, verbatim.
+ */
+const HELD_COPY = {
+  delete: {
+    title: 'The AI wants to delete something',
+    label: 'The AI asks before deleting',
+    keep: 'Keep it',
+    go: 'Delete',
+    goClass: 'btn btn--sm btn--danger',
+    failed: (rel) => `${rel} could not be deleted. Ask the AI to try again.`,
+    settled: { done: (rel) => `Deleted ${rel}.`, kept: (rel) => `Kept ${rel}.` },
+  },
+  instruction: {
+    title: 'The AI found instructions from someone else',
+    label: 'The AI asks before loading instructions',
+    why: (rel) => `${rel} was written by another person. The AI uses it only if you say so.`,
+    keep: 'Don’t load',
+    go: 'Load it',
+    goClass: 'btn btn--sm',
+    failed: (rel) => `${rel} could not be loaded. Ask the AI to try again.`,
+    settled: {
+      sent: (rel) => `Told the AI to load ${rel}.`,
+      kept: (rel) => `Left ${rel} out.`,
+    },
+  },
+  'cross-canvas': {
+    title: 'The AI wants to save a change that uses other canvases',
+    label: 'The AI asks before saving a change',
+    why: (rel, h) =>
+      h.sources?.length
+        ? `The change to ${rel} was held. The AI read other canvases that some people who can see it cannot.`
+        : `The change to ${rel} was held. The AI could not tell who can see the canvases it used.`,
+    keep: 'Don’t save',
+    go: 'Save it',
+    goClass: 'btn btn--sm',
+    failed: (rel) => `The change to ${rel} could not be confirmed. Ask the AI to try again.`,
+    settled: {
+      sent: (rel) => `Told the AI to save the change to ${rel}.`,
+      kept: (rel) => `Left ${rel} as it was.`,
+    },
+  },
+};
+
+/** Where the AI read from, as plain text: a few names, then a count. */
+function sourcesLine(sources) {
+  if (!sources?.length) return null;
+  const shown = sources.slice(0, 4).join(', ');
+  const more = sources.length - 4;
+  return more > 0 ? `${shown} and ${more} more` : shown;
+}
+
+/** A thing the AI asked for waits for this card: our words, the cell's words, then the person's click. */
+function HeldCard({ held, onConfirm, onKeep }) {
+  const { step, kind, rel } = held;
+  const copy = HELD_COPY[kind] ?? HELD_COPY.delete;
+  const settled = copy.settled[step];
+  if (settled) {
     return (
-      <p className="cc-note" data-testid="cloud-chat-held-done">
-        {step === 'done' ? `Deleted ${held.rel}.` : `Kept ${held.rel}.`}
+      <p
+        className="cc-note"
+        data-testid={kind === 'delete' ? 'cloud-chat-held-done' : 'cloud-chat-hold-done'}
+      >
+        {settled(rel)}
       </p>
     );
   }
+  const isHold = kind !== 'delete';
+  const from = isHold ? sourcesLine(held.sources) : null;
   return (
     // biome-ignore lint/a11y/useSemanticElements: an inline card of answer buttons in the chat, not a form fieldset
     <div
       className="ai-nc ai-nc-perm"
       role="group"
-      aria-label="The AI asks before deleting"
-      data-testid="cloud-chat-held"
+      aria-label={copy.label}
+      data-testid={isHold ? 'cloud-chat-hold' : 'cloud-chat-held'}
+      data-kind={kind}
       data-step={step}
     >
       <p className="ai-nc-t">
         <span className="ai-nc-ic ai-nc-ic--ask" aria-hidden="true">
           <StIcon name="help" size={14} />
         </span>
-        <span className="ai-nc-tt">The AI wants to delete something</span>
+        <span className="ai-nc-tt">{copy.title}</span>
       </p>
-      <p className="ai-nc-d" data-testid="cloud-chat-held-text">
+      {isHold ? (
+        <p className="ai-nc-d" data-testid="cloud-chat-hold-why">
+          {copy.why(rel, held)}
+        </p>
+      ) : null}
+      <p className="ai-nc-d" data-testid={isHold ? 'cloud-chat-hold-text' : 'cloud-chat-held-text'}>
         {step === 'failed'
-          ? `${held.rel} could not be deleted. Ask the AI to try again.`
-          : (held.description ?? 'Asking the project what this would delete…')}
+          ? copy.failed(rel)
+          : (held.description ?? 'Asking the project what this would do…')}
       </p>
+      {from ? (
+        <p className="ai-nc-d" data-testid="cloud-chat-hold-sources">
+          {`Read from: ${from}`}
+        </p>
+      ) : null}
       <span className="ai-nc-a">
         <button
           type="button"
           className="btn btn--sm"
-          data-testid="cloud-chat-held-keep"
-          onClick={() => onKeep(held.rel)}
+          data-testid={isHold ? 'cloud-chat-hold-keep' : 'cloud-chat-held-keep'}
+          onClick={() => onKeep(held.key)}
         >
-          Keep it
+          {copy.keep}
         </button>
         <button
           type="button"
-          className="btn btn--sm btn--danger"
-          data-testid="cloud-chat-held-delete"
+          className={copy.goClass}
+          data-testid={isHold ? 'cloud-chat-hold-go' : 'cloud-chat-held-delete'}
           disabled={step !== 'ready'}
-          onClick={() => onDelete(held.rel)}
+          onClick={() => onConfirm(held.key)}
         >
-          Delete
+          {copy.go}
         </button>
       </span>
     </div>
@@ -308,10 +379,10 @@ function Thread({ state, label, store }) {
         ) : null}
         {held.map((h) => (
           <HeldCard
-            key={h.rel}
+            key={h.key}
             held={h}
-            onDelete={(rel) => void store.confirmDelete(rel)}
-            onKeep={(rel) => store.keepDelete(rel)}
+            onConfirm={(key) => void store.confirmHeld(key)}
+            onKeep={(key) => store.keepHeld(key)}
           />
         ))}
       </div>

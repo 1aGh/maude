@@ -7514,6 +7514,111 @@
     "v2": "stable"
   },
   {
+    "hook": "cloud-chat-hold",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The card shown when the cell held a thing the AI wants to do, other than a deletion: another person's instruction file (`data-kind=\"instruction\"`) or a change that used canvases some people cannot see (`data-kind=\"cross-canvas\"`). `data-step` is ask · asking · ready · sending · failed.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-hold-why",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Our own words for what was held and why (never the AI's).",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-hold-text",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The cell's own description of the held action, shown verbatim; the nonce is minted for these words only.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-hold-sources",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "A cross-canvas hold: which canvases the AI read from, a few names then a count.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-hold-keep",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Don't load / Don't save: nothing is sent and no nonce is minted.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-hold-go",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Load it / Save it: the ONLY thing that sends `apply-hold`, with the nonce the cell minted for its own description.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
+    "hook": "cloud-chat-hold-done",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "The settled line of a hold: told the AI to load / save it, or left it out.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "HeldCard"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
     "hook": "cloud-chat-input",
     "kind": "testid",
     "pattern": false,

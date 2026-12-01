@@ -24,6 +24,16 @@
 // and it is why being INCOMPLETE here is a latency bug and never a correctness
 // one. `walk-import` remains the backstop it always was.
 //
+// ── Who wrote it (Task 2.8) ────────────────────────────────────────────────
+//
+// `note` also captures the door of the request that made the write
+// (`currentWriteOrigin`: browser shell or canvas frame, plus the person), and a drain groups paths by
+// door and sends `by: { channel, subject }` per group. The hub reads `by` only from the child's OWN
+// token and only for those two channels, so it is a hint a planted canvas cannot upgrade. A write
+// nobody wrapped carries no `by`: the hub reads that as the least trusted channel, so a write path
+// that forgot to label itself fails toward suspicion, never toward trust. The latest write to a path
+// names its door (the hub records the last writer too).
+//
 // ── Why `fs:any` is the right input ────────────────────────────────────────
 //
 // A cell's recursive `fs.watch` does not fire for atomic tmp+rename writes, so
@@ -46,6 +56,7 @@
 // path for a fact the hub stated in the first place. `mute()` drops that echo
 // at the source instead of paying for it.
 
+import { currentWriteOrigin, type WriteOrigin, writeOriginKey } from '../access/frame.ts';
 import { isProjectFileShape, isRuntimeStateRel } from './file-membership.ts';
 
 /** Collect a burst of writes into one request. */
@@ -110,7 +121,8 @@ export function createCellWriteNudge(opts: CellWriteNudgeOptions): CellWriteNudg
   const doFetch = opts.fetchImpl ?? fetch;
   const url = `${opts.hubUrl.replace(/\/+$/, '')}/api/journal/report`;
 
-  const pending = new Set<string>();
+  /** Path → the door of its latest write (null = unlabelled). */
+  const pending = new Map<string, WriteOrigin | null>();
   const mutedUntil = new Map<string, number>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inFlight: Promise<void> | null = null;
@@ -128,7 +140,7 @@ export function createCellWriteNudge(opts: CellWriteNudgeOptions): CellWriteNudg
     }
   }
 
-  async function postOnce(paths: string[]): Promise<boolean> {
+  async function postOnce(paths: string[], by: WriteOrigin | null): Promise<boolean> {
     try {
       const res = await doFetch(url, {
         method: 'POST',
@@ -136,7 +148,9 @@ export function createCellWriteNudge(opts: CellWriteNudgeOptions): CellWriteNudg
           authorization: `Bearer ${opts.token}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ paths }),
+        body: JSON.stringify(
+          by ? { paths, by: { channel: by.channel, subject: by.subject } } : { paths }
+        ),
       });
       // The answer is `{ noted }` and deliberately says nothing about what
       // landed (it would be an existence oracle over the checkout). So the ONLY
@@ -149,11 +163,23 @@ export function createCellWriteNudge(opts: CellWriteNudgeOptions): CellWriteNudg
 
   async function drain(): Promise<void> {
     if (stopped || pending.size === 0) return;
-    const batch = [...pending];
+    // One group per door, so the hub can record each path with the door that wrote it.
+    const groups = new Map<string, { by: WriteOrigin | null; paths: string[] }>();
+    for (const [rel, by] of pending) {
+      const key = writeOriginKey(by);
+      const g = groups.get(key);
+      if (g) g.paths.push(rel);
+      else groups.set(key, { by, paths: [rel] });
+    }
     pending.clear();
-    for (let i = 0; i < batch.length; i += MAX_PATHS_PER_NUDGE) {
-      const slice = batch.slice(i, i + MAX_PATHS_PER_NUDGE);
-      const ok = await postOnce(slice);
+    const batches: Array<{ by: WriteOrigin | null; slice: string[] }> = [];
+    for (const { by, paths } of groups.values()) {
+      for (let i = 0; i < paths.length; i += MAX_PATHS_PER_NUDGE) {
+        batches.push({ by, slice: paths.slice(i, i + MAX_PATHS_PER_NUDGE) });
+      }
+    }
+    for (const { by, slice } of batches) {
+      const ok = await postOnce(slice, by);
       if (ok) {
         sent += 1;
         named += slice.length;
@@ -213,7 +239,7 @@ export function createCellWriteNudge(opts: CellWriteNudgeOptions): CellWriteNudg
         muted += 1;
         return;
       }
-      pending.add(rel);
+      pending.set(rel, currentWriteOrigin());
       schedule();
     },
 
