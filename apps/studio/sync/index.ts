@@ -68,6 +68,7 @@ import {
   resolveCanvasBodyRel,
 } from './canvas-path.ts';
 import { type CellPairing, resolveCellPairing, sanitizeForLog } from './cell-pairing.ts';
+import { createCloudAgentMarker } from './cloud-agent-marks.ts';
 import { type CodeConsentControl, createCodeConsentControl } from './code-module-consent.ts';
 import {
   canvasPathFromDoc,
@@ -1466,6 +1467,20 @@ export function createSyncRuntime(
     }
   };
   let saveModeAnnounced = false;
+  // Task 2.9 (S1 A-S4) — which files the cell's agent sessions wrote last, kept in
+  // `_untrusted/cloud-agent.json` for the desktop chat's provenance line. Not under a cell pairing:
+  // nothing there runs a desktop agent against the checkout.
+  const cloudAgentMarker = cellPairing
+    ? null
+    : createCloudAgentMarker({
+        designRoot: ctx.paths.designRoot,
+        hub: linkedHub.url,
+        readHistory: async (q) => {
+          if (!acceptedLink) return { history: [] };
+          return acceptedLink.history(q);
+        },
+        log: console,
+      });
   const acceptedLink: AcceptedLink | null = useSharedDoc
     ? createAcceptedLink({
         hubUrl: linkedHub.url,
@@ -1489,6 +1504,7 @@ export function createSyncRuntime(
           return { canvas, artboards: attributeArtboards(canvas, before, after).artboards };
         },
         onBootstrap: (b) => {
+          cloudAgentMarker?.note(b);
           noteHubFormatSeen(
             formatFromHub(b),
             typeof (b as { epoch?: unknown }).epoch === 'number'

@@ -1023,6 +1023,8 @@ export interface HistoryAction {
     /** The canvas's stable id (S1 Q6); a hub before it may leave it out. */
     entry?: string | null;
     lane: string;
+    /** The effect id the lane head names in the bootstrap (Task 2.9 reads which action made a head). */
+    effect?: string;
     op: string;
     beforePath: string | null;
     afterPath: string | null;
