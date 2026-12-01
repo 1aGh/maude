@@ -21,6 +21,7 @@
 
 import { describe, expect, test } from 'bun:test';
 
+import { runAsCanvasFrame, runAsShell } from '../access/frame.ts';
 import { createCellWriteNudge } from '../sync/cell-write-nudge.ts';
 
 interface Call {
@@ -342,5 +343,73 @@ describe('REACHABILITY — the bug this module was written to close', () => {
     // The hub's constant is the authority; this pins the twin.
     expect(hubJournal).toContain("JOURNAL_REPORT_PATH = '/api/journal/report'");
     expect(sender).toContain('/api/journal/report');
+  });
+});
+
+// Task 2.8 — who wrote it. The hub reads `by` only from the child's own token; the child says which
+// door each path came through, and a write nobody labelled says nothing (the hub's least-trusted read).
+describe('the door of each write rides the nudge as `by`', () => {
+  const byOf = (call: Call | undefined) => (call?.body as { by?: unknown } | undefined)?.by;
+
+  test('paths are grouped by door, one request per group', async () => {
+    const { n, calls } = nudger();
+    runAsShell('ana@x.co', () => n.note('ui/a.tsx'));
+    runAsShell('ana@x.co', () => n.note('ui/a.meta.json'));
+    runAsCanvasFrame('ana@x.co', () => n.note('ui/b.meta.json'));
+    runAsShell('bob@x.co', () => n.note('assets/c.png'));
+    await n.flush();
+
+    expect(calls).toHaveLength(3);
+    const byKey = new Map(calls.map((c) => [JSON.stringify(byOf(c)), pathsOf(c).sort()] as const));
+    expect(byKey.get(JSON.stringify({ channel: 'browser-shell', subject: 'ana@x.co' }))).toEqual([
+      'ui/a.meta.json',
+      'ui/a.tsx',
+    ]);
+    expect(byKey.get(JSON.stringify({ channel: 'canvas-frame', subject: 'ana@x.co' }))).toEqual([
+      'ui/b.meta.json',
+    ]);
+    expect(byKey.get(JSON.stringify({ channel: 'browser-shell', subject: 'bob@x.co' }))).toEqual([
+      'assets/c.png',
+    ]);
+  });
+
+  test('an unlabelled write carries no `by` — the least-trusted channel, never a guessed one', async () => {
+    const { n, calls } = nudger();
+    n.note('ui/plain.tsx');
+    runAsShell('ana@x.co', () => n.note('ui/shell.tsx'));
+    await n.flush();
+
+    const plain = calls.find((c) => pathsOf(c).includes('ui/plain.tsx'));
+    expect(plain && 'by' in plain.body).toBe(false);
+    expect(Object.keys(plain?.body ?? {})).toEqual(['paths']);
+    const shell = calls.find((c) => pathsOf(c).includes('ui/shell.tsx'));
+    expect(byOf(shell)).toEqual({ channel: 'browser-shell', subject: 'ana@x.co' });
+  });
+
+  test('the latest write to a path names its door (a later unlabelled write loses the label)', async () => {
+    const { n, calls } = nudger();
+    runAsShell('ana@x.co', () => n.note('ui/a.tsx'));
+    n.note('ui/a.tsx');
+    await n.flush();
+    expect(calls).toHaveLength(1);
+    expect('by' in (calls[0]?.body ?? {})).toBe(false);
+  });
+
+  test('a group over the route ceiling still splits, each part carrying the same door', async () => {
+    const { n, calls } = nudger();
+    for (let i = 0; i < 70; i++) runAsShell('ana@x.co', () => n.note(`ui/f${i}.tsx`));
+    await n.flush();
+    expect(calls).toHaveLength(2);
+    for (const c of calls) {
+      expect(byOf(c)).toEqual({ channel: 'browser-shell', subject: 'ana@x.co' });
+    }
+  });
+
+  test('`by` names only a channel and a person — no field to state content', async () => {
+    const { n, calls } = nudger();
+    runAsShell('ana@x.co', () => n.note('ui/a.tsx'));
+    await n.flush();
+    expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(['by', 'paths']);
+    expect(Object.keys(byOf(calls[0]) as object).sort()).toEqual(['channel', 'subject']);
   });
 });
