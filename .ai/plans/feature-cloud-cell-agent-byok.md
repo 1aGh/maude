@@ -44,19 +44,19 @@ Nothing changes on the Mac. Maude Desktop keeps running agents locally exactly a
 browser (cell main origin) ──WS /_ws/agent──► cell hub (role check, proxy, audit)
                                                  │  start/stop via cell DO
                                                  ▼
-                                agent sidecar container  (per project, own image, own class)
-                                  env = allow-list only: MAUDE_AGENT_TOKEN, provider key, MAUDE_NO_EGRESS…
+                                agent sidecar container  (one per person-session, own image per provider, apps/agent Worker)
+                                  env = allow-list only: placeholder key, provider name, MAUDE_NO_EGRESS — NO real key, NO token
                                   maude-server --agent  +  acp/bridge.ts  +  claude-agent-acp
                                   works on a scratch checkout, reads/writes ONLY through the cell API
-                                  with a per-subject, editor-role, short-lived, revocable agent token
-                                  egress: provider API host(s) + the cell's own API, nothing else
+                                  the egress gate (apps/agent outbound handler) adds the agent token and the key on the way out
+                                  egress: provider API host(s) (allow-listed method+path, re-serialized body) + the cell API, nothing else
 control plane (cloud.maude.sh) ── account Settings › AI keys ── D1 `ai_keys` (envelope-encrypted)
-                                  └─ hands the key to the sidecar at session start (service binding), never to the cell
+                                  └─ hands the key to the apps/agent egress gate at session start (RPC entrypoint + single-use ticket), never to the cell or the sidecar
 ```
 
 **Transfers from universal ACP (DDR-252) unchanged:**
 - `AgentDescriptor` and the pinned catalog (`acp/agents/catalog.ts`, `descriptor.ts`).
-- `chat-key.ts`: key into `apiKeyEnv` after the shared scrub, with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` for Claude.
+- `chat-key.ts`: desktop only. In the cloud the key never reaches the agent's env (B0); the sidecar gets a placeholder and the egress gate adds the real key.
 - `acp/env.ts` scrub, the bridge permission gate `acp/policy/enforce.ts` + `bridge-gate.ts`, the launch policies `launch-*.ts`, the conformance probe `acp/agents/conformance.ts` (run at image build and at boot, not per session), the transcript model, and the verb tier registry `apps/studio/actions/verbs.ts`.
 
 **Does not transfer (different trust model):**
@@ -79,7 +79,7 @@ control plane (cloud.maude.sh) ── account Settings › AI keys ── D1 `ai
 
 ## Decisions (recommendation first; DDR-253 records them, the B0 spike turns the measured ones into numbers)
 
-1. **Where the agent runs: agent sidecar container per project.** It has its own Cloudflare container class, image `maude-agent`, and an env built by an allow-list in the cell DO. It is never a process in the cell container.
+1. **Where the agent runs: agent sidecar container per person-session** (S1 D-B3: never two people in one container). It runs under a standalone `apps/agent` Worker (B0), image `maude-agent-<provider>`, with an env built by an exact allow-list that holds no real key and no token. It is never a process in the cell container.
    - **Rejected: a sandboxed subprocess in the cell.** There is no sandbox primitive in the image or verified on Cloudflare Containers, it runs as the same uid as the hub, and it would need the cell gates loosened (`assert-containment.sh`'s own warning).
    - **Rejected: a separate stateless service like `maude-render`.** An agent session is stateful (a transcript, a checkout), so a per-project sidecar under the cell DO fits the lifecycle better. B0 compares both, and a standalone Worker app (`apps/agent`, mirroring `apps/render`) is the fallback if a second container class on the cells Worker is not possible.
 2. **Which agent:**
@@ -96,10 +96,10 @@ control plane (cloud.maude.sh) ── account Settings › AI keys ── D1 `ai
    - **Entry.** It is typed **only on the control-plane origin** (`cloud.maude.sh` › Account › AI keys), never on a cell origin, which shares a hostname family with tenant canvas code.
    - **Storage.** D1 table `ai_keys(account_id, provider, ciphertext, iv, dek_wrapped, last4, created_at, rotated_at)`. AES-GCM with a per-row DEK wrapped by a KEK held as a Worker secret of the control plane only. The cells Worker and every container never hold the KEK.
    - **Visibility.** Write-only: the UI shows the provider and `…last4`, never the key. Keys are never logged, framed or returned.
-   - **Delivery.** At session start the cells Worker asks the control plane over a **service binding** (not the public internet) for "key for (account, provider) for session S". The control plane checks that the account is a current Can-edit member of the project, decrypts, and returns the key once. The cells Worker puts it straight into the sidecar's start env, and it **never enters the cell container**.
+   - **Delivery.** At session start the cells Worker asks the control plane over a **service binding** (not the public internet) for "key for (account, provider) for session S". The control plane checks that the account is a current Can-edit member of the project, decrypts, and returns the key once. The `apps/agent` egress gate keeps it in Worker memory and adds it only to outbound provider requests; it **never enters the cell container or the sidecar** (B0 + S1 D-B4).
    - **Rotation.** Replace the key: new sessions use the new key, and live sessions keep the old one until their next start (max session lifetime, see 6). Delete: the key row goes, and live sessions using it are stopped. **KEK rotation:** re-wrap the DEKs, scripted, and a runbook step.
    - **Rejected: SHIPPER's browser-held key** (sent each session, nothing at rest). It is simpler, but the request is a durable Settings key, and a key in cell-origin storage sits near tenant canvas code.
-   - **"Does a browser-typed key ever leave the cell?"** It never *enters* the cell. It goes from the browser to the control plane, then from the control plane to the cells Worker to the sidecar env.
+   - **"Does a browser-typed key ever leave the cell?"** It never *enters* the cell. It goes from the browser to the control plane, then from the control plane to the `apps/agent` egress gate, which adds it to provider requests. The sidecar never holds it.
 4. **Sandboxing inside the sidecar:**
    - **Filesystem.** A scratch checkout of the project, filled from the cell's read API with the agent token, plus a tmp HOME. No R2 credentials, no hub DB, no other project.
    - **Network.** Egress allowed only to the provider host(s) of the session's agent (e.g. `api.anthropic.com`) and to the project's cell API. It is enforced **at the network layer** (Cloudflare Containers outbound control, or an egress proxy in the sidecar plus `enableInternet=false`). **If B0 cannot prove it, stop.** Web fetch/search is off (`MAUDE_NO_EGRESS` semantics, d_68692bbe).
@@ -227,6 +227,17 @@ Execute in order. Each task is a self-contained slice.
 - **Do**: Run `/flow:validate --security` scoped to DDR-253 + this plan + the B0 note (design-only review, `flow:security-auditor` + `flow:ethical-hacker`). It covers threat cases (a)–(h) from Decision 9. Every blocker becomes a task in Part 1 or 2, or a named stop.
 - **Files**: `.ai/reviews/security-cloud-agent-design-<date>.md` (and the graph node).
 - **Validate**: 0 open blockers, or the plan is amended.
+- **Done (2026-12-01).** Reports: `.ai/logs/security-reviews/2026-12-01-s1-cloud-cell-agent-defender.md` (5 blockers, 13 should-fix, 7 notes, draft key-leak runbook) and `…-attacker.md` (2 blockers, 6 should-fix, 4 notes, 4 chains). The plan is amended; every blocker is a task below:
+
+| Finding | Where it lands |
+| --- | --- |
+| D-B1 + A-B1: the gate signs any request, so provider-side tools (web_fetch, web_search, MCP connector, url_context, OpenAI MCP) exfiltrate; a denylist is bypassable | **Task 2.2a**: field allow-list + re-serialized body |
+| D-B2: CONNECT leg with an attacker key, partial header strip, path-built upstream, redirects keeping the key | **Task 2.2a** |
+| D-B3: two people share a sidecar | **Task 2.2**: one container per person-session |
+| D-B4: key/token in the sidecar env in seven places | fixed in this amendment (diagram, Decisions 1 and 3, Tasks 1.3, 2.1, 2.2, DDR §1) |
+| D-B5: handout as a public `/internal/*` path naming any account | **Task 1.3**: RPC entrypoint + single-use ticket |
+| A-B2 (+ D-S11 raised): an editor's canvas code writes as the owner via the frame capability; provenance by author is spoofable | **Task 2.8** |
+| Should-fix D-S1…S13, A-S1…S6 and the notes | appended to the named tasks as "S1 adds" lines; D-S13 is **Task R1** |
 
 ### Part 1: custody and capability (no agent yet)
 
@@ -237,6 +248,7 @@ Execute in order. Each task is a self-contained slice.
 - **Pattern**: `apps/cloud/accounts.mjs` (D1 access), `migrate.mjs` existing steps
 - **Gotcha**: the key never appears in logs, errors, `audit_log` details or test snapshots. Add a test that greps captured console output for the plaintext. A missing KEK is a refusal, not a plaintext fallback.
 - **Validate**: `node --test apps/cloud/ai-keys.test.mjs` (fail-first: a test that reads the row and asserts it is not the plaintext goes red against a stub that stores plaintext)
+- **S1 adds**: bind each ciphertext to account + provider + key version as AES-GCM AAD (D-S5); the KEK-leak runbook step (R1); the canary-grep test also covers 401 bodies (D-S7); the deploy token's reach to the KEK is documented (D-N6).
 
 #### Task 1.2: ADD the Account › AI keys page
 
@@ -244,13 +256,15 @@ Execute in order. Each task is a self-contained slice.
 - **Files**: `apps/cloud/account-pages.mjs`, `apps/cloud/account-pages.test.mjs`
 - **Pattern**: the `emails` door
 - **Validate**: `node --test apps/cloud/account-pages.test.mjs`
+- **S1 adds**: re-auth before add or replace and an email on every key change (D-S6); disclose that teammates' content reaches the person's provider account (D-N7).
 
 #### Task 1.3: CREATE the service-binding key handout
 
-- **Do**: An internal control-plane endpoint, reachable only over the cells Worker's service binding (no public route). It takes `{account, project, provider, sessionId}`, checks that the account is a current Can-edit member of the project (`membership.mjs` / `grants.mjs`), and returns the decrypted key once. It is audited and rate-limited per account. The agent Worker's egress gate receives it and adds it only to outbound provider requests; it never enters the sidecar env (B0 amendment, DDR-253 §1).
+- **Do**: An internal control-plane endpoint, reachable only over the cells Worker's service binding (no public route). It is a named Worker RPC entrypoint bound ONLY to `apps/agent`, never a URL path (S1 D-B5). It takes a single-use session ticket the control plane issued when the person started the session (never a bare account id), checks that the account is a current Can-edit member of the project (`membership.mjs` / `grants.mjs`), and returns the decrypted key once. It is audited and rate-limited per account. The agent Worker's egress gate receives it and adds it only to outbound provider requests; it never enters the sidecar env (B0 amendment, DDR-253 §1).
 - **Files**: `apps/cloud/ai-keys.mjs`, `apps/cloud/edge.mjs` (binding wiring), `apps/cells/wrangler.toml` (service binding), tests
 - **Gotcha**: a public request to the path must 404 (test it). Owner-run deploy config for the binding lives in `1aGh/maude-deploy`, so write the wrangler.toml change here and leave the deploy to the owner.
 - **Validate**: `node --test apps/cloud/*.test.mjs apps/cells/*.test.mjs`
+- **S1 adds**: the gate re-checks key status no older than 60 s, or the control plane pushes a kill; DDR and plan agree that a replaced key stops live sessions (D-S4); the `SameSite=Lax` cookie cannot start a session from another tenant's canvas — session start requires a top-level, CSRF-checked request (A-S5).
 
 #### Task 1.4: CREATE the agent token (per subject, editor, short-lived, revocable)
 
@@ -262,16 +276,18 @@ Execute in order. Each task is a self-contained slice.
 - **Pattern**: `apps/hub/src/render-token.mjs`, `role-matrix.mjs` `decide()`
 - **Risk**: auth
 - **Validate**: `pnpm --filter @maude/hub test` (fail-first: a revoked `sid` still writing must go red against a non-revoking stub; a member downgraded to viewer must be refused on the next write)
+- **S1 adds**: capped at member, route allow-list, re-check role on reads too, its own derived signing key, revocations persisted across cell restart (D-S1); destructive writes require a nonce the person's browser confirmed, signed over the cell's own description of the action, not the agent's text (D-S2, A-S6).
 
 ### Part 2: sidecar + Claude chat in the browser (behind `agentsEnabled`)
 
 #### Task 2.1: CREATE the sidecar image and its containment gate
 
-- **Do**: `infra/agent/Dockerfile`: a node/bun base, compiled `maude-server`, `maude` CLI, bundled `design` plugin, and the pinned `claude-agent-acp` + linux SDK, installed **frozen** from a committed lockfile (the hub rule: never re-resolve in a Dockerfile). `entrypoint.sh` asserts the env allow-list (refuse to boot on any other variable matching `*SECRET*|*TOKEN*|MAUDE_S3_*` except `MAUDE_AGENT_TOKEN`). `assert-agent-containment.sh`: no browser, no `cloudflared`. `scripts/check-agent-image.sh` is the pair gate (Decision table). Add `.github/workflows/agent-image.yml` to build and publish `ghcr.io/1agh/maude-agent:vX.Y.Z` on `v*.*.*` tags only.
+- **Do**: `infra/agent/Dockerfile`: a node/bun base, compiled `maude-server`, `maude` CLI, bundled `design` plugin, and the pinned `claude-agent-acp` + linux SDK, installed **frozen** from a committed lockfile (the hub rule: never re-resolve in a Dockerfile). `entrypoint.sh` asserts the env allow-list (refuse to boot on any variable outside the exact allow-list set, and on any `*SECRET*|*TOKEN*|*KEY*|MAUDE_S3_*` other than the placeholder key; the env carries no token at all (S1 D-B4). `assert-agent-containment.sh`: no browser, no `cloudflared`. `scripts/check-agent-image.sh` is the pair gate (Decision table). Add `.github/workflows/agent-image.yml` to build and publish `ghcr.io/1agh/maude-agent:vX.Y.Z` on `v*.*.*` tags only.
 - **Files**: `infra/agent/*`, `scripts/check-agent-image.sh`, `.github/workflows/agent-image.yml`, `scripts/test/workflow-invariants.test.mjs` (assert the new workflow reads no fleet token)
 - **Pattern**: `infra/cell/*`, `render-image.yml`, `apps/hub/Dockerfile` frozen install
 - **Gotcha**: **do not touch** `CLOUD_ELIMINATED`, `CLOUD_FORBIDDEN_STRINGS`, `check-cloud-binary.sh` or `infra/cell/assert-containment.sh`. If a step seems to need it, the design has drifted: stop (d_2c8ff902's rule). Version lockstep: if the image tag joins the release, extend `bump-version.sh` + `check-version-parity.sh` in the same change.
 - **Validate**: `scripts/check-agent-image.sh` and `scripts/check-cloud-binary.sh` (the latter unchanged and green)
+- **S1 adds**: base image pinned by digest, install scripts off where possible, the conformance probe (which also emits the gate's field allow-list) in a job with no secrets, signed images deployed by digest, no auto-merge of CLI bumps, vendor auto-update and telemetry off (D-S10); agent runtime config, hooks and plugin text on a read-only path the agent's shell cannot rewrite (A-S1).
 
 #### Task 2.2: ADD the agent container class and its start path in the cell DO
 
@@ -280,6 +296,14 @@ Execute in order. Each task is a self-contained slice.
 - **Pattern**: `apps/cells/cell-config.mjs` env build
 - **Risk**: secrets
 - **Validate**: `node --test apps/cells/*.test.mjs`
+- **S1 adds**: one container per person-session, the DO id includes the session id and its disk is never reused (D-B3, A-N2); `enableInternet:false` set explicitly with a test, only the session's own internal hosts registered (D-S8); F2 stays a hard stop.
+
+#### Task 2.2a: CREATE the egress gate module (B0 F3; S1 D-B1, D-B2, A-B1, D-S3, D-S7)
+
+- **Do**: `apps/agent/egress-gate.mjs`, a pure module the `apps/agent` outbound handler calls. Per provider: a fixed upstream origin (never built from the request), an exact method + path allow-list, and a JSON **field allow-list** — parse, keep only allowed fields, re-serialize; refuse gzip/compressed bodies, duplicate or escaped keys, unknown `tools[].type`, server-side tool types (Anthropic `web_fetch`/`web_search`/`mcp_servers`, OpenAI `mcp`/hosted tools, Gemini `url_context`/`google_search`), and beta headers outside a pinned list; force OpenAI `store:false`. Delete every credential header and query param (`x-api-key`, `Authorization`, `x-goog-api-key`, `?key=`) before adding the person's key; send Gemini's key as a header. `redirect:'manual'`; no CONNECT. Cell-bound requests: the project comes from the container's identity, paths are allow-listed, the agent token is added here. Never log headers or bodies; rewrite provider 401 bodies. The allowed field set per pinned agent version comes from the conformance probe (Task 2.1).
+- **Files**: `apps/agent/egress-gate.mjs` (+ test), `apps/agent/provider-allowlists.mjs`
+- **Risk**: secrets, exfiltration
+- **Validate**: `node --test apps/agent/*.test.mjs` with red cases for every bypass above (duplicate keys, `\u0074ype`, gzip, `//evil.example` path, redirect, attacker `x-api-key`, CONNECT) and a canary-grep test that the key never appears in captured logs.
 
 #### Task 2.3: CREATE `maude-server --agent` mode
 
@@ -288,6 +312,7 @@ Execute in order. Each task is a self-contained slice.
 - **Pattern**: `home/main.ts` hand-off before `createContext()`, `acp/bridge.ts`
 - **Gotcha**: paths via `paths.ts` (DDR-045). Run the studio suite only through `scripts/v2-test-lane.sh -- …`, alone on the machine.
 - **Validate**: `scripts/v2-test-lane.sh -- bun test ./test/agent-mode.test.ts`
+- **S1 adds**: the in-sidecar server takes relay traffic only on an authenticated channel the agent's shell cannot reach on loopback (A-S2); transcripts for resume are stored per person-session and never readable by other members' agents (A-N3).
 
 #### Task 2.4: CREATE the cell relay `/_api/agent/*` + `/_ws/agent`
 
@@ -295,24 +320,45 @@ Execute in order. Each task is a self-contained slice.
 - **Files**: `apps/studio/routes/agent-relay.ts`, `apps/studio/routes/index.ts`, `apps/hub/src/studio-manifest.mjs`, `apps/studio/workspace-mode.ts`, tests (`test/canvas-origin-parity.test.ts` must stay green and must NOT list them)
 - **Risk**: auth
 - **Validate**: `scripts/v2-test-lane.sh -- bun test ./test/agent-relay.test.ts ./test/canvas-origin-parity.test.ts ./test/workspace-containment.test.ts`
+- **S1 adds**: `/_ws/agent` attaches only to the caller's own session and re-checks the role per frame (D-S9); a cell-side origin check that is not skipped in cells, with a test that runs in cell mode (A-S5); the bulk read route for the checkout (F5) applies the same file filter (D-N4).
 
 #### Task 2.5: UPDATE the browser chat panel for a cell
 
 - **Do**: In a cell (not `d.native`), `ai.chat` opens the panel when `/_api/agent/status` says `{enabled, hasKey, canSummon}`. Otherwise it shows the empty states from Design Decisions 2 and 3. Rewrite the old toast in `menu-runner.js` and `advanced-handlers.js` to the new states. Add edit attribution "<name>'s AI" in history. Testids: `cloud-chat-*`, listed in `client/TESTIDS.md` + `testids.json`. Rebuild the committed bundle release-minified (`MAUDE_SKIP_RUNTIME_BUILD=1 bun run build.ts --release`) and run `check-client-boots-source` (app.jsx rule).
 - **Files**: `apps/studio/client/v2/ai/cloud-chat/*`, `client/v2/shell/menu-runner.js`, `client/v2/ai/advanced-handlers.js`, `apps/studio/actions/agents.ts`, `client/TESTIDS.md`, `testids.json`, `dist/client.bundle.js`, `dist/styles.css`
 - **Validate**: `scripts/v2-test-lane.sh -- bun test ./test/<chat tests>`, then a live render smoke against a local cell
+- **S1 adds**: chat markdown stays image-free and links http(s) only with a click (A-N4, verified); the panel cannot be driven by canvas code (D-N3).
 
 #### Task 2.6: ADD ceilings, kill switch, telemetry
 
 - **Do**: Implement Decision 6: the per-turn wall clock, idle stop, max lifetime, the hidden per-person fair-use cap (about 200 sidecar-hours a month, a counter plus a soft stop and an owner alert, never shown as a quota in the UI), a per-account usage view for the owner, and `agentsEnabled` global + per-account in the control plane. Counts only go to the existing cell `/health` → Analytics Engine channel.
 - **Files**: `apps/cells/cell-do.mjs`, `apps/cloud/fleet.mjs` / `analytics.mjs`, tests
 - **Validate**: `node --test apps/cells/*.test.mjs apps/cloud/*.test.mjs`
+- **S1 adds**: a per-session token ceiling and request rate limit at the gate, an hour counter per person across projects (D-S12); repeated session starts with a bad key are rate-limited (A-N1); the idle stop counts only the person's own prompts (A-S2).
 
 #### Task 2.7: ADD Codex and Gemini to the sidecar (Phase 1, owner's decision)
 
 - **Do**: One descriptor each (already in `catalog.ts`). Install `codex-acp` + `@openai/codex` and the Gemini CLI frozen into the image as separate layers, and run the conformance probe at image build. Add the provider choice in the browser panel limited to providers with a saved key, and add their egress host per session.
 - **Files**: `infra/agent/Dockerfile`, lockfile, `apps/studio/agent-mode.ts`, `scripts/check-agent-image.sh`
 - **Validate**: `scripts/check-agent-image.sh`; conformance green per agent
+
+#### Task 2.8: ADD provenance by channel and per-session read records (S1 A-B2, D-S11, A-S3)
+
+- **Do**: The cell tags every write with the **channel** that made it (desktop sync, browser canvas frame, agent session, hub API), not only the subject, and the agent's context marks content by channel. A canvas frame's capability can no longer write as another subject (bind `fc` writes to the frame's opener and refuse cross-subject writes). The cell records which files each agent session read. Instruction files (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `.codex/`, `.gemini/`) written by another member are not loaded as instructions by a cloud session without the person's confirmation. Name the cross-canvas copy risk in DDR-253 § Residual risk; the cell refuses an agent write that copies content from a canvas outside the person's grant unless confirmed.
+- **Files**: `apps/hub/src/*` (write audit), `apps/studio/access/*`, `apps/studio/acp/agent-mode/*`, DDR-253
+- **Risk**: prompt injection, confused deputy
+- **Validate**: a test where editor A's canvas tries to write as owner B → refused; an instruction file planted by A is not loaded by B's session.
+
+#### Task 2.9: NAME the desktop hop of the trifecta (S1 A-S4)
+
+- **Do**: Cloud agent writes sync to members' Macs, where desktop agents may have web on. Mark files last written by a cloud agent session in the file plane; the desktop chat treats them as untrusted content (provenance line in the prompt) and DDR-253 names the residual risk.
+- **Files**: `apps/studio/sync/*`, `apps/studio/acp/*`, DDR-253
+- **Validate**: a desktop session that reads a cloud-agent-written file shows the provenance line.
+
+#### Task R1: LAND the key-leak runbook (S1 D-S13)
+
+- **Do**: Move the draft runbook from the defender report into `.ai/runbooks/cloud-agent-key-leak.md`: revoke = delete row + stop sessions + kill switch; KEK leak = rotate and re-wrap, notify; deploy-token blast radius (D-N6).
+- **Validate**: S2 walks it once on the throwaway app.
 
 ### Part 3: render-backed verbs (after Part 2 soaks)
 
@@ -349,7 +395,7 @@ Web-only feature (browser studio). Native iOS/Android are not applicable and are
 
 - [x] Task 0 signed by the owner; provider terms quoted in DDR-253 (f62cb9b8f)
 - [ ] B0 note with numbers and GO on every stop condition (local half GO 2026-12-01; Cloudflare half F2 owed)
-- [ ] S1 and S2: 0 open blockers
+- [ ] S1 and S2: 0 open blockers (S1 2026-12-01: 7 blockers, all turned into tasks 1.3, 2.2, 2.2a, 2.8 or fixed in the plan text)
 - [ ] The cell binary, `CLOUD_ELIMINATED`, `CLOUD_FORBIDDEN_STRINGS`, the REFUSED `/_api/acp/*` + `/_api/agents` entries and the browser-free cell guards are byte-identical to v2.3.0
 - [ ] The sidecar env is the allow-list only, proven by a test and a deployed env dump
 - [ ] Egress allow-list proven red/green on a deployed sidecar

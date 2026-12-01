@@ -38,7 +38,7 @@ BYOK changes none of this.
 
 Each project gets an **agent sidecar container**: its own image (`maude-agent`), its own container class, and a lifecycle owned by the project's cell Durable Object. Its environment is built from an **allow-list**:
 
-- an agent token;
+- no agent token (the egress gate adds it on the way out, S1 2026-12-01);
 - the cell API URL;
 - the provider name;
 - a placeholder provider key (never the real one, see the B0 amendment below);
