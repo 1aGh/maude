@@ -1,0 +1,9 @@
+{
+  "name": "maude-agent-gemini",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned agent packages of the Maude agent sidecar image (gemini). Exact versions only; the committed package-lock.json is what the image installs (npm ci --ignore-scripts). A bump is a reviewed change, see infra/agent/Dockerfile.",
+  "dependencies": {
+    "@google/gemini-cli": "0.66.0"
+  }
+}

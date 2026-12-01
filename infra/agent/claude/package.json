@@ -1,0 +1,9 @@
+{
+  "name": "maude-agent-claude",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned agent packages of the Maude agent sidecar image (claude). Exact versions only; the committed package-lock.json is what the image installs (npm ci --ignore-scripts). A bump is a reviewed change, see infra/agent/Dockerfile.",
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.57.0"
+  }
+}

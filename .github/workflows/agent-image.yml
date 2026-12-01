@@ -1,0 +1,147 @@
+name: Publish agent images
+
+# maude-agent-<provider> → ghcr.io/1agh/maude-agent-<provider>:<tag> (DDR-253, Task 2.1), on every
+# stable release tag. One image per provider (claude, codex, gemini): the Claude path never pays for
+# Codex's 467 MB or Gemini's 105 MB (B0).
+#
+# TWO JOBS, AND THE SPLIT IS THE POINT.
+#   gate      builds the image, runs scripts/check-agent-image.sh against it and saves it. It has
+#             `contents: read` and nothing else: no packages scope, no id-token, no secret. The
+#             conformance probe and every refusal case run here, so a poisoned dependency in the
+#             image runs in a job with nothing to steal (S1 D-S10).
+#   publish   loads the SAME saved image, pushes it and attests it. It builds nothing and runs no
+#             image code, and it needs the gate to be green. ONE build, one set of bytes — never two
+#             builds under one version (the bundle-identity hazard render-image.yml documents).
+#
+# No Cloudflare secret is read anywhere in this file — scripts/test/workflow-invariants.test.mjs
+# asserts that of every public workflow. The deploy of the sidecar belongs to the private
+# 1aGh/maude-deploy, by digest, as for the render image.
+#
+# WHAT THIS FILE DELIBERATELY DOES NOT DO YET. render-image.yml reads the image tag out of
+# apps/render/wrangler.toml and refuses a release whose declared tag differs. There is no
+# agent wrangler.toml until Task 2.2, so there is nothing to read and no tag joins the version
+# lockstep (bump-version.sh / check-version-parity.sh) yet. Task 2.2 adds both together: the
+# `image =` line, its bump + parity check, and the "declared image must BE the release" step here.
+#
+# The image runs the compiled agent entry (apps/studio/agent-main.ts, Task 2.3), built inside the image
+# from the committed bun.lock. The gate job refuses the image if that binary carries the cell's secret
+# vocabulary.
+
+on:
+  push:
+    # Stable releases only (V2-2.0): `v*.*.*` alone also matches `v2.0.0-rc.1`; the negation keeps
+    # every prerelease away from the registry. scripts/test/release-channel.test.mjs holds the split.
+    tags: ['v*.*.*', '!v*.*.*-*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-image
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Build + gate (${{ matrix.provider }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [claude, codex, gemini]
+    steps:
+      - name: A prerelease tag never publishes an agent image
+        # The tag filter above already excludes prereleases; this is the same rule read at the step,
+        # so widening the filter later cannot quietly publish rc code under a release tag.
+        if: github.ref_type == 'tag' && contains(github.ref_name, '-')
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          echo "::error::$REF is a prerelease tag — the agent images are a stable release only"
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          # The gate job runs image code. It keeps no credential on disk.
+          persist-credentials: false
+
+      - name: The entrypoint allow-list and the containment assertion, as test cases
+        run: node --test scripts/test/agent-entrypoint.test.mjs
+
+      - name: Build the image and run the containment gate
+        # Builds infra/agent/Dockerfile (frozen lockfile, digest-pinned bases, the compiled server),
+        # then RUNS the image with no network: containment assertion, uid, env allow-list and its
+        # refusals, read-only config, ACP `initialize`, size ceiling. A stub-server image fails the
+        # next step, so it cannot be published.
+        run: scripts/check-agent-image.sh --provider "${{ matrix.provider }}"
+
+      - name: Only a real server may be published
+        run: |
+          SRC=$(docker image inspect "maude-agent-${{ matrix.provider }}:check" --format '{{ index .Config.Labels "maude.agent.server-source" }}')
+          [ "$SRC" = "build" ] || { echo "::error::the image's server source is '$SRC', not 'build'"; exit 1; }
+
+      - name: Save the image for the publish job
+        run: |
+          docker save "maude-agent-${{ matrix.provider }}:check" | gzip -1 > "agent-${{ matrix.provider }}.tar.gz"
+          ls -l "agent-${{ matrix.provider }}.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-image-${{ matrix.provider }}
+          path: agent-${{ matrix.provider }}.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    name: Publish (${{ matrix.provider }})
+    needs: gate
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      # The provenance attestation is signed with the job's OIDC identity.
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [claude, codex, gemini]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-image-${{ matrix.provider }}
+
+      - name: Load the gated image
+        run: |
+          gunzip -c "agent-${{ matrix.provider }}.tar.gz" | docker load
+          docker image inspect "maude-agent-${{ matrix.provider }}:check" --format '{{.Id}}'
+
+      - name: Log in to ghcr
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the image the gate checked
+        id: push
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          REF="ghcr.io/1agh/maude-agent-${{ matrix.provider }}:${TAG}"
+          docker tag "maude-agent-${{ matrix.provider }}:check" "$REF"
+          docker push "$REF"
+          DIGEST=$(docker image inspect "$REF" --format '{{ index .RepoDigests 0 }}' | sed 's/.*@//')
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "### maude-agent-${{ matrix.provider }} ${TAG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deploy by digest, never by tag: \`ghcr.io/1agh/maude-agent-${{ matrix.provider }}@${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest the build provenance (signed, by digest)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/1agh/maude-agent-${{ matrix.provider }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
