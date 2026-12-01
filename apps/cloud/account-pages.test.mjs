@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 
 import {
   ACCOUNT_EXPORT_LIMIT,
@@ -204,6 +204,7 @@ describe('every account page: a session, no-store, no script', () => {
     '/account/people',
     '/account/billing',
     '/account/macs',
+    '/account/ai-keys',
     '/account/download',
     '/account/delete',
   ];
@@ -274,6 +275,7 @@ describe('every account page: a session, no-store, no script', () => {
       '/account/macs',
       '/account/notifications',
       '/account/emails',
+      '/account/ai-keys',
       '/account/download',
       '/account/delete',
     ]) {
@@ -688,6 +690,348 @@ describe('Delete the account', () => {
     });
     const again = await signUp(env, sqlite, 'jonas@example.com', 'Jonas again');
     assert.notEqual(again.id, jonas.id);
+  });
+});
+
+// ------------------------------------------------------------------ AI keys
+
+describe('AI keys', () => {
+  const CANARY = 'sk-ant-api03-TESTCANARY0123456789abcdefghijklmnopqrstuvwxyz-ZZ9Q';
+  const CANARY2 = 'sk-ant-api03-TESTCANARYTWO9876543210zyxwvutsrqponmlkjihgfedcba-QQ7R';
+  const KEK = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+  const PATH = '/account/ai-keys';
+
+  let mails;
+  let prevFetch;
+  beforeEach(() => {
+    mails = [];
+    prevFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init = {}) => {
+      if (String(input?.url ?? input).includes('api.resend.com')) {
+        mails.push(JSON.parse(init.body));
+        return Response.json({ id: 'em_1' });
+      }
+      return prevFetch(input, init);
+    };
+  });
+  afterEach(() => {
+    globalThis.fetch = prevFetch;
+  });
+
+  /** A world with the KEK and a mail provider configured. */
+  async function keyed() {
+    const w = await world();
+    w.env.AI_KEYS_KEK = KEK;
+    w.env.RESEND_API_KEY = 're_test_fake';
+    return w;
+  }
+
+  const saveFields = async (session, key, extra = {}) => ({
+    csrf: await csrfOf(session),
+    do: 'save',
+    provider: 'anthropic',
+    key,
+    ...extra,
+  });
+  const staleSignIn = (sqlite, session) =>
+    sqlite
+      .prepare('UPDATE sessions SET created_at = ? WHERE id = ?')
+      .run(Date.now() - 11 * 60_000, sessionHash.get(session));
+  // sha256Hex is async; the tests resolve it once per session.
+  const sessionHash = new Map();
+  const remember = async (...sessions) => {
+    for (const s of sessions) sessionHash.set(s, await sha256Hex(s));
+  };
+
+  const keyRows = (sqlite) => sqlite.prepare('SELECT * FROM ai_keys').all();
+  const auditRows = (sqlite) =>
+    sqlite.prepare("SELECT * FROM audit_log WHERE action LIKE 'ai-key.%' ORDER BY rowid").all();
+
+  test('the page: write-only fields, no key anywhere, the disclosure and the Settings crumb', async () => {
+    const { env, ana } = await keyed();
+    const html = await (await get(env, PATH, ana.session)).text();
+    assert.match(html, /<h1[^>]*>AI keys/);
+    assert.match(html, /No key saved\./);
+    assert.match(html, /<input type="password"[^>]*name="key"[^>]*autocomplete="off"/);
+    assert.match(html, /name="csrf" value="[0-9a-f]{32}"/);
+    assert.match(html, /Your provider bills you directly\./);
+    assert.match(html, /files and comments your teammates made/);
+    assert.match(html, /class="ma-crumb"><a href="\/account">Settings<\/a>/);
+    assert.doesNotMatch(html, /name="key"[^>]*value=/);
+  });
+
+  test('Settings offers the AI keys card only where the Worker can hold a key', async () => {
+    const { env, ana } = await keyed();
+    const card =
+      /class="ma-set-h">(?:<svg[\s\S]*?<\/svg>)?AI keys[\s\S]*?href="\/account\/ai-keys"/;
+    assert.match(await (await get(env, '/account', ana.session)).text(), card);
+    env.AI_KEYS_KEK = undefined;
+    assert.doesNotMatch(await (await get(env, '/account', ana.session)).text(), /AI keys/);
+  });
+
+  test('add: stored encrypted, audited with provider + last four, e-mailed, then shown as …last4 only', async () => {
+    const { env, ana, sqlite } = await keyed();
+    const res = await post(env, PATH, ana.session, await saveFields(ana.session, CANARY));
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), `${PATH}?done=added`);
+    assert.ok(!(await res.text()).includes(CANARY));
+
+    const [row] = keyRows(sqlite);
+    assert.equal(row.account_id, ana.id);
+    assert.equal(row.provider, 'anthropic');
+    assert.equal(row.last4, 'ZZ9Q');
+    assert.ok(!JSON.stringify(row).includes('TESTCANARY'), 'the row holds no plaintext');
+
+    const [log] = auditRows(sqlite);
+    assert.equal(log.action, 'ai-key.added');
+    assert.equal(log.account_id, ana.id);
+    assert.equal(log.actor, 'customer:ana@example.com');
+    assert.deepEqual(JSON.parse(log.detail), { provider: 'anthropic', last4: 'ZZ9Q' });
+
+    assert.equal(mails.length, 1);
+    assert.deepEqual(mails[0].to, ['ana@example.com']);
+    assert.match(mails[0].subject, /Anthropic key was added to your Maude account/);
+    assert.match(mails[0].text, /…ZZ9Q/);
+    assert.ok(!JSON.stringify(mails).includes('TESTCANARY'));
+
+    const page = await (await get(env, `${PATH}?done=added`, ana.session)).text();
+    assert.match(page, /Key added\./);
+    assert.match(page, /Key ending …ZZ9Q/);
+    assert.match(page, /Replace key/);
+    assert.match(page, /Remove key/);
+    assert.ok(!page.includes('TESTCANARY') && !page.includes(CANARY.slice(0, -4)));
+  });
+
+  test('replace: one row, a second audit row, a second e-mail', async () => {
+    const { env, ana, sqlite } = await keyed();
+    await post(env, PATH, ana.session, await saveFields(ana.session, CANARY));
+    const res = await post(env, PATH, ana.session, await saveFields(ana.session, CANARY2));
+    assert.equal(res.headers.get('location'), `${PATH}?done=replaced`);
+    assert.equal(keyRows(sqlite).length, 1);
+    assert.equal(keyRows(sqlite)[0].last4, 'QQ7R');
+    assert.deepEqual(
+      auditRows(sqlite).map((r) => r.action),
+      ['ai-key.added', 'ai-key.replaced']
+    );
+    assert.match(mails[1].subject, /replaced on your Maude account/);
+    assert.match(mails[1].text, /…QQ7R/);
+  });
+
+  test('remove: the row goes, it is audited and e-mailed, and it needs no recent sign-in', async () => {
+    const { env, ana, sqlite } = await keyed();
+    await post(env, PATH, ana.session, await saveFields(ana.session, CANARY));
+    await remember(ana.session);
+    staleSignIn(sqlite, ana.session);
+    const res = await post(env, PATH, ana.session, {
+      csrf: await csrfOf(ana.session),
+      do: 'remove',
+      provider: 'anthropic',
+    });
+    assert.equal(res.headers.get('location'), `${PATH}?done=removed`);
+    assert.equal(keyRows(sqlite).length, 0);
+    assert.equal(auditRows(sqlite).at(-1).action, 'ai-key.removed');
+    assert.deepEqual(JSON.parse(auditRows(sqlite).at(-1).detail), {
+      provider: 'anthropic',
+      last4: 'ZZ9Q',
+    });
+    assert.match(mails.at(-1).subject, /removed from your Maude account/);
+    const again = await post(env, PATH, ana.session, {
+      csrf: await csrfOf(ana.session),
+      do: 'remove',
+      provider: 'anthropic',
+    });
+    assert.equal(again.status, 404);
+  });
+
+  test('CSRF missing or wrong, or another origin: 403 and nothing changes', async () => {
+    const { env, ana, sqlite } = await keyed();
+    const fields = await saveFields(ana.session, CANARY);
+    const noCsrf = await post(env, PATH, ana.session, { ...fields, csrf: '' });
+    assert.equal(noCsrf.status, 403);
+    const wrong = await post(env, PATH, ana.session, { ...fields, csrf: 'f'.repeat(32) });
+    assert.equal(wrong.status, 403);
+    const elsewhere = await post(env, PATH, ana.session, fields, {
+      origin: 'https://studio-site.cloud.maude.sh',
+    });
+    assert.equal(elsewhere.status, 403);
+    // Another person's CSRF value does not work on this session.
+    const theirs = await post(env, PATH, ana.session, {
+      ...fields,
+      csrf: await csrfOf(`${ana.session}-someone-else`),
+    });
+    assert.equal(theirs.status, 403);
+    for (const res of [noCsrf, wrong, elsewhere, theirs]) {
+      assert.ok(!(await res.text()).includes('TESTCANARY'));
+    }
+    assert.equal(keyRows(sqlite).length, 0);
+    assert.equal(auditRows(sqlite).length, 0);
+    assert.equal(mails.length, 0);
+  });
+
+  test('no recent sign-in: Add and Replace are refused with a way back, and nothing is stored', async () => {
+    const { env, ana, sqlite } = await keyed();
+    await remember(ana.session);
+    staleSignIn(sqlite, ana.session);
+
+    const page = await (await get(env, PATH, ana.session)).text();
+    assert.match(page, /sign in again first/);
+    assert.match(page, /href="\/login\?next=%2Faccount%2Fai-keys"/);
+    assert.doesNotMatch(page, /name="key"/, 'no key field without a recent sign-in');
+
+    const res = await post(env, PATH, ana.session, await saveFields(ana.session, CANARY));
+    assert.equal(res.status, 403);
+    const body = await res.text();
+    assert.match(body, /sign in again first/);
+    assert.ok(!body.includes('TESTCANARY'));
+    assert.equal(keyRows(sqlite).length, 0);
+    assert.equal(auditRows(sqlite).length, 0);
+    assert.equal(mails.length, 0);
+
+    // Replace is the same door: a key saved earlier, then a stale sign-in.
+    sqlite
+      .prepare('UPDATE sessions SET created_at = ? WHERE id = ?')
+      .run(Date.now(), sessionHash.get(ana.session));
+    await post(env, PATH, ana.session, await saveFields(ana.session, CANARY));
+    staleSignIn(sqlite, ana.session);
+    const replace = await post(env, PATH, ana.session, await saveFields(ana.session, CANARY2));
+    assert.equal(replace.status, 403);
+    assert.equal(keyRows(sqlite)[0].last4, 'ZZ9Q', 'the old key is untouched');
+  });
+
+  test('signing in again opens the window', async () => {
+    const { env, ana, sqlite } = await keyed();
+    await remember(ana.session);
+    staleSignIn(sqlite, ana.session);
+    const login = await worker.fetch(
+      new Request('https://cloud.test/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: form({ email: 'ana@example.com', password: PASSWORD }),
+      }),
+      env
+    );
+    const fresh = /maude_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1];
+    assert.ok(fresh, 'a new sign-in');
+    const res = await post(env, PATH, fresh, await saveFields(fresh, CANARY));
+    assert.equal(res.status, 303);
+    assert.equal(keyRows(sqlite).length, 1);
+  });
+
+  test('a bad shape or provider: 400, a fixed sentence, the field comes back empty, nothing stored', async () => {
+    const { env, ana, sqlite } = await keyed();
+    for (const fields of [
+      await saveFields(ana.session, `${CANARY} extra words`),
+      await saveFields(ana.session, 'sk-ant-short'),
+      await saveFields(ana.session, 'AIzaTESTFAKE0123456789abcdefghijklmnopq'),
+      await saveFields(ana.session, CANARY, { provider: 'openai' }),
+      await saveFields(ana.session, CANARY, { provider: 'mistral' }),
+      await saveFields(ana.session, CANARY, { do: 'frobnicate' }),
+    ]) {
+      const res = await post(env, PATH, ana.session, fields);
+      assert.equal(res.status, 400, JSON.stringify({ ...fields, key: '…' }));
+      const body = await res.text();
+      assert.match(body, /class="error"/);
+      assert.ok(!body.includes('TESTCANARY') && !body.includes('sk-ant-short'));
+    }
+    assert.equal(keyRows(sqlite).length, 0);
+    assert.equal(auditRows(sqlite).length, 0);
+    assert.equal(mails.length, 0);
+  });
+
+  test('no KEK on this Worker: the page says so, a save is a 503, and nothing is stored in the clear', async () => {
+    const { env, ana, sqlite } = await keyed();
+    env.AI_KEYS_KEK = undefined;
+    const page = await (await get(env, PATH, ana.session)).text();
+    assert.match(page, /AI keys are not available right now/);
+    assert.doesNotMatch(page, /name="key"/);
+    const res = await post(env, PATH, ana.session, await saveFields(ana.session, CANARY));
+    assert.equal(res.status, 503);
+    assert.ok(!(await res.text()).includes('TESTCANARY'));
+    assert.equal(keyRows(sqlite).length, 0);
+    assert.deepEqual(
+      sqlite.prepare('SELECT * FROM audit_log WHERE action LIKE ?').all('ai-key.%'),
+      []
+    );
+  });
+
+  test('a key is the account’s own: another account sees nothing of it and cannot remove it', async () => {
+    const { env, ana, tereza, sqlite } = await keyed();
+    await post(env, PATH, ana.session, await saveFields(ana.session, CANARY));
+    const theirPage = await (await get(env, PATH, tereza.session)).text();
+    assert.match(theirPage, /No key saved\./);
+    assert.ok(!theirPage.includes('ZZ9Q'));
+    const res = await post(env, PATH, tereza.session, {
+      csrf: await csrfOf(tereza.session),
+      do: 'remove',
+      provider: 'anthropic',
+    });
+    assert.equal(res.status, 404);
+    assert.equal(keyRows(sqlite).length, 1);
+    assert.equal(keyRows(sqlite)[0].account_id, ana.id);
+  });
+
+  test('canary sweep: console, every response, audit rows and mail carry no part of any key', async () => {
+    const { env, ana, sqlite } = await keyed();
+    const lines = [];
+    const saved = {};
+    for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
+      saved[level] = console[level];
+      console[level] = (...a) => lines.push(a.map(String).join(' '));
+    }
+    const seen = [];
+    try {
+      const run = async (res) => {
+        seen.push(JSON.stringify([...res.headers]), await res.text());
+        return res;
+      };
+      await run(await post(env, PATH, ana.session, await saveFields(ana.session, CANARY)));
+      await run(await get(env, PATH, ana.session));
+      await run(await post(env, PATH, ana.session, await saveFields(ana.session, CANARY2)));
+      await run(await post(env, PATH, ana.session, await saveFields(ana.session, `${CANARY} x`)));
+      await run(
+        await post(env, PATH, ana.session, {
+          ...(await saveFields(ana.session, CANARY)),
+          csrf: 'bad',
+        })
+      );
+      env.AI_KEYS_KEK = undefined;
+      await run(await post(env, PATH, ana.session, await saveFields(ana.session, CANARY)));
+      env.AI_KEYS_KEK = KEK;
+      await run(await get(env, '/account', ana.session));
+      await run(
+        await post(env, PATH, ana.session, {
+          csrf: await csrfOf(ana.session),
+          do: 'remove',
+          provider: 'anthropic',
+        })
+      );
+    } finally {
+      for (const [level, fn] of Object.entries(saved)) console[level] = fn;
+    }
+    const everything = [
+      lines.join('\n'),
+      seen.join('\n'),
+      JSON.stringify(sqlite.prepare('SELECT * FROM audit_log').all()),
+      JSON.stringify(mails),
+    ].join('\n');
+    for (const canary of [CANARY, CANARY2]) {
+      assert.ok(!everything.includes(canary), 'a whole key leaked');
+      assert.ok(!everything.includes(canary.slice(0, -4)), 'all but the last four leaked');
+    }
+    assert.ok(!everything.includes('TESTCANARY'));
+  });
+
+  test('deleting the account deletes its keys', async () => {
+    const { env, jonas, sqlite } = await keyed();
+    await post(env, PATH, jonas.session, await saveFields(jonas.session, CANARY));
+    assert.equal(keyRows(sqlite).length, 1);
+    const res = await post(env, '/account/delete', jonas.session, {
+      csrf: await csrfOf(jonas.session),
+      confirm: 'jonas@example.com',
+    });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /The account is deleted\./);
+    assert.equal(keyRows(sqlite).length, 0);
   });
 });
 
