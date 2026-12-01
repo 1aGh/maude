@@ -1,0 +1,359 @@
+// agent-mode/session.ts — one person-session's agent: the scratch checkout, the ACP bridge and the
+// frames the relay speaks. One container serves one person-session (S1 D-B3), so there is ONE chat,
+// named by the session id, and one bridge. Everything that decides what the agent may do is the
+// bridge's existing machinery — its launch policy, `acp/policy/enforce.ts` for a non-Claude agent,
+// Claude's own `_meta` policy for Claude, the write-scope and permission gates — not rewritten here.
+//
+// The wire is the `/_ws/acp` frame set (acp/index.ts header), so the browser panel's runtime can sit
+// on the other end of the cell relay unchanged, plus four transport frames:
+//
+//   sidecar → relay   hello      { t, protocol, session, provider, agent, checkout }   on connect
+//                     checkout   { t, state: 'filling'|'ready'|'failed', report? }     on change
+//                     writeback  { t, outcomes[], held[], deferred? }                  after a turn
+//   relay → sidecar   sync       { t }                          write back now (a session ending)
+//                     apply-delete { t, rel, nonce }            a deletion the person's browser confirmed
+//
+// Window verbs answer "desktop only" (agent-mode/provider.ts); the bridge's studio brief says so too.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AgentDescriptor } from '../acp/agents/descriptor.ts';
+import { buildStudioBrief } from '../acp/bootstrap-brief.ts';
+import { AcpBridge, type AcpBridgeOptions } from '../acp/bridge.ts';
+import type { AiMay } from '../acp/may-scope.ts';
+import { createBridgeGate } from '../acp/policy/bridge-gate.ts';
+import type { CellClient } from './cell-client.ts';
+import {
+  applyConfirmedDelete,
+  applyWriteback,
+  type CheckoutState,
+  type HydrateReport,
+  hydrateCheckout,
+  planWriteback,
+} from './checkout.ts';
+import type { AgentEnvConfig } from './env.ts';
+import type { SessionLayout } from './provider.ts';
+
+export const PROTOCOL = 1;
+/** The panel's "web off" switch is not the person's here: a cloud session has no web (S1: web off). */
+const MAY_CLOUD: AiMay = Object.freeze({ assets: true, web: false });
+
+export type Frame = { t: string; [k: string]: unknown };
+
+/** What the brief tells the agent about THIS surface — appended to the studio brief. */
+export const CLOUD_BRIEF_ADDENDUM = [
+  "This is a cloud session: you work on a scratch copy of the project, and your changes go back to the project when your turn ends, as one edit the project's people can undo.",
+  'There is no studio window, browser or dev server here, so `maude design open`, `screenshot`, `smoke`, `history`, `trash`, `comments` and the other window verbs answer "desktop only". Make a new canvas by writing its file; do not call `POST /_api/canvas`.',
+  "Never delete a canvas or a file unless the person asked: a deletion waits for their confirmation. You can change canvases and add images, audio and video; code modules and project settings are the owner's.",
+].join(' ');
+
+export interface AgentSessionDeps {
+  config: AgentEnvConfig;
+  layout: SessionLayout;
+  client: CellClient;
+  descriptor: AgentDescriptor;
+  /** The real binary of a non-Claude agent (`resolveAgentBin`); Claude resolves its own. */
+  agentBin?: string;
+  /** Claude's session plugins (the bundled `design` plugin); `[]` when none. */
+  plugins?: AcpBridgeOptions['plugins'];
+  /** Test seam: a bridge over a mock adapter. */
+  makeBridge?: (opts: AcpBridgeOptions) => AcpBridge;
+  now?: () => number;
+}
+
+type CheckoutStatus =
+  | { state: 'filling' }
+  | { state: 'ready'; report: HydrateReport }
+  | { state: 'failed'; error: string };
+
+export function createAgentSession(deps: AgentSessionDeps) {
+  const { config, layout, client, descriptor } = deps;
+  const now = deps.now ?? Date.now;
+  const chatId = config.session;
+  const claude = descriptor.policy === 'claude-meta';
+
+  let sink: ((frame: Frame) => void) | null = null;
+  let detachedSince = now();
+  let bridge: AcpBridge | null = null;
+  let turnActive = false;
+  let state: CheckoutState | null = null;
+  let status: CheckoutStatus = { state: 'filling' };
+  const transcriptPath = join(layout.chat, 'transcript.jsonl');
+  const storePath = join(layout.chat, 'session.json');
+
+  const emit = (frame: Frame) => {
+    try {
+      sink?.(frame);
+    } catch {
+      /* a closed socket: the bridge's own detached timeout denies what nobody can answer */
+    }
+  };
+
+  const checkout = hydrateCheckout(client, layout.work, now).then(
+    (r) => {
+      state = r.state;
+      status = { state: 'ready', report: r.report };
+      emit({ t: 'checkout', ...status });
+    },
+    (err: unknown) => {
+      status = { state: 'failed', error: err instanceof Error ? err.message : String(err) };
+      emit({ t: 'checkout', ...status });
+    }
+  );
+
+  function ensureBridge(): AcpBridge {
+    if (bridge) return bridge;
+    const make = deps.makeBridge ?? ((o: AcpBridgeOptions) => new AcpBridge(o));
+    const b = make({
+      repoRoot: layout.work,
+      designRoot: join(layout.work, '.design'),
+      chatId,
+      ...(claude
+        ? {}
+        : {
+            agent: descriptor,
+            agentBin: deps.agentBin,
+            permissionGate: createBridgeGate(descriptor),
+            onPolicyViolation: (reason: string) => {
+              emit({
+                t: 'error',
+                code: 'agent-policy-violated',
+                chat: chatId,
+                reason,
+                message:
+                  'The agent did something its policy does not allow, so the session was stopped.',
+              });
+              void b.stop();
+            },
+            onNote: (note: { kind: string; message: string }) =>
+              emit({ t: 'agent-note', chat: chatId, ...note }),
+          }),
+      studioBrief: `${buildStudioBrief({
+        designRel: '.design',
+        projectLabel: 'this project',
+        commandsAvailable: false,
+        ...(claude ? {} : { agentCli: true }),
+      })}\n\n${CLOUD_BRIEF_ADDENDUM}`,
+      plugins: claude ? deps.plugins : undefined,
+      // No folder grants in a cloud session: the agent reads the checkout and the bundled plugin only.
+      readOnlyRoots: () => [],
+      readRoots: () => [],
+      ownPorts: () => [],
+      detachedFor: () => (sink ? 0 : now() - detachedSince),
+      onUpdate: (update, seq) => emit({ t: 'update', update, seq }),
+      onPermissionRequest: (id, req, scope) =>
+        emit({
+          t: 'permission-request',
+          id,
+          chat: chatId,
+          toolCall: req.toolCall,
+          options: req.options,
+          agent: b.agentAttribution ?? undefined,
+          scope,
+        }),
+      onElicitationRequest: (id, req) =>
+        emit({
+          t: 'elicitation-request',
+          id,
+          chat: chatId,
+          message: req.message,
+          mode: req.mode,
+          requestedSchema: req.mode === 'form' ? req.requestedSchema : undefined,
+          toolCallId: 'toolCallId' in req ? req.toolCallId : undefined,
+        }),
+      onElicitationSettled: (id) => emit({ t: 'elicitation-resolved', id }),
+      onCommands: (commands) => emit({ t: 'commands', commands }),
+      onCaps: (modes, configOptions) =>
+        emit({ t: 'caps', modes, configOptions, agent: b.agentInfo }),
+      onSessionInfo: (info) => emit({ t: 'session-info', ...info }),
+      onBackground: (tasks) => emit({ t: 'background', tasks }),
+      onUsage: (usage) => emit({ t: 'usage', usage }),
+    });
+    // Resume state lives beside the checkout, never in it: it is never written back (A-N3).
+    b.setTranscriptPath(transcriptPath);
+    b.setSessionStorePath(storePath);
+    b.setMay(MAY_CLOUD);
+    bridge = b;
+    return b;
+  }
+
+  /** Send what the agent changed back through the cell's doors. */
+  async function writeBack(label?: string) {
+    if (!state) return;
+    const plan = planWriteback(state);
+    const result = await applyWriteback(client, state, plan, { session: chatId, label });
+    if (!result.clean) emit({ t: 'writeback', outcomes: result.outcomes, held: result.held });
+  }
+
+  async function runTurn(frame: Frame) {
+    if (turnActive)
+      return emit({
+        t: 'error',
+        code: 'busy',
+        chat: chatId,
+        message: 'The agent is still working on the last message.',
+      });
+    const text = typeof frame.text === 'string' ? frame.text : '';
+    if (!text) return;
+    turnActive = true;
+    try {
+      await checkout;
+      if (status.state === 'failed')
+        return emit({
+          t: 'error',
+          code: 'checkout-failed',
+          chat: chatId,
+          message: `The project could not be copied for the agent: ${status.error}`,
+        });
+      const b = ensureBridge();
+      const str = (k: string) =>
+        typeof frame[k] === 'string' && frame[k] ? (frame[k] as string) : null;
+      b.setConfig(str('model'), str('effort'), str('mode'));
+      const { stopReason, refusal } = await b.prompt(text, chatId);
+      emit({ t: 'connected', sessionId: b.sessionId });
+      if (stopReason === 'end_turn') await writeBack();
+      else emit({ t: 'writeback', deferred: true, stopReason, outcomes: [], held: [] });
+      emit(
+        refusal
+          ? { t: 'turn-end', stopReason, reason: 'refused', notice: refusal }
+          : { t: 'turn-end', stopReason }
+      );
+    } catch (err) {
+      emit({
+        t: 'error',
+        chat: chatId,
+        message: err instanceof Error ? err.message : String(err),
+        agent: bridge?.agentAttribution ?? undefined,
+      });
+      emit({ t: 'turn-end', stopReason: 'error' });
+    } finally {
+      turnActive = false;
+    }
+  }
+
+  /** Lines of the resume transcript after `from`, as `update` frames (a re-attached relay catches up). */
+  function replayAfter(from: number): Frame[] {
+    if (!existsSync(transcriptPath)) return [];
+    const out: Frame[] = [];
+    let seq = 0;
+    for (const line of readFileSync(transcriptPath, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      seq += 1;
+      if (seq <= from) continue;
+      try {
+        const entry = JSON.parse(line) as { role?: string; update?: unknown };
+        if (entry.role === 'agent' && entry.update)
+          out.push({ t: 'update', update: entry.update, seq });
+      } catch {
+        /* a torn last line */
+      }
+    }
+    return out;
+  }
+
+  return {
+    get agentStarted() {
+      return bridge !== null;
+    },
+    get checkoutStatus() {
+      return status;
+    },
+    /** Resolves when the checkout is filled (or failed). */
+    checkoutDone: checkout,
+    hello(): Frame {
+      return {
+        t: 'hello',
+        protocol: PROTOCOL,
+        session: chatId,
+        provider: config.provider,
+        agent: { id: descriptor.id, label: descriptor.label, vendor: descriptor.vendor },
+        checkout: status,
+      };
+    },
+    /** The relay's socket. `null` = nobody attached (the bridge's detached timeout then denies cards). */
+    attach(send: ((frame: Frame) => void) | null) {
+      sink = send;
+      if (!send) detachedSince = now();
+    },
+    async onFrame(frame: Frame) {
+      switch (frame.t) {
+        case 'attach': {
+          const from = typeof frame.seq === 'number' && frame.seq >= 0 ? Math.floor(frame.seq) : 0;
+          for (const f of replayAfter(from)) emit(f);
+          emit({
+            t: 'attached',
+            chat: chatId,
+            running: turnActive,
+            agent: bridge?.agentInfo ?? {
+              id: descriptor.id,
+              label: descriptor.label,
+              vendor: descriptor.vendor,
+            },
+          });
+          if (bridge) emit({ t: 'background', tasks: bridge.backgroundTasks });
+          return;
+        }
+        case 'prompt':
+          return void runTurn(frame);
+        case 'warm':
+          await checkout;
+          if (status.state === 'ready')
+            await ensureBridge()
+              .warmUp(chatId)
+              .catch(() => {});
+          return;
+        case 'cancel':
+          return void bridge?.cancel();
+        case 'set-mode':
+          if (typeof frame.modeId === 'string' && frame.modeId)
+            await bridge
+              ?.setMode(chatId, frame.modeId)
+              .catch((e) => emit({ t: 'error', chat: chatId, message: String(e?.message ?? e) }));
+          return;
+        case 'set-config':
+          if (typeof frame.configId === 'string' && typeof frame.value === 'string')
+            await bridge
+              ?.setConfigOption(chatId, frame.configId, frame.value)
+              .catch((e) => emit({ t: 'error', chat: chatId, message: String(e?.message ?? e) }));
+          return;
+        case 'permission-response':
+          if (typeof frame.id === 'string' && frame.id)
+            bridge?.resolvePermission(
+              frame.id,
+              typeof frame.decision === 'string' && frame.decision ? frame.decision : 'cancelled'
+            );
+          return;
+        case 'elicitation-response':
+          if (typeof frame.id === 'string' && frame.id)
+            bridge?.resolveElicitation(frame.id, {
+              action: typeof frame.action === 'string' ? frame.action : 'decline',
+              content:
+                frame.content && typeof frame.content === 'object' ? frame.content : undefined,
+            });
+          return;
+        case 'sync':
+          await checkout;
+          if (!turnActive) await writeBack("The AI's edit");
+          return;
+        case 'apply-delete':
+          await checkout;
+          if (state && typeof frame.rel === 'string' && typeof frame.nonce === 'string') {
+            const outcome = await applyConfirmedDelete(client, state, frame.rel, frame.nonce);
+            emit({ t: 'writeback', outcomes: [outcome], held: [] });
+          }
+          return;
+        default:
+          emit({
+            t: 'error',
+            code: 'unknown-frame',
+            message: `unknown frame ${String(frame.t).slice(0, 40)}`,
+          });
+      }
+    },
+    async stop() {
+      await bridge?.stop().catch(() => {});
+    },
+  };
+}
+
+export type AgentSession = ReturnType<typeof createAgentSession>;
