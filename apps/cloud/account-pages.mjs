@@ -20,6 +20,12 @@
 //                                with Sign out. The stored credential never
 //                                reaches the page, not even its hash: a row is
 //                                named by a handle derived from it.
+//   /account/ai-keys             AI keys — the person's own provider key for the
+//                                AI in a Cloud project in the browser. Write-only
+//                                (provider + last four, never the key), Add or
+//                                Replace only within 10 minutes of a sign-in,
+//                                every change audited and e-mailed (ai-keys.mjs,
+//                                feature-cloud-cell-agent-byok 1.2).
 //   /account/download            Download everything — the owner-only .zip per
 //                                project (each project's own download page) and
 //   /account/download/account.json  the account's own details, streamed
@@ -43,6 +49,18 @@
 
 import { rankOf } from '../studio/access/roles.ts';
 import { notYours, pageAccessCall, transferOwnership } from './access-forward.mjs';
+import { sha256Hex } from './accounts.mjs';
+import {
+  AiKeyError,
+  aiKeysAvailable,
+  listKeys,
+  notifyKeyChange,
+  PROVIDER_LABEL,
+  putKey,
+  REAUTH_WINDOW_MS,
+  recentSignIn,
+  removeKey,
+} from './ai-keys.mjs';
 import { lastOpens } from './analytics.mjs';
 import { SESSION_COOKIE } from './auth-routes.mjs';
 import { formatDay, TRIAL_DAYS, trialView } from './billing.mjs';
@@ -90,6 +108,7 @@ export const ACCOUNT_SECTIONS = Object.freeze([
   { key: 'notifications', href: '/account/notifications', label: 'Notifications' },
   { key: 'devices', href: '/account/devices', label: 'Devices' },
   { key: 'invitations', href: '/account/people', label: 'Shared with you', membersOnly: true },
+  { key: 'ai-keys', href: '/account/ai-keys', label: 'AI keys' },
   { key: 'download', href: '/account/download', label: 'Download everything' },
   { key: 'delete', href: '/account/delete', label: 'Delete the account' },
 ]);
@@ -157,13 +176,14 @@ export function when(ms, { now = Date.now() } = {}) {
 // ------------------------------------------------------------------ the shell
 
 /** A Settings detail page: the shell says "Settings ›" above the title (brand.mjs). */
-function page(title, body, { account, active, lede = null, wide = false }) {
+function page(title, body, { account, active, lede = null, wide = false, crumb = null }) {
   return appShell({
     account,
     title,
     active,
     lede,
     wide,
+    crumb,
     extraCss: CSS,
     body,
   });
@@ -187,6 +207,7 @@ const setCard = ({ icon: ic, title, state = null, body = '', actions = '', cls =
  * @param {object[]|null} [args.devices]  signed-in apps `{ label, last_used_at }`, null when not read
  * @param {boolean|null} [args.mentions]  the mention e-mail switch, null when not read
  * @param {number} [args.sharedCount]  projects shared with this account
+ * @param {boolean} [args.aiKeys]  show the AI keys card (the Worker holds a KEK)
  */
 export function overviewPage({
   account,
@@ -195,6 +216,7 @@ export function overviewPage({
   devices = null,
   mentions = null,
   sharedCount = 0,
+  aiKeys = false,
   now = Date.now(),
 }) {
   const owns = plans.length > 0 || Number(account?.owns ?? 0) > 0;
@@ -263,6 +285,19 @@ export function overviewPage({
         : '<p class="ma-set-p">Every computer where the Maude app is signed in to this account — Mac, Windows or Linux.</p>',
       actions: '<a class="btn btn--sm" href="/account/devices">Manage devices</a>',
     }),
+    // Only where the Worker can hold a key at all (a KEK is set): the feature
+    // is dark until the owner turns it on, and a card for a dark feature is a
+    // door to a page that says "not available".
+    ...(aiKeys
+      ? [
+          setCard({
+            icon: 'lock',
+            title: 'AI keys',
+            body: '<p class="ma-set-p">Your own key for the AI in a Cloud project in your browser. Your provider bills you directly.</p>',
+            actions: '<a class="btn btn--sm" href="/account/ai-keys">Manage keys</a>',
+          }),
+        ]
+      : []),
     ...(owns
       ? []
       : [
@@ -805,6 +840,92 @@ export function macsPage({
       account,
       active: 'devices',
       lede: 'Every computer where the Maude app is signed in. Sign one out and it stops opening your projects the next time it checks in.',
+    }
+  );
+}
+
+// ------------------------------------------------------------------- AI keys
+
+/**
+ * The rows the page offers. The store takes `openai` and `gemini` too; their
+ * rows come with the agents that use them (plan Part 3), so a person is never
+ * asked for a key nothing reads.
+ */
+export const AI_KEYS_PAGE_PROVIDERS = Object.freeze(['anthropic']);
+
+const AI_KEYS_PLACEHOLDER = { anthropic: 'sk-ant-…' };
+
+export const AI_KEYS_DONE = Object.freeze({
+  added: 'Key added. It is not shown again.',
+  replaced:
+    'Key replaced. New AI chats use it; chats already open keep the old one until they restart.',
+  removed: 'Key removed.',
+});
+
+export const AI_KEYS_REAUTH = `To add or replace a key, sign in again first. Your last sign-in was more than ${REAUTH_WINDOW_MS / 60_000} minutes ago.`;
+
+export function aiKeysPage({
+  account,
+  keys = [],
+  csrf,
+  available = true,
+  recent = true,
+  notice = null,
+  error = null,
+  now = Date.now(),
+}) {
+  const byProvider = new Map(keys.map((k) => [k.provider, k]));
+  const cards = AI_KEYS_PAGE_PROVIDERS.map((provider) => {
+    const label = PROVIDER_LABEL[provider];
+    const key = byProvider.get(provider) ?? null;
+    const entry = !available
+      ? ''
+      : recent
+        ? `<form method="post" action="/account/ai-keys" autocomplete="off">
+            ${csrfField(csrf)}
+            <input type="hidden" name="do" value="save">
+            <input type="hidden" name="provider" value="${esc(provider)}">
+            <label for="key-${esc(provider)}">${key ? 'New key' : 'API key'}</label>
+            <input type="password" id="key-${esc(provider)}" name="key" required autocomplete="off" spellcheck="false" placeholder="${esc(AI_KEYS_PLACEHOLDER[provider] ?? '')}">
+            <p><button type="submit" class="btn btn--sm btn--primary">${key ? 'Replace key' : 'Add key'}</button></p>
+          </form>`
+        : `<p class="ma-set-p">${esc(AI_KEYS_REAUTH)}</p>
+           <p><a class="btn btn--sm btn--primary" href="/login?next=%2Faccount%2Fai-keys">Sign in again</a></p>`;
+    const remove = key
+      ? `<form class="inline" method="post" action="/account/ai-keys">
+          ${csrfField(csrf)}
+          <input type="hidden" name="do" value="remove">
+          <input type="hidden" name="provider" value="${esc(provider)}">
+          <button type="submit" class="btn btn--sm btn--ghost">Remove key</button>
+        </form>`
+      : '';
+    return setCard({
+      icon: 'lock',
+      title: label,
+      state: statusWord(key ? 'ok' : 'off', key ? 'Saved' : 'No key'),
+      body: `<p class="ma-set-p">${
+        key
+          ? `Key ending …${esc(key.last4)}, added ${esc(when(key.created_at, { now }))}${key.rotated_at ? `, replaced ${esc(when(key.rotated_at, { now }))}` : ''}.`
+          : 'No key saved.'
+      }</p>${entry}`,
+      actions: remove,
+    });
+  }).join('\n');
+  return page(
+    'AI keys',
+    `${notices({ error, notice })}
+     ${available ? '' : '<p class="error">AI keys are not available right now. Try again later.</p>'}
+     <div class="ma-set">${cards}</div>
+     <div class="ma-card ma-card--pad">
+       <p class="ma-set-p">Used only when you start the AI in a Cloud project in your browser. Your provider bills you directly.</p>
+       <p class="ma-set-p">When you use it, what the AI reads in the project goes to your provider account, including files and comments your teammates made. Your provider may store it under its own terms.</p>
+       <p class="ma-set-p">The key is stored encrypted and is never shown again. You get an e-mail whenever one changes. Maude Desktop signs in with your Claude account and needs no key.</p>
+     </div>`,
+    {
+      account,
+      active: 'settings',
+      crumb: [{ label: 'Settings', href: '/account' }],
+      lede: 'Your own key for the AI in a Maude Cloud project.',
     }
   );
 }
@@ -1621,13 +1742,90 @@ const REFUSED = '<p>That request could not be verified. Reload the page and try 
 // -------------------------------------------------------------------- routes
 
 /**
+ * Account › AI keys. Write-only: the page and every answer carry provider +
+ * last four, never the key; a failed save re-renders with the field EMPTY. Add
+ * and Replace need a sign-in from the last REAUTH_WINDOW_MS (S1 D-S6: a stolen
+ * cookie must not be able to point the victim's later AI chats at an attacker's
+ * provider account); Remove does not. Every change is audited and mailed.
+ */
+async function aiKeysDoor(request, env, { url, me, account, ctx, now, method }) {
+  const csrf = await csrfFor(request, env);
+  const available = await aiKeysAvailable(env);
+  const token = cookieValue(request, SESSION_COOKIE);
+  const recent = await recentSignIn(env, account.id, token ? await sha256Hex(token) : null, {
+    now,
+  }).catch(() => false);
+  const view = async (extra = {}, status = 200) =>
+    html(
+      aiKeysPage({
+        account: me,
+        keys: await listKeys(env, account.id).catch(() => []),
+        csrf,
+        available,
+        recent,
+        now,
+        ...extra,
+      }),
+      status
+    );
+  if (method !== 'POST') {
+    return view({ notice: AI_KEYS_DONE[url.searchParams.get('done')] ?? null });
+  }
+
+  const form = await request.formData();
+  if (!(await postAllowed(request, env, url, form))) return html(REFUSED, 403);
+  const provider = String(form.get('provider') ?? '');
+  const verb = String(form.get('do') ?? '');
+  if (!AI_KEYS_PAGE_PROVIDERS.includes(provider) || (verb !== 'save' && verb !== 'remove')) {
+    return view({ error: 'That did not work. Reload the page and try again.' }, 400);
+  }
+  const actor = `customer:${me.email}`;
+  let change;
+  try {
+    if (verb === 'remove') {
+      const out = await removeKey(env, account.id, provider, { now, actor });
+      if (!out.removed) return view({ error: 'There is no key to remove.' }, 404);
+      change = { action: 'removed', last4: out.last4, done: 'removed' };
+    } else {
+      if (!available) return view({ error: 'AI keys are not available right now.' }, 503);
+      if (!recent) return view({ error: AI_KEYS_REAUTH }, 403);
+      const out = await putKey(env, account.id, provider, String(form.get('key') ?? ''), {
+        now,
+        actor,
+      });
+      const action = out.replaced ? 'replaced' : 'added';
+      change = { action, last4: out.last4, done: action };
+    }
+  } catch (err) {
+    // Fixed sentences only. An unexpected error is named, not printed: nothing
+    // here may carry the form's key into a log or a response.
+    if (err instanceof AiKeyError) {
+      return view({ error: err.message }, err.code === 'unavailable' ? 503 : 400);
+    }
+    console.error(`[ai-keys] save failed: ${err?.name ?? 'Error'}`);
+    return view({ error: 'That did not save. Try again.' }, 500);
+  }
+  const mail = notifyKeyChange(env, {
+    to: me.email,
+    provider,
+    last4: change.last4,
+    action: change.action,
+    origin: url.origin,
+    now,
+  });
+  if (ctx?.waitUntil) ctx.waitUntil(mail);
+  else await mail;
+  return redirect(`/account/ai-keys?done=${change.done}`);
+}
+
+/**
  * Route the account pages. Returns a Response, or null when the path is not
  * ours. `account` is the COOKIE session's — a device token never opens these.
  */
 export async function handleAccountPages(request, env, { account, ctx = null } = {}) {
   const url = new URL(request.url);
   const m = url.pathname.match(
-    /^\/account(?:\/(people|billing|plans|macs|devices|download|delete))?(\/account\.json)?\/?$/
+    /^\/account(?:\/(people|billing|plans|macs|devices|ai-keys|download|delete))?(\/account\.json)?\/?$/
   );
   if (!m) return null;
   // Plans and Devices were Billing and plan and Your Macs: the old addresses
@@ -1663,6 +1861,7 @@ export async function handleAccountPages(request, env, { account, ctx = null } =
         devices,
         mentions,
         sharedCount: shared.length,
+        aiKeys: await aiKeysAvailable(env),
         now,
       })
     );
@@ -1757,6 +1956,11 @@ export async function handleAccountPages(request, env, { account, ctx = null } =
       macsPage({ account: me, macs: await liveMacs(env, account.id), csrf, notice, error, now }),
       target ? 200 : 404
     );
+  }
+
+  // ---- AI keys
+  if (section === 'ai-keys') {
+    return aiKeysDoor(request, env, { url, me, account, ctx, now, method });
   }
 
   // ---- download
@@ -1904,6 +2108,8 @@ export async function deleteAccount(env, { account, now = Date.now(), ctx = null
       now,
     ]),
     ['DELETE FROM project_members WHERE account_id = ?', account.id],
+    // The account row stays (anonymised), so the keys do not go by cascade.
+    ['DELETE FROM ai_keys WHERE account_id = ?', account.id],
     ['DELETE FROM canvas_grants WHERE account_id = ?', account.id],
     ['DELETE FROM access_requests WHERE account_id = ?', account.id],
     [
@@ -1959,7 +2165,7 @@ export function allAccountHtml() {
   };
   const project = { id: 'studio-site', name: 'Studio site', account_id: 'a1', state: 'active' };
   return [
-    overviewPage({ account, trial, now }),
+    overviewPage({ account, trial, aiKeys: true, now }),
     overviewPage({
       account,
       trial: { state: 'ended', startedAt: 1, endsAt: now - DAY_MS, daysLeft: 0 },
@@ -2056,6 +2262,17 @@ export function allAccountHtml() {
       sharedCount: 2,
       now,
     }),
+    aiKeysPage({
+      account,
+      keys: [
+        { provider: 'anthropic', last4: 'ZZ9Q', created_at: now - 3 * DAY_MS, rotated_at: now },
+      ],
+      csrf: 'x',
+      notice: Object.values(AI_KEYS_DONE).join(' '),
+      now,
+    }),
+    aiKeysPage({ account, keys: [], csrf: 'x', recent: false, error: AI_KEYS_REAUTH, now }),
+    aiKeysPage({ account, keys: [], csrf: 'x', available: false, now }),
     deleteAccountPage({ account, blocking: [project], csrf: 'x' }),
     deleteAccountPage({
       account,
