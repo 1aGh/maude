@@ -336,6 +336,7 @@ Execute in order. Each task is a self-contained slice.
 - **Validate**: `scripts/v2-test-lane.sh -- bun test ./test/<chat tests>`, then a live render smoke against a local cell
 - **S1 adds**: chat markdown stays image-free and links http(s) only with a click (A-N4, verified); the panel cannot be driven by canvas code (D-N3).
 - **Session start (owner, 2026-12-01: control-plane hand-off).** The chat's Start button opens a control-plane page on cloud.maude.sh (top-level, never an iframe). That page posts the CSRF form to `POST /agent/session` and hands the single-use ticket back to the cell by a top-level redirect to the cell's main origin (ticket in the URL fragment, never the query, so it stays out of logs), where the shell passes it to `/_api/agent/start`. No cross-origin allow-list for any cell shell.
+- **Done (2026-12-01, merge `9eb2e934a`).** Control-plane `GET /agent/start` page (one Start form, `return` = the project's bare cell origin only, 303 to `<cell>/#agent-ticket=…`); `CloudChatPanel` island in a cell (own island, no `maude:ai-send`/message listeners, D-N3), registry fact `cloudChat`, held-delete confirm card, image-free markdown; desktop `d.native` path unchanged; release bundle rebuilt, boot check OK. Owed: run against a real cell (WS through `agent.internal`, `/_config.cloud.projectUrl`, `MAUDE_AGENTS_ENABLED`); the cell shows the no-key note on every Start card (it cannot know); ⌘/ stays desktop-only; the person's prompts survive reload only via `sessionStorage`.
 
 #### Task 2.6: ADD ceilings, kill switch, telemetry
 

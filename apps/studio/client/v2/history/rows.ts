@@ -165,6 +165,9 @@ export function rowKindOf(kind: string): VersionRowKind | null {
 export function actorWords(name: string | undefined | null): string {
   const n = (name ?? '').trim();
   if (!n) return 'Someone';
+  // A cloud agent's author label is `<subject>'s AI`; show only the local part of an e-mail subject.
+  const ai = /^(.+?)@[^'\s]*'s AI$/.exec(n);
+  if (ai) return `${ai[1]}’s AI`;
   return /^maude[-_ ](migration|migrate|convert|format|sync|bot)\b/i.test(n) ? 'Maude' : n;
 }
 
