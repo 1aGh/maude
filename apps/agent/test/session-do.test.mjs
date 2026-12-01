@@ -228,21 +228,15 @@ test('lifetimeExpired and an idle expiry end the session', async () => {
   assert.equal((await a.inst.sessionInfo()).endReason, 'lifetime');
 });
 
-test('idle runs on our clock: an open socket does not keep the container up forever', async () => {
+test("idle is the PERSON's clock: the library timer and the agent's own traffic never move it", async () => {
   const { inst, ready } = build('AgentClaude');
   await ready();
-  inst.sleepAfterMs = Date.now() + 1000; // the library's timer still pending
-  inst.lastActivityAt = Date.now() - 3_600_000;
-  assert.equal(inst.isActivityExpired(), false, 'the library timer has not fired');
-  inst.sleepAfterMs = 0;
-  assert.equal(inst.isActivityExpired(), true);
-  inst.renewActivityTimeout();
-  inst.sleepAfterMs = 0;
-  assert.equal(inst.isActivityExpired(), false, 'traffic resets it');
-  inst.lastActivityAt = Date.now() - 9 * 60_000;
+  // a session that never started has nobody to be idle
   assert.equal(inst.isActivityExpired(), false);
-  inst.lastActivityAt = Date.now() - 11 * 60_000;
-  assert.equal(inst.isActivityExpired(), true);
+  // renewing the library's timer (what every proxied request and open socket does) changes nothing of ours
+  inst.renewActivityTimeout();
+  assert.equal(inst.lastActivityAt, undefined, 'there is no second idle clock to feed');
+  assert.equal(inst.isActivityExpired(), false);
 });
 
 // ------------------------------------------------------------------ the index

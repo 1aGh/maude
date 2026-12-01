@@ -99,6 +99,16 @@ binding = "AI_KEY_HANDOUT"
 service = "maude-cloud"
 entrypoint = "AiKeyHandout"
 
+# The control plane's usage reports (Task 2.6): one RPC method, `sessionStop`, that closes a session's
+# hour row and counts it (apps/cloud/agent-usage.mjs). A SEPARATE binding and entrypoint from the key
+# handout on purpose: holding this one lets the Worker END a session it names, and nothing else; it
+# cannot read a key. DEPLOY ORDER: the control plane first (it must export `AgentUsage`, a binding to a
+# missing entrypoint fails this Worker's deploy), then this Worker.
+[[services]]
+binding = "AGENT_USAGE"
+service = "maude-cloud"
+entrypoint = "AgentUsage"
+
 # The way back to a project's cell: the gate's cell-bound requests go to
 # `https://<project>.<CELL_ZONE>/…` through the cells Worker (which resolves the tenant from the
 # hostname), carrying the session's agent token. The agent token is checked by the cell's hub, not here.

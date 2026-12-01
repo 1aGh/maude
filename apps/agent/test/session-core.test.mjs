@@ -9,6 +9,7 @@ import { buildAgentEnv, MAX_LIFETIME_MS, START_BACKOFF_MS } from '../session-con
 import { cellRequest, fakeUpstream, providerRequest } from './harness.mjs';
 import {
   ACCOUNT,
+  FakeSocket,
   KEY,
   makeClock,
   makeContainer,
@@ -24,6 +25,7 @@ import {
   started,
   TOKEN,
   TOKEN2,
+  upgradeReply,
 } from './session-harness.mjs';
 
 const FORBIDDEN = [
@@ -466,7 +468,10 @@ const upgrade = (headers = {}) =>
   });
 
 test('acp: proxies the upgrade to the container /acp with the relay secret and nothing else', async () => {
-  const t = await liveWith();
+  const upstream = new FakeSocket('container');
+  const t = await liveWith(fakeUpstream(), {
+    container: makeContainer({ fetchReply: () => upgradeReply(upstream) }),
+  });
   const res = await t.core.acp(
     upgrade({
       'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
@@ -476,7 +481,13 @@ test('acp: proxies the upgrade to the container /acp with the relay secret and n
       'x-maude-agent-binding': 'binding-secret',
     })
   );
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 101);
+  assert.equal(
+    res.webSocket,
+    t.pairs[0].client,
+    "the relay gets OUR end of the pair, not the container's"
+  );
+  assert.ok(upstream.accepted && t.pairs[0].relay.accepted);
   const sent = t.container.fetches.at(-1);
   assert.equal(sent.port, 8080);
   assert.equal(sent.request.url, 'http://container/acp');

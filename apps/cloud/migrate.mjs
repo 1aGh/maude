@@ -642,6 +642,47 @@ export const MIGRATIONS = [
       'CREATE INDEX IF NOT EXISTS ai_session_tickets_expiry ON ai_session_tickets (expires_at);',
     ],
   },
+  {
+    version: 27, // feature-cloud-cell-agent-byok 2.6 — agent ceilings: hours, fair use, per-account switch
+    atomic: true,
+    statements: [
+      // One row per cloud-agent session the handout opened (agent-usage.mjs). The
+      // row opens when the key is handed out and closes when the agent Worker
+      // reports the end; the SECONDS are computed here from `started_at`, never
+      // taken from the reporter. Holds ids, a provider and a fixed end reason:
+      // no key, no prompt, no content.
+      `CREATE TABLE IF NOT EXISTS agent_sessions (
+        session_id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL,
+        provider   TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai', 'gemini')),
+        month      TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at   INTEGER,
+        seconds    INTEGER,
+        end_reason TEXT
+      );`,
+      'CREATE INDEX IF NOT EXISTS agent_sessions_account ON agent_sessions (account_id, ended_at);',
+      // The hidden fair-use counter: one row per person per month, across projects.
+      // `alerted_at` is set once, when the cap is first crossed (the owner alert).
+      `CREATE TABLE IF NOT EXISTS agent_usage (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        month      TEXT NOT NULL,
+        seconds    INTEGER NOT NULL DEFAULT 0,
+        sessions   INTEGER NOT NULL DEFAULT 0,
+        alerted_at INTEGER,
+        PRIMARY KEY (account_id, month)
+      );`,
+      // The per-account `agentsEnabled` switch. No row = on (the global kill switch
+      // is the other half). A row exists only for an account somebody switched.
+      `CREATE TABLE IF NOT EXISTS agent_account_flags (
+        account_id     TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+        agents_enabled INTEGER NOT NULL CHECK (agents_enabled IN (0, 1)),
+        updated_at     INTEGER NOT NULL,
+        updated_by     TEXT NOT NULL
+      );`,
+    ],
+  },
 ];
 
 /** Run one migration's statements plus its schema_migrations row. */

@@ -85,6 +85,11 @@ test('every binding the code reads is declared', () => {
     live,
     /binding = "AI_KEY_HANDOUT"\nservice = "maude-cloud"\nentrypoint = "AiKeyHandout"/
   );
+  assert.match(
+    live,
+    /binding = "AGENT_USAGE"\nservice = "maude-cloud"\nentrypoint = "AgentUsage"/,
+    'the usage report has its own binding, apart from the key handout'
+  );
   assert.match(live, /binding = "CELLS"\nservice = "maude-cells"/);
   assert.match(live, /^CELL_ZONE = "cloud\.maude\.sh"$/m);
 });
