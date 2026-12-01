@@ -3,19 +3,17 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  currentWriteOrigin,
   type FrameScope,
   frameKeyFor,
   mintFrameCap,
   newFrameSecret,
-  runInFrame,
-  verifyFrameCap,
-} from '../access/frame.ts';
-import {
-  currentWriteOrigin,
   runAsShell,
+  runInFrame,
   runWithWriteOrigin,
+  verifyFrameCap,
   writeOriginKey,
-} from '../access/write-origin.ts';
+} from '../access/frame.ts';
 
 describe('write origin', () => {
   test('nothing wrapped it: null, never "shell"', () => {
