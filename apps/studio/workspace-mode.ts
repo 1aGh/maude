@@ -212,6 +212,36 @@ export const SANDBOXED_ROUTE_PREFIXES: ReadonlyArray<{ prefix: string; why: stri
       prefix: '/_canvas-runtime',
       why: 'the runtime bundles are vendor code — permitted only while the build sandbox is armed',
     },
+    // ---- the cloud agent relay (feature-cloud-cell-agent-byok, Task 2.4) ----------------------------
+    //
+    // EXPLICITLY ALLOWED, and named one by one rather than as `/_api/agent/` — that prefix is also the
+    // design plugin's hook routes (`/_api/agent/run/begin`, …), which are not this. The relay is a FRAME
+    // PROXY PLUS AUTH: it spawns nothing and imports no ACP / agent code (the cloud build eliminates all of
+    // it). The agent runs in its own per-person sidecar under `apps/agent`, never in this process, so the
+    // invariant ("no tenant TSX evaluated by vendor compute"; "no `claude` in the image") is untouched.
+    // They sit on THIS list rather than being un-listed because "present and attested" is the honest
+    // reading: the cell serves them only behind its `agentsEnabled` flag, the hub's manifest row and the
+    // per-frame role re-check, and a cell that is not contained does not boot (the sandbox contract).
+    {
+      prefix: '/_api/agent/status',
+      why: 'the agent relay: whether this cell offers an agent and whether the caller may start one — answers a question, runs nothing',
+    },
+    {
+      prefix: '/_api/agent/start',
+      why: 'the agent relay: hands a single-use ticket to the agent host (apps/agent), which starts the sidecar — nothing starts in this process',
+    },
+    {
+      prefix: '/_api/agent/stop',
+      why: 'the agent relay: asks the agent host to stop the caller’s own sidecar',
+    },
+    {
+      prefix: '/_api/agent/confirm',
+      why: 'the agent relay: the person’s browser confirms a held deletion; the hub signs the nonce',
+    },
+    {
+      prefix: '/_ws/agent',
+      why: 'the agent relay socket: ACP frames proxied to the caller’s own sidecar, role re-checked per frame, cell-side Origin check',
+    },
   ]);
 
 /**

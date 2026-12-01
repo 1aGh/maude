@@ -607,6 +607,13 @@ export const WRITER_REGISTRY: Record<string, WriterEntry> = {
   // S11.13 routes/settings.ts — Settings › Advanced reads (a count; plugin versions)
   '/_api/kg/summary': { class: 'read' },
   '/_api/settings/about': { class: 'read' },
+  // routes/agent-relay.ts (cloud-cell agent relay, Task 2.4): a frame proxy in the cell. It carries the person's
+  // chat to their own sidecar; the sidecar's edits reach the project through the cell's own doors (proposals, the
+  // file door), which are classified where they are. Nothing here writes the project.
+  '/_api/agent/status': { class: 'read' },
+  '/_api/agent/start': { class: 'local' },
+  '/_api/agent/stop': { class: 'local' },
+  '/_api/agent/confirm': { class: 'local' },
   '/_api/agents': { class: 'read' }, // routes/agents.ts (F2): ACP agents on this Mac, a bounded --version probe, no effect
   // routes/agents.ts (F7): which agents the person connected — this profile's agents.json outside the project
   // (acp/agents/state.ts) — and the vendor's own sign-in child; nothing under the design root

@@ -282,6 +282,12 @@ const CANVAS = [
 ];
 
 const PROJECT = [
+  // Task 2.4 — the cloud cell's agent relay: about the whole project (an agent edits it), main origin only; a
+  // canvas-only session never reaches it (the hub's DEFAULT_ROW is `project` scope)
+  '/_api/agent/status',
+  '/_api/agent/start',
+  '/_api/agent/stop',
+  '/_api/agent/confirm',
   // #122 (122-C) — the desktop shell's clip carriage between two projects: shell token only (a page never
   // reaches it), and it moves canvas text + pictures, so a canvas-only session never gets a 2xx either
   '/_api/shell/clip-export',

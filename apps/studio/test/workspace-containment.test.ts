@@ -254,8 +254,13 @@ describe('the vocabulary itself', () => {
     // They moved lists; they did not stop being checked. See the sandbox tests
     // above for what "under contract" is worth.
     expect(SANDBOXED_ROUTE_PREFIXES.map((f) => f.prefix).sort()).toEqual([
+      '/_api/agent/confirm',
+      '/_api/agent/start',
+      '/_api/agent/status',
+      '/_api/agent/stop',
       '/_canvas-runtime',
       '/_canvas-shell',
+      '/_ws/agent',
     ]);
     // Nothing may be on both lists — that would make the weaker one decorative.
     const forbidden = new Set(FORBIDDEN_ROUTE_PREFIXES.map((f) => f.prefix));
