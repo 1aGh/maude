@@ -12,12 +12,15 @@
 //     the object that owns the container (`ctx.containerId` is the runtime's, never the request's).
 //   - `envVars` of the class is `{}`: if the library ever auto-starts a stopped container the
 //     entrypoint refuses to boot an empty environment. The real env goes in per start, from the core.
-//   - idle is OUR clock. The library renews its timer for as long as a WebSocket is open, and the
-//     relay holds one open for the life of the browser tab, so the library alone would never sleep
-//     the container (the apps/render idle-leak, September 2026).
+//   - idle is OUR clock, and it is the PERSON's: `core.idleExpired()` counts only the person's own
+//     prompts (plan Decision 6, S1 A-S2). The library renews its timer for as long as a WebSocket is
+//     open, and the relay holds one open for the life of the browser tab, so the library alone would
+//     never sleep the container (the apps/render idle-leak, September 2026); and ANY traffic of the
+//     agent's own (provider calls, health, token refreshes) renews it too, so `renewActivityTimeout`
+//     here deliberately does not feed our clock.
 //   - nothing here persists a secret. Storage keys other than the library's own are `agent:*`.
 
-import { AGENT_PORT, IDLE_AFTER_MS, OUTBOUND_HOSTS, PROVIDERS } from './session-config.mjs';
+import { AGENT_PORT, OUTBOUND_HOSTS, PROVIDERS } from './session-config.mjs';
 import { AgentSessionCore } from './session-core.mjs';
 
 /** Build `makeOutbound(binding, host)`: the handler `ContainerProxy` calls for one intercepted host. */
@@ -36,7 +39,7 @@ export function makeOutbound(binding, host) {
 export function createSessionClasses(Container) {
   class AgentSessionBase extends Container {
     defaultPort = AGENT_PORT;
-    // Matches IDLE_AFTER_MS. The library's own timer only paces its alarm loop here.
+    // The library's own timer only paces its alarm loop here; the verdict is `isActivityExpired`.
     sleepAfter = '10m';
     // Explicit: the library's default is `true`.
     enableInternet = false;
@@ -47,7 +50,6 @@ export function createSessionClasses(Container) {
       super(ctx, env);
       this.enableInternet = false;
       this.envVars = {};
-      this.lastActivityAt = Date.now();
       this.core = new AgentSessionCore({
         env,
         storage: ctx.storage,
@@ -56,9 +58,6 @@ export function createSessionClasses(Container) {
           fetch: (request, port) => this.containerFetch(request, port),
           destroy: () => this.destroy(),
           running: () => ctx.container?.running === true,
-        },
-        touch: () => {
-          this.lastActivityAt = Date.now();
         },
         schedule: (seconds, method) => this.schedule(seconds, method),
       });
@@ -102,14 +101,15 @@ export function createSessionClasses(Container) {
 
     // ---- idle, on our clock
 
+    // The library calls this on every proxied request and open socket, the agent's own included. It
+    // renews the LIBRARY's timer and nothing of ours.
     renewActivityTimeout() {
-      this.lastActivityAt = Date.now();
       super.renewActivityTimeout();
     }
 
+    /** Asked by the library's alarm loop: true only when the PERSON has been away for 10 minutes. */
     isActivityExpired() {
-      if (this.sleepAfterMs > Date.now()) return false;
-      return Date.now() - this.lastActivityAt >= IDLE_AFTER_MS;
+      return this.core.idleExpired();
     }
 
     async onActivityExpired() {

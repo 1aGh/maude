@@ -92,6 +92,29 @@ export const MINUTE = 60_000;
 export const MAX_LIFETIME_MS = 4 * 60 * MINUTE;
 /** No traffic at all for this long ends the session (`sleepAfter` on the class says the same). */
 export const IDLE_AFTER_MS = 10 * MINUTE;
+/**
+ * The longest one TURN (one prompt of the person, until the agent says it is done) may run. A turn
+ * that passes it is cancelled by the Worker, and the session ends if the cancel does not land
+ * within `TURN_CANCEL_GRACE_MS`. The agent's own loop cannot move this clock: it starts at the
+ * person's `prompt` frame and stops at the sidecar's `turn-end`.
+ */
+export const TURN_MAX_MS = 20 * MINUTE;
+/** How long a cancelled turn has to say `turn-end` before the session is ended instead. */
+export const TURN_CANCEL_GRACE_MS = 20_000;
+/**
+ * The per-session meter's limits (session-meter.mjs). A runaway loop, not a working session, is what
+ * these catch; the person's own provider credit is the model-cost bound. B0's measured numbers tune them.
+ *   providerPerMinute  provider requests a minute (a tool loop makes 10-30; parallel sub-agents more)
+ *   cellPerMinute      cell API requests a minute (a bulk checkout read is many small ones)
+ *   tokenCeiling       ESTIMATED tokens for the whole session (input resent each request + output)
+ *   bytesPerToken      the proxy when the provider's own usage is not parsed: bytes / 4
+ */
+export const METER_LIMITS = Object.freeze({
+  providerPerMinute: 60,
+  cellPerMinute: 600,
+  tokenCeiling: 100_000_000,
+  bytesPerToken: 4,
+});
 /** The longest a handed-out key may be used without asking `keyStatus` again (D-S4). */
 export const STATUS_TTL_MS = 60_000;
 /** The relay's `/sessions/start` body: a ticket, two ids and a token. */
@@ -117,6 +140,7 @@ export const REASON_STATUS = Object.freeze({
   'provider-mismatch': 403,
   'no-access': 403,
   'no-key': 403,
+  disabled: 403,
   unknown: 403,
   used: 403,
   killed: 503,
