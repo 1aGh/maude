@@ -4,9 +4,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CLOUD_ELIMINATED, CLOUD_FORBIDDEN_STRINGS } from '../cloud-build.ts';
-import { agentsEnabledFromEnv } from '../agent-relay/relay.ts';
 import { AGENT_CONTROL_PATH, createControlAuthority } from '../agent-relay/authority.ts';
+import { agentsEnabledFromEnv } from '../agent-relay/relay.ts';
+import { CLOUD_ELIMINATED, CLOUD_FORBIDDEN_STRINGS } from '../cloud-build.ts';
 import { createAgentRelayRoutes } from '../routes/agent-relay.ts';
 import { mountRoutes } from '../routes/table.ts';
 import {

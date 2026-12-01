@@ -6,8 +6,8 @@
 // answers, in memory), and a Bun.serve in front of it standing in for server.ts's `/_ws/agent` branch.
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Server, ServerWebSocket } from 'bun';
-import { createAgentRelay, decodeTicket, withAgentSockets } from '../agent-relay/relay.ts';
 import type { AgentAuthority } from '../agent-relay/authority.ts';
+import { createAgentRelay, decodeTicket, withAgentSockets } from '../agent-relay/relay.ts';
 import { createAgentRelayRoutes } from '../routes/agent-relay.ts';
 
 const ORIGIN = 'https://cell.example.test';
