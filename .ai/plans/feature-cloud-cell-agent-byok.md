@@ -333,6 +333,7 @@ Execute in order. Each task is a self-contained slice.
 - **Files**: `apps/studio/client/v2/ai/cloud-chat/*`, `client/v2/shell/menu-runner.js`, `client/v2/ai/advanced-handlers.js`, `apps/studio/actions/agents.ts`, `client/TESTIDS.md`, `testids.json`, `dist/client.bundle.js`, `dist/styles.css`
 - **Validate**: `scripts/v2-test-lane.sh -- bun test ./test/<chat tests>`, then a live render smoke against a local cell
 - **S1 adds**: chat markdown stays image-free and links http(s) only with a click (A-N4, verified); the panel cannot be driven by canvas code (D-N3).
+- **Session start (owner, 2026-12-01: control-plane hand-off).** The chat's Start button opens a control-plane page on cloud.maude.sh (top-level, never an iframe). That page posts the CSRF form to `POST /agent/session` and hands the single-use ticket back to the cell by a top-level redirect to the cell's main origin (ticket in the URL fragment, never the query, so it stays out of logs), where the shell passes it to `/_api/agent/start`. No cross-origin allow-list for any cell shell.
 
 #### Task 2.6: ADD ceilings, kill switch, telemetry
 
