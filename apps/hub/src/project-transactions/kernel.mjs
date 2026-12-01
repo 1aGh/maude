@@ -1441,6 +1441,21 @@ export function createKernel({
       if (typeof auth.stamp.subject === 'string') origin.subject = auth.stamp.subject.slice(0, 320);
       if (typeof auth.stamp.sid === 'string') origin.sid = auth.stamp.sid.slice(0, 64);
     }
+    // The AGENT'S mark is the cell's, never the body's (what the desktop reads to mark a cloud agent's
+    // writes: `origin.client === 'maude-agent'` + a non-empty `sessionId`). An agent-token caller gets
+    // both forced from its token — whatever the body says, and even when it says nothing — and nobody
+    // else may claim them: a person's or a desktop's `maude-agent` claim is dropped with its session.
+    if (
+      auth.stamp?.channel === 'agent-session' &&
+      typeof auth.stamp.sid === 'string' &&
+      auth.stamp.sid
+    ) {
+      origin.client = 'maude-agent';
+      origin.sessionId = auth.stamp.sid.slice(0, 128);
+    } else if (origin.client === 'maude-agent') {
+      delete origin.client;
+      delete origin.sessionId;
+    }
     const proposalHash = sha256(bytes);
     const actor = auth.actor;
     const tx = p.transactionId;
