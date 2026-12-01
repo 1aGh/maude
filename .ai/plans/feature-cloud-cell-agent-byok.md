@@ -347,7 +347,7 @@ Web-only feature (browser studio). Native iOS/Android are not applicable and are
 
 ## Acceptance Criteria
 
-- [ ] Task 0 signed by the owner; provider terms quoted in DDR-253
+- [x] Task 0 signed by the owner; provider terms quoted in DDR-253 (f62cb9b8f)
 - [ ] B0 note with numbers and GO on every stop condition
 - [ ] S1 and S2: 0 open blockers
 - [ ] The cell binary, `CLOUD_ELIMINATED`, `CLOUD_FORBIDDEN_STRINGS`, the REFUSED `/_api/acp/*` + `/_api/agents` entries and the browser-free cell guards are byte-identical to v2.3.0
