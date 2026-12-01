@@ -140,7 +140,7 @@ export const INITIAL_CHAT = Object.freeze({
   items: [],
   perms: [],
   elicits: [],
-  /** rel → { rel, step: 'ask' | 'asking' | 'ready' | 'sending' | 'kept' | 'done' | 'failed', description } */
+  /** key → { key, kind: 'delete' | 'instruction' | 'cross-canvas', rel, step: 'ask' | 'asking' | 'ready' | 'sending' | 'sent' | 'kept' | 'done' | 'failed', description, sources? } — a deletion's key is its file */
   held: {},
   lastSeq: 0,
   changed: 0,
@@ -388,12 +388,42 @@ function onWriteback(state, frame) {
     } else failed += 1;
   }
   s = { ...s, held, changed: s.changed + changed, failed: s.failed + failed };
-  for (const h of (Array.isArray(frame.held) ? frame.held : []).slice(0, 200)) {
+  return foldHeld(s, frame.held);
+}
+
+/** Held-card key: a deletion is keyed by its file; the other holds by `<kind>:<file>` (one file can be both). */
+export const heldKey = (kind, rel) => (kind === 'delete' ? rel : `${kind}:${rel}`);
+
+const cleanList = (v, max = 40) =>
+  Array.isArray(v)
+    ? v
+        .filter((x) => typeof x === 'string' && x)
+        .slice(0, max)
+        .map((x) => clean(x, 512))
+    : [];
+
+/**
+ * Fold the `held` rows of a `writeback` or the standing `hold` frame into cards. A deletion, a loaded-on-
+ * confirm instruction file and a cross-canvas write each get a card (the cell's own words are fetched later);
+ * the other kinds are one quiet note in OUR words. A row the sidecar lists again while its card is `done`,
+ * `failed` or `sent` re-opens it (still held = still needs the person); a `kept` card stays kept.
+ */
+function foldHeld(state, rows) {
+  let s = state;
+  for (const h of (Array.isArray(rows) ? rows : []).slice(0, 200)) {
     const rel = typeof h?.rel === 'string' ? clean(h.rel, 512) : '';
     if (!rel) continue;
-    if (h.kind === 'delete') {
-      if (!s.held[rel] || s.held[rel].step === 'done' || s.held[rel].step === 'failed')
-        s = { ...s, held: { ...s.held, [rel]: { rel, step: 'ask', description: null } } };
+    if (h.kind === 'delete' || h.kind === 'instruction' || h.kind === 'cross-canvas') {
+      const key = heldKey(h.kind, rel);
+      const cur = s.held[key];
+      if (!cur || cur.step === 'done' || cur.step === 'failed' || cur.step === 'sent') {
+        const card = { key, kind: h.kind, rel, step: 'ask', description: null };
+        if (h.kind === 'cross-canvas') {
+          card.sources = cleanList(h.sources);
+          card.destinations = cleanList(h.destinations);
+        }
+        s = { ...s, held: { ...s.held, [key]: card } };
+      }
     } else if (HELD_WORDS[h.kind]) {
       s = note(s, `${rel} ${HELD_WORDS[h.kind]}, so it was left as it was.`);
     }
@@ -430,6 +460,9 @@ export function reduceFrame(state, frame, { label = 'Your AI' } = {}) {
       return onUpdate(state, frame);
     case 'writeback':
       return onWriteback(state, frame);
+    case 'hold':
+      // the standing list: sent when the checkout fills and again whenever a person attaches
+      return foldHeld(state, frame.held);
     case 'permission-request': {
       if (typeof frame.id !== 'string' || !frame.id) return state;
       if (state.perms.some((p) => p.id === frame.id)) return state;
@@ -461,10 +494,12 @@ export function reduceFrame(state, frame, { label = 'Your AI' } = {}) {
     }
     case 'error': {
       let s = state;
-      if (frame.code === 'apply-delete-refused') {
+      if (frame.code === 'apply-delete-refused' || frame.code === 'apply-hold-refused') {
+        const want = frame.code === 'apply-hold-refused' ? 'hold' : 'delete';
         const held = { ...s.held };
         for (const k of Object.keys(held))
-          if (held[k].step === 'sending') held[k] = { ...held[k], step: 'ask' };
+          if (held[k].step === 'sending' && (held[k].kind === 'delete') === (want === 'delete'))
+            held[k] = { ...held[k], step: 'ask' };
         s = { ...s, held };
       }
       return note(s, clean(frame.message, 300) || 'Something went wrong.', 'error');

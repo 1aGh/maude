@@ -16,8 +16,8 @@
 //
 // WHAT THIS DOES NOT DO (D-N3, the panel is not drivable by canvas code): it listens to NO `message` event and
 // NO shell event (`maude:ai-send`, ask-AI bridges); the only things that can send a prompt are this store's own
-// `send()` (the composer's button) and nothing else. A deletion goes out only from `confirmDelete`, which the
-// card's Delete button alone calls, with a nonce the cell minted for the cell's own description of it.
+// `send()` (the composer's button) and nothing else. A deletion or a held instruction file / cross-canvas write goes out only from
+// `confirmHeld` (`confirmDelete`), which the card's confirm button alone calls, with a nonce the cell minted for the cell's own description of it.
 //
 // TESTS inject `fetch`, `WebSocket`, `location`, `history` and `storage`; nothing here reads a global at import.
 
@@ -180,7 +180,7 @@ export function createCloudChatStore(deps = {}) {
       return;
     }
     set((s) => reduceFrame(s, frame, { label: label() }));
-    if (frame?.t === 'writeback') describePending();
+    if (frame?.t === 'writeback' || frame?.t === 'hold') describePending();
   }
 
   function connect(sid, provider) {
@@ -274,21 +274,23 @@ export function createCloudChatStore(deps = {}) {
     void refreshStatus();
   }
 
-  // ── held deletions: the cell's words, then the person's click, then a nonce
+  // ── held things (a deletion, an instruction file, a cross-canvas write): the cell's words, then the
+  // person's click, then a nonce. The body NAMES the action; the description is the cell's, never the AI's.
+  const askBody = (h) => (h.kind === 'delete' ? { rel: h.rel } : { action: h.kind, rel: h.rel });
   function describePending() {
     for (const h of Object.values(state.held)) {
       if (h.step !== 'ask') continue;
-      set((s) => ({ held: { ...s.held, [h.rel]: { ...s.held[h.rel], step: 'asking' } } }));
+      set((s) => ({ held: { ...s.held, [h.key]: { ...s.held[h.key], step: 'asking' } } }));
       void (async () => {
-        const r = await call('/_api/agent/confirm', { method: 'POST', body: { rel: h.rel } });
+        const r = await call('/_api/agent/confirm', { method: 'POST', body: askBody(h) });
         const description = typeof r.body?.description === 'string' ? r.body.description : null;
         set((s) =>
-          s.held[h.rel]
+          s.held[h.key]
             ? {
                 held: {
                   ...s.held,
-                  [h.rel]: {
-                    ...s.held[h.rel],
+                  [h.key]: {
+                    ...s.held[h.key],
                     step: r.ok && description ? 'ready' : 'failed',
                     description,
                   },
@@ -418,28 +420,55 @@ export function createCloudChatStore(deps = {}) {
       set({ ...INITIAL_CHAT, status: state.status, landed: state.landed });
     },
 
-    /** ONLY the Delete button of a held-deletion card calls this. */
-    async confirmDelete(rel) {
-      const h = state.held[rel];
+    /**
+     * ONLY the confirm button of a held card calls this (Delete, Load it, Save it). `key` is the card's key:
+     * a deletion's file, else `<kind>:<file>`. It echoes the cell's own description for a nonce, then sends
+     * `apply-delete` or `apply-hold` with it — nothing else in this store can.
+     */
+    async confirmHeld(key) {
+      const h = state.held[key];
       if (!h || h.step !== 'ready' || !h.description || state.conn !== 'open') return false;
-      set((s) => ({ held: { ...s.held, [rel]: { ...s.held[rel], step: 'sending' } } }));
+      const fail = () =>
+        set((s) => ({ held: { ...s.held, [key]: { ...s.held[key], step: 'failed' } } }));
+      set((s) => ({ held: { ...s.held, [key]: { ...s.held[key], step: 'sending' } } }));
       const r = await call('/_api/agent/confirm', {
         method: 'POST',
-        body: { rel, description: h.description },
+        body: { ...askBody(h), description: h.description },
       });
       if (!r.ok || typeof r.body?.nonce !== 'string') {
-        set((s) => ({ held: { ...s.held, [rel]: { ...s.held[rel], step: 'failed' } } }));
+        fail();
         return false;
       }
-      const sent = send({ t: 'apply-delete', rel, nonce: r.body.nonce });
-      if (!sent) set((s) => ({ held: { ...s.held, [rel]: { ...s.held[rel], step: 'failed' } } }));
+      const sent = send(
+        h.kind === 'delete'
+          ? { t: 'apply-delete', rel: h.rel, nonce: r.body.nonce }
+          : { t: 'apply-hold', kind: h.kind, rel: h.rel, nonce: r.body.nonce }
+      );
+      if (!sent) fail();
+      // a hold has no outcome row the card can follow: it settles at "sent" until the AI lists it again
+      else if (h.kind !== 'delete')
+        set((s) =>
+          s.held[key]?.step === 'sending'
+            ? { held: { ...s.held, [key]: { ...s.held[key], step: 'sent' } } }
+            : s
+        );
       return sent;
     },
 
-    keepDelete(rel) {
+    /** ONLY the Delete button of a held-deletion card calls this. */
+    confirmDelete(rel) {
+      return api.confirmHeld(rel);
+    },
+
+    /** Leave a held thing as it was: nothing is sent, the cell's nonce is never minted. */
+    keepHeld(key) {
       set((s) =>
-        s.held[rel] ? { held: { ...s.held, [rel]: { ...s.held[rel], step: 'kept' } } } : s
+        s.held[key] ? { held: { ...s.held, [key]: { ...s.held[key], step: 'kept' } } } : s
       );
+    },
+
+    keepDelete(rel) {
+      api.keepHeld(rel);
     },
   };
   return api;
