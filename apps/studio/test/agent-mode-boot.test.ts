@@ -1,0 +1,240 @@
+// Task 2.3 — `maude-server --agent` end to end over a mock ACP adapter and a fake cell: the boot
+// refuses on a secret, needs no `.design/`, fills a checkout, runs the EXISTING bridge, carries the
+// agent's edit back through the cell, and hands the agent child a placeholder and nothing else.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { AgentBootRefused, startAgentMode } from '../agent-mode.ts';
+import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
+import { RELAY_HEADER } from '../agent-mode/relay-server.ts';
+import { DESKTOP_ONLY_MESSAGE, maudeShimScript, WINDOW_VERBS } from '../agent-mode/provider.ts';
+import type { Frame } from '../agent-mode/session.ts';
+import { fakeCell, sha } from './_agent-mode-cell.ts';
+
+const ADAPTER = join(import.meta.dir, 'fixtures', 'agent-mode-adapter.mjs');
+const SESSION = 's_abcdefgh12';
+const RELAY_SECRET = 'relay-secret-0123456789abcdefghijklmnop';
+const HOME_TSX = `import { DesignCanvas } from '@maude/canvas-lib';\nexport default () => <DesignCanvas />;\n`;
+
+let home: string;
+let savedEnv: Record<string, string | undefined>;
+let stops: Array<() => Promise<void>> = [];
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'agent-mode-home-'));
+  savedEnv = { ...process.env };
+});
+afterEach(async () => {
+  for (const s of stops) await s();
+  stops = [];
+  for (const k of Object.keys(process.env)) delete process.env[k];
+  Object.assign(process.env, savedEnv);
+  rmSync(home, { recursive: true, force: true });
+});
+
+const baseEnv = (over: Record<string, string> = {}) => ({
+  MAUDE_AGENT_PROVIDER: 'claude',
+  MAUDE_AGENT_CELL_URL: 'http://cell.internal',
+  MAUDE_AGENT_SESSION: SESSION,
+  MAUDE_NO_EGRESS: '1',
+  ANTHROPIC_API_KEY: PLACEHOLDER_KEY,
+  PATH: process.env.PATH ?? '/usr/bin:/bin',
+  HOME: home,
+  LANG: 'C.UTF-8',
+  MAUDE_ACP_ADAPTER_ENTRY: ADAPTER,
+  MAUDE_ACP_RUNTIME: process.execPath,
+  MAUDE_CLAUDE_BIN: process.execPath,
+  ...over,
+});
+
+const cell = () =>
+  fakeCell({
+    docs: [{ doc: 'home', path: 'screens/home.tsx', lanes: { html: HOME_TSX } }],
+    files: { 'assets/logo.png': new Uint8Array([1, 2, 3]) },
+  });
+
+async function boot(c = cell(), over: Record<string, string> = {}) {
+  const handle = await startAgentMode({
+    env: baseEnv(over),
+    applyToProcess: true,
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: c.fetch,
+    realMaude: null,
+  });
+  stops.push(() => handle.stop());
+  return { handle, cell: c };
+}
+
+function relay(port: number) {
+  return new Promise<{ ws: WebSocket; frames: Frame[]; waitFor: (t: string, n?: number) => Promise<Frame> }>(
+    (resolve, reject) => {
+      const frames: Frame[] = [];
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/acp`, { headers: { [RELAY_HEADER]: RELAY_SECRET } } as never);
+      ws.onmessage = (e) => frames.push(JSON.parse(String(e.data)));
+      ws.onerror = () => reject(new Error('relay refused'));
+      ws.onopen = () =>
+        resolve({
+          ws,
+          frames,
+          async waitFor(t, n = 1) {
+            const end = Date.now() + 15000;
+            while (frames.filter((f) => f.t === t).length < n && Date.now() < end)
+              await new Promise((r) => setTimeout(r, 20));
+            const got = frames.filter((f) => f.t === t);
+            if (got.length < n) throw new Error(`no ${t} frame; saw ${frames.map((f) => f.t).join(',')}`);
+            return got[n - 1] as Frame;
+          },
+        });
+    }
+  );
+}
+
+describe('boot', () => {
+  test('refuses on a stray token or secret, before it touches anything', async () => {
+    for (const name of ['GITHUB_TOKEN', 'HUB_SECRET', 'MAUDE_S3_SECRET_ACCESS_KEY', 'MAUDE_AGENT_TOKEN']) {
+      const err = await startAgentMode({ env: baseEnv({ [name]: 'x' }), applyToProcess: true }).catch((e) => e);
+      expect(err).toBeInstanceOf(AgentBootRefused);
+      expect((err as AgentBootRefused).code).toBe('secret-in-env');
+      expect((err as AgentBootRefused).names).toContain(name);
+    }
+    expect(existsSync(join(home, '.maude-agent'))).toBe(false);
+    expect(existsSync(join(home, '.claude'))).toBe(false);
+    // and the process env was left alone
+    expect(process.env.PATH).toBe(savedEnv.PATH);
+  });
+
+  test('a real key in the key var refuses; a provider without gate wiring refuses', async () => {
+    const real = await startAgentMode({ env: baseEnv({ ANTHROPIC_API_KEY: 'a-real-key-value' }) }).catch((e) => e);
+    expect(real.code).toBe('key-not-placeholder');
+    const codex = await startAgentMode({
+      env: baseEnv({ MAUDE_AGENT_PROVIDER: 'codex', OPENAI_API_KEY: PLACEHOLDER_KEY, ANTHROPIC_API_KEY: undefined as never }),
+    }).catch((e) => e);
+    expect(codex.code).toBe('provider-not-wired');
+  });
+
+  test('needs no .design/, writes no _server.json, and keeps state beside the checkout, not in it', async () => {
+    const { handle } = await boot();
+    const work = join(home, '.maude-agent', SESSION, 'work');
+    await handle.session.checkoutDone;
+    expect(handle.session.checkoutStatus.state).toBe('ready');
+    // the process's own cwd never grew a .design/
+    expect(existsSync(join(process.cwd(), '.design'))).toBe(false);
+    expect(existsSync(join(work, '.design/_server.json'))).toBe(false);
+    expect(readFileSync(join(work, '.design/screens/home.tsx'), 'utf8')).toBe(HOME_TSX);
+    // the placeholder and the gate's base URL, in the session's own HOME
+    const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
+    expect(settings.env.ANTHROPIC_BASE_URL).toBe('http://anthropic.internal');
+    expect(settings.env.DISABLE_TELEMETRY).toBe('1');
+    const keys = readFileSync(join(home, '.config/maude/keys.json'), 'utf8');
+    expect(keys).toContain(PLACEHOLDER_KEY);
+    expect(keys.match(/"key"/g)?.length).toBe(1);
+  });
+});
+
+describe('a turn', () => {
+  test('the child agent holds only the placeholder; its edit goes back through the cell; resume state stays out of the checkout', async () => {
+    const { handle, cell: c } = await boot();
+    const r = await relay(handle.port);
+    const hello = await r.waitFor('hello');
+    expect(hello).toMatchObject({ protocol: 1, session: SESSION, provider: 'claude' });
+    await handle.session.checkoutDone;
+
+    r.ws.send(JSON.stringify({ t: 'prompt', text: 'make it better' }));
+    await r.waitFor('turn-end');
+
+    // 1. what the agent child saw of the environment
+    const upd = r.frames.find(
+      (f) => f.t === 'update' && JSON.stringify(f).includes('ENV=')
+    ) as Frame;
+    const text = (upd.update as { content: { text: string } }).content.text;
+    const env = JSON.parse(text.slice('ENV='.length)) as Record<string, string>;
+    expect(env.ANTHROPIC_API_KEY).toBe(PLACEHOLDER_KEY);
+    expect(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('1');
+    expect(env.ANTHROPIC_BASE_URL).toBeUndefined(); // the shared scrub drops it; settings.json carries it
+    expect(env.HOME).toBe(home);
+    expect(env.MAUDE_AGENT_ACTOR).toBe('maude-chat');
+    expect(env.MAUDE_SESSION_ROOT).toBe(join(home, '.maude-agent', SESSION, 'work'));
+    const secretish = Object.keys(env).filter((k) => /TOKEN|SECRET|PASSW|API_KEY|AUTH|CREDENTIAL/i.test(k));
+    expect(secretish).toEqual(['ANTHROPIC_API_KEY']);
+    expect(Object.values(env).join('\n')).not.toContain(RELAY_SECRET);
+    expect(Object.keys(env).filter((k) => /^(HUB_|CELL_|AWS_|MAUDE_S3_|MAUDE_RENDER_|MAUDE_AGENT_TOKEN)/.test(k))).toEqual([]);
+
+    // 2. the edit travelled back as one proposal on the hash the checkout started from
+    const wb = await r.waitFor('writeback');
+    expect(wb.outcomes).toEqual([{ what: 'home:html', status: 'accepted' }]);
+    expect(c.proposals).toHaveLength(1);
+    const op = c.proposals[0].action.operations[0];
+    expect(op).toMatchObject({ op: 'lane.replace', doc: 'home', lane: 'html', base: sha(HOME_TSX) });
+    expect(op.content).toBe(`${HOME_TSX}// edited by the agent\n`);
+    expect(c.proposals[0].origin.chatId).toBe(SESSION);
+    expect(c.seen.every((s) => !('authorization' in s.headers))).toBe(true);
+
+    // 3. transcripts for resume live beside the checkout, never in it (A-N3), and never went back
+    const root = join(home, '.maude-agent', SESSION);
+    expect(existsSync(join(root, 'chat/transcript.jsonl'))).toBe(true);
+    expect(existsSync(join(root, 'work/chat'))).toBe(false);
+    expect(JSON.stringify(c.proposals)).not.toContain('transcript');
+    r.ws.close();
+  }, 30000);
+
+  test('a second turn with the relay gone does not wedge: the next relay attaches to the same session', async () => {
+    const { handle } = await boot();
+    const r1 = await relay(handle.port);
+    await handle.session.checkoutDone;
+    r1.ws.close();
+    const r2 = await relay(handle.port);
+    await r2.waitFor('hello');
+    r2.ws.send(JSON.stringify({ t: 'attach', seq: 0 }));
+    const attached = await r2.waitFor('attached');
+    expect(attached).toMatchObject({ chat: SESSION, running: false });
+    r2.ws.close();
+  }, 20000);
+
+  test('the relay needs the secret: a loopback client without it never reaches the session', async () => {
+    const { handle } = await boot();
+    const first = await relay(handle.port);
+    await first.waitFor('hello');
+    const rogue = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${handle.port}/acp`);
+      ws.onopen = () => resolve(true);
+      ws.onerror = () => resolve(false);
+    });
+    expect(rogue).toBe(false);
+    first.ws.close();
+  });
+});
+
+describe('window verbs', () => {
+  const run = (script: string, args: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-mode-shim-'));
+    const file = join(dir, 'maude');
+    writeFileSync(file, script, { mode: 0o755 });
+    chmodSync(file, 0o755);
+    const p = Bun.spawnSync(['sh', file, ...args]);
+    rmSync(dir, { recursive: true, force: true });
+    return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+  };
+  const real = join(mkdtempSync(join(tmpdir(), 'agent-mode-real-')), 'real-maude');
+  writeFileSync(real, '#!/bin/sh\necho "REAL $@"\n', { mode: 0o755 });
+  chmodSync(real, 0o755);
+  const shim = maudeShimScript(real);
+
+  test('a window verb answers "desktop only" and never reaches the real maude', () => {
+    for (const verb of ['open', 'screenshot', 'history', 'serve', 'comments']) {
+      const r = run(shim, ['design', verb, 'x']);
+      expect(r.code).toBe(2);
+      expect(r.err.trim()).toBe(DESKTOP_ONLY_MESSAGE(verb));
+      expect(r.out).toBe('');
+    }
+    expect(WINDOW_VERBS).toContain('open');
+  });
+
+  test('file-only verbs and other commands run as ever', () => {
+    expect(run(shim, ['design', 'prep', '--json']).out.trim()).toBe('REAL design prep --json');
+    expect(run(shim, ['design', 'svg-optimize', 'a.svg']).out.trim()).toBe('REAL design svg-optimize a.svg');
+    expect(run(shim, ['doctor']).out.trim()).toBe('REAL doctor');
+  });
+});
