@@ -1,5 +1,6 @@
 {
   "env": {
+    "ANTHROPIC_BASE_URL": "http://anthropic.internal",
     "DISABLE_AUTOUPDATER": "1",
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",

@@ -36,6 +36,7 @@ import {
 } from './agent-mode/env.ts';
 import {
   ensureLayout,
+  GateConfigMissingError,
   installMaudeShim,
   ProviderNotWiredError,
   pointProviderAtGate,
@@ -76,6 +77,8 @@ export interface StartAgentOptions {
   makeBridge?: Parameters<typeof createAgentSession>[0]['makeBridge'];
   /** Test seam: the real `maude` the window-verb shim hands other commands to. */
   realMaude?: string | null;
+  /** Test seam: Codex's system config (default `/etc/codex/config.toml`, the image's read-only layer). */
+  codexSystemConfig?: string;
 }
 
 export interface AgentHandle {
@@ -136,12 +139,22 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
   const prevXdg = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = kept.XDG_CONFIG_HOME;
   try {
-    pointProviderAtGate(config.provider, home, targetEnv, {
-      setPlaceholderKey: (provider: AgentProvider, value: string) => {
-        if (provider === 'claude') setClaudeApiKey(value, true);
-        else setChatKey(provider, value);
+    pointProviderAtGate(
+      config.provider,
+      home,
+      targetEnv,
+      {
+        setPlaceholderKey: (provider: AgentProvider, value: string) => {
+          if (provider === 'claude') setClaudeApiKey(value, true);
+          else setChatKey(provider, value);
+        },
       },
-    });
+      { codexSystemConfig: opts.codexSystemConfig }
+    );
+  } catch (err) {
+    if (err instanceof GateConfigMissingError)
+      throw new AgentBootRefused('gate-config-missing', err.message);
+    throw err;
   } finally {
     if (opts.applyToProcess === false) {
       if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;

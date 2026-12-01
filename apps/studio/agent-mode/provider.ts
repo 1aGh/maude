@@ -13,9 +13,16 @@
 //           door a non-secret base URL has without touching the bridge.
 //   gemini  the placeholder in the chat-key slot; `GOOGLE_GEMINI_BASE_URL` in the process env (the
 //           scrub does not drop it; the conformance probe points Gemini at a base URL the same way).
-//   codex   NOT WIRED. codex-acp reads its base URL from a config.toml the launch policy writes
-//           (acp/policy/launch-codex.ts), and `OPENAI_BASE_URL` is scrubbed — a Codex session needs a
-//           launch-policy hook that belongs to Phase 3. The boot refuses it, loudly.
+//   codex   the placeholder in the chat-key slot (OPENAI_API_KEY + the api-key login request, chat-key.ts);
+//           the PROVIDER is the image's own system config, `/etc/codex/config.toml` (root-owned, so the
+//           agent's shell cannot rewrite it, S1 A-S1): `model_provider = "maude_gate"` with
+//           `base_url = http://openai.internal/v1`. The Maude-owned CODEX_HOME the bridge rewrites at every
+//           spawn (acp/policy/codex-home.ts) names no provider, and the launch policy's CODEX_CONFIG
+//           (acp/policy/launch-codex.ts) does not either, so the system layer is what the session runs on
+//           (measured by the conformance probe). The boot REFUSES a Codex session whose system config
+//           does not name the gate: without it Codex would send the placeholder to api.openai.com.
+//           `MODEL_PROVIDER` rides the process env as the second statement of the same fact (codex-acp
+//           passes it to the thread start; the scrub keeps it).
 //
 // Nothing here is a secret: the placeholder is a constant and the hosts are internal names. The
 // real credentials never exist in this container.
@@ -32,16 +39,62 @@ export const PROVIDER_INTERNAL_HOST: Readonly<Record<AgentProvider, string>> = O
   gemini: 'http://gemini.internal',
 });
 
-/** Providers whose gate wiring exists in phase 1. */
+/** Providers whose gate wiring exists. */
 export const WIRED_PROVIDERS: ReadonlySet<AgentProvider> = new Set<AgentProvider>([
   'claude',
+  'codex',
   'gemini',
 ]);
+
+/** The model provider id Codex's system config names for the gate (infra/agent/config/codex/codex/config.toml). */
+export const CODEX_GATE_PROVIDER = 'maude_gate';
+/** Where the image keeps it: Codex's system layer, on a read-only path. */
+export const CODEX_SYSTEM_CONFIG = '/etc/codex/config.toml';
+
+/**
+ * What is wrong with a Codex system config that is supposed to point the session at the gate, or null.
+ * Line-level, not a TOML parser: the file is ours (two dozen lines, no inline tables), and the conformance
+ * probe proves Codex really behaves as it says.
+ */
+export function codexGateConfigProblem(toml: string): string | null {
+  const lines = toml.split('\n').map((l) => l.replace(/\s+#.*$/, '').trim());
+  const top = lines.slice(
+    0,
+    Math.max(
+      0,
+      lines.findIndex((l) => l.startsWith('['))
+    ) || lines.length
+  );
+  if (!top.includes(`model_provider = "${CODEX_GATE_PROVIDER}"`))
+    return `it does not set model_provider = "${CODEX_GATE_PROVIDER}"`;
+  const at = lines.indexOf(`[model_providers.${CODEX_GATE_PROVIDER}]`);
+  if (at === -1) return `it has no [model_providers.${CODEX_GATE_PROVIDER}] table`;
+  const rest = lines.slice(at + 1);
+  const end = rest.findIndex((l) => l.startsWith('['));
+  const table = end === -1 ? rest : rest.slice(0, end);
+  const want = `base_url = "${PROVIDER_INTERNAL_HOST.codex}/v1"`;
+  if (!table.includes(want)) return `its ${CODEX_GATE_PROVIDER} provider does not use ${want}`;
+  if (!table.includes('supports_websockets = false'))
+    return `its ${CODEX_GATE_PROVIDER} provider must set supports_websockets = false`;
+  return null;
+}
+
+export class GateConfigMissingError extends Error {
+  constructor(
+    readonly provider: AgentProvider,
+    problem: string
+  ) {
+    super(
+      `the ${provider} agent would not reach the egress gate: ${problem}. Refusing to boot rather than let it call its vendor directly.`
+    );
+    this.name = 'GateConfigMissingError';
+  }
+}
 
 export class ProviderNotWiredError extends Error {
   constructor(readonly provider: AgentProvider) {
     super(
-      `the ${provider} agent is not wired to the egress gate yet (its base URL needs a launch-policy hook); only ${[...WIRED_PROVIDERS].join(' and ')} boot in this phase`
+      `the ${provider} agent is not wired to the egress gate; only ${[...WIRED_PROVIDERS].join(', ')} boot`
     );
     this.name = 'ProviderNotWiredError';
   }
@@ -100,10 +153,24 @@ export function pointProviderAtGate(
   provider: AgentProvider,
   home: string,
   env: Record<string, string | undefined>,
-  store: { setPlaceholderKey(provider: AgentProvider, value: string): void }
+  store: { setPlaceholderKey(provider: AgentProvider, value: string): void },
+  opts: { codexSystemConfig?: string } = {}
 ): { baseUrl: string } {
   if (!WIRED_PROVIDERS.has(provider)) throw new ProviderNotWiredError(provider);
   const baseUrl = PROVIDER_INTERNAL_HOST[provider];
+  if (provider === 'codex') {
+    // Before the placeholder is stored or anything is set: a session that cannot reach the gate must
+    // not start. The system config is the one place the agent's shell cannot rewrite.
+    const file = opts.codexSystemConfig ?? CODEX_SYSTEM_CONFIG;
+    let text: string | null = null;
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch {
+      text = null;
+    }
+    const problem = text === null ? `${file} is missing` : codexGateConfigProblem(text);
+    if (problem) throw new GateConfigMissingError('codex', problem);
+  }
   store.setPlaceholderKey(provider, PLACEHOLDER_KEY);
   if (provider === 'claude') {
     // Vendor auto-update and telemetry off (D-S10); the base URL is the gate's internal host.
@@ -115,6 +182,8 @@ export function pointProviderAtGate(
     });
   } else if (provider === 'gemini') {
     env.GOOGLE_GEMINI_BASE_URL = baseUrl;
+  } else {
+    env.MODEL_PROVIDER = CODEX_GATE_PROVIDER;
   }
   return { baseUrl };
 }
