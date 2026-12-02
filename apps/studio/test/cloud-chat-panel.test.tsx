@@ -165,7 +165,7 @@ describe('the empty states', () => {
       status: { enabled: true, canSummon: false, blocked: 'link-guests', session: null },
     });
     expect(q('cloud-chat-empty-link-guests')?.textContent).toBe(
-      'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.'
+      'The AI can’t run in this project while it’s shared by link with people outside it. Use the AI in the desktop app. If you remove the link to use it here, check what the AI changed before you share again.'
     );
     expect(q('cloud-chat-empty-viewer')).toBeNull();
     expect(q('cloud-chat-start')).toBeNull();

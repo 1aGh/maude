@@ -183,7 +183,7 @@ export const NOTES = Object.freeze({
   viewer: 'Only people who can edit start the AI here.',
   // DDR-253 amendment (2026-12-02): no cloud AI in a project with a canvas-only audience.
   linkGuests:
-    'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.',
+    'The AI can’t run in this project while it’s shared by link with people outside it. Use the AI in the desktop app. If you remove the link to use it here, check what the AI changed before you share again.',
   unreachable: 'The AI could not be reached. Check your connection and try again.',
   keyNeeded: (provider) =>
     `The AI uses your own ${PROVIDER_LABEL[provider] ?? 'provider'} key, saved in your Maude account. Your provider bills you directly.`,

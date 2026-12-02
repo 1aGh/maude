@@ -32,7 +32,7 @@ const PROJECT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** DDR-253 amendment (2026-12-02): the one sentence for "the AI is off while the project is shared by link". */
 const LINK_GUESTS =
-  'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.';
+  'The AI can’t run in this project while it’s shared by link with people outside it. Use the AI in the desktop app. If you remove the link to use it here, check what the AI changed before you share again.';
 
 /** What `notice=` may say. Fixed words only: nothing from the query is ever echoed. */
 const NOTICES = Object.freeze({

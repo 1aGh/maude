@@ -477,7 +477,7 @@ describe('words for closes and refusals', () => {
 
   test('link guests: one plain sentence says why the AI is off and what to do, wherever it shows', () => {
     expect(NOTES.linkGuests).toBe(
-      'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.'
+      'The AI can’t run in this project while it’s shared by link with people outside it. Use the AI in the desktop app. If you remove the link to use it here, check what the AI changed before you share again.'
     );
     expect(startRefusalNote('link-guests')).toBe(NOTES.linkGuests);
   });
