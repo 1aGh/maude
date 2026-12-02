@@ -376,6 +376,12 @@ Execute in order. Each task is a self-contained slice.
 - **Validate**: S2 walks it once on the throwaway app.
 - **Done (2026-12-01, `7559dfe8b`).** `.ai/runbooks/cloud-agent-key-leak.md`. A KEK re-wrap script is owed (S2); until then routine rotation is not offered and a compromise uses the delete-all path.
 
+#### Task L: LIVE check on isolated Workers (2026-12-02)
+
+- **Done (2026-12-02, note § "Live check").** Real `apps/agent` + real `agent-outbound.mjs` on isolated `maude-e2e-spike-*` Workers on the production account (approved: "Yes, isolated"), all deleted after and verified by the lead (`containers list` / `images list`: 0 spike entries). WebSocket through `agent.internal` PASS; F8 62.5 min with no cut on any hop; idle stop at 10.03 min; dummy-key chat ends `key-rejected`, the cell leg carries the current agent token (6/6); container env = allow-list only; 12/12 outside targets blocked; cold start p50 7.0 s / p95 7.65 s. Task 2.4's live gate is met.
+- **Found:** the checkout races the session going `active` (9 of 18 starts): L1 (`egress()` waits for a pending start) and L2 (sidecar retries the first read, resends checkout state on attach) — in progress.
+- **Owed:** L3 cleanup recipe (`wrangler delete` leaves container applications billing; delete them by id) goes into the S2 / deploy runbook; L4 re-run the egress matrix once interception is live, to separate "blocked" from "not ready yet".
+
 ### Part 3: render-backed verbs (after Part 2 soaks)
 
 #### Task 3.2: ADD `screenshot` / `draw-proof` / `smoke` through `maude-render`
@@ -413,8 +419,8 @@ Web-only feature (browser studio). Native iOS/Android are not applicable and are
 - [x] B0 note with numbers and GO on every stop condition (2026-12-01: egress 12/12 blocked on Cloudflare, cold start p95 15.3 s, RSS peak 538 MiB; isolated spike Worker deleted)
 - [ ] S1 and S2: 0 open blockers (S1 2026-12-01: 7 blockers, all turned into tasks 1.3, 2.2, 2.2a, 2.8 or fixed in the plan text)
 - [ ] The cell binary, `CLOUD_ELIMINATED`, `CLOUD_FORBIDDEN_STRINGS`, the REFUSED `/_api/acp/*` + `/_api/agents` entries and the browser-free cell guards are byte-identical to v2.3.0
-- [ ] The sidecar env is the allow-list only, proven by a test and a deployed env dump
-- [ ] Egress allow-list proven red/green on a deployed sidecar
+- [x] The sidecar env is the allow-list only, proven by a test and a deployed env dump (`session-config.test.mjs`; live check row 5, 2026-12-02)
+- [x] Egress allow-list proven red/green on a deployed sidecar (live check 2026-12-02: 12/12 outside targets blocked; provider leg via the gate reached api.anthropic.com, cell leg 6/6 with the agent token; L4 re-run after interception is live still owed)
 - [ ] The key is never in a log, response, frame, cell request body or test snapshot (tests)
 - [ ] Desktop chat path and e2e lanes unchanged
 - [ ] DDR-253 Accepted; roadmap regen committed; What's New entry at GA
