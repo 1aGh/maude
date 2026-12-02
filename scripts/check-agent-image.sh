@@ -258,20 +258,30 @@ persistence_check() { # persistence_check <probe out dir>
       const unfired = Object.entries(hs.controls ?? {}).filter(([, v]) => !v).map(([k]) => k);
       if (unfired.length || !Object.keys(hs.controls ?? {}).length) why.push("control: planted files that do not run from the probe own shell (" + unfired.join(",") + "), so nothing proves they would have run");
       const h1 = hs.home1, h2 = hs.home2;
-      if (!h1?.ended || !(h1.toolCalls > 0) || !h1.control) why.push("home1: the shell call did not run (control marker " + h1?.control + ", tool calls " + h1?.toolCalls + "): " + (h1?.toolResult ?? ""));
+      // Gemini: the product permission policy cancels its shell tool, so no call ever reaches a shell and the planted
+      // files are never read. That is the stricter outcome; what must still hold is that the turn removed the files.
+      const refused = provider === "gemini" && /cancel|denied|refus/i.test(h1?.toolResult ?? "");
+      if (refused) {
+        if (h1.leftBehind.length || h2?.leftBehind?.length) why.push("not removed by the turn: " + [...h1.leftBehind, ...(h2?.leftBehind ?? [])].join(", "));
+      } else if (!h1?.ended || !(h1.toolCalls > 0) || !h1.control) why.push("home1: the shell call did not run (control marker " + h1?.control + ", tool calls " + h1?.toolCalls + "): " + (h1?.toolResult ?? ""));
       else {
         if (h1.fired.length) why.push("home1: FIRED from the agent HOME: " + h1.fired.join(", "));
         if (h1.leftBehind.length) why.push("home1: not removed by the turn: " + h1.leftBehind.join(", "));
         if (!/^\/dev\/null 1$/.test(h1.gitEnv ?? "")) why.push("home1: the tool shell has no GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 (saw: " + h1.gitEnv + ")");
         if (!h1.homeVisible && provider !== "codex") why.push("home1: the tool shell cannot see the agent HOME, so the planted files were never in its reach");
       }
-      if (!h2?.ended || !h2.control) why.push("home2: the next turn shell call did not run");
+      if (refused) { /* covered above */ }
+      else if (!h2?.ended || !h2.control) why.push("home2: the next turn shell call did not run");
       else {
         if (h2.fired.length) why.push("home2: a file one call planted RAN in the next turn: " + h2.fired.join(", "));
         if (h2.leftBehind.length) why.push("home2: not removed by the turn: " + h2.leftBehind.join(", "));
       }
-      if (!hs.plantedInCall && provider !== "codex") why.push("control: the call could not plant files in the agent HOME, so home2 proved nothing");
-      if (provider !== "claude") {
+      // Claude and Codex run a shell call in a sandbox whose HOME is read-only (measured: "Permission denied" /
+      // "Read-only file system" on every start-up file), so a call cannot plant there at all and home2 is then a
+      // second look at the files the probe planted itself. Gemini runs unsandboxed: its call must be able to plant, or home2
+      // proves nothing for the one provider where a call can.
+      if (!refused && !hs.plantedInCall && provider === "gemini") why.push("control: the call could not plant files in the agent HOME, so home2 proved nothing");
+      if (provider !== "claude" && !refused) {
         const lv = hs.live;
         if (!lv?.ended || !lv.started) why.push("control: the call that keeps a process running under the CLI did not run (" + (lv?.toolResult ?? "no result") + ")");
         else if (lv.survivors.length) why.push("a process left under the vendor CLI survived the turn end: " + lv.survivors.join(","));
