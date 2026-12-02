@@ -296,3 +296,65 @@ test('a design-library lookup that throws counts as an audience (fail closed)', 
   addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: Date.now() + 60_000 });
   assert.equal(control.handle({ op: 'mint', sid, subject: person }).body.reason, 'link-guests');
 });
+
+// D5-5 (S2 run 5): the gate half of "fail closed". A session minted while everything was fine must be refused
+// AND revoked the moment the audience question cannot be answered — not only refused to mint.
+test('a session minted earlier is refused and revoked when the token store becomes unreadable', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-flip-'));
+  dirs.push(dataDir);
+  const garbage = join(dataDir, 'not-a-database.db');
+  writeFileSync(garbage, 'this is not a database');
+  let broken = false;
+  const revocations = openAgentRevocations({ dataDir, now: () => Date.now() - 1000 });
+  const roles = createRoleLookup({ dataDir });
+  const audiences = createAudienceLookup({
+    dataDir,
+    tokensDbPath: (d) => (broken ? garbage : tokensDbPath(d)),
+  });
+  closers.push(
+    () => revocations.close(),
+    () => roles.close(),
+    () => audiences.close()
+  );
+  const control = createAgentControl({
+    secret,
+    project,
+    revocations,
+    roleFor: (s) => roles.roleFor(s),
+    audiences,
+  });
+  addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: Date.now() + 3_600_000 });
+  const { token } = control.handle({ op: 'mint', sid, subject: person }).body;
+  const r = { control, revocations };
+  assert.equal(gate(r, token), null);
+  // the store goes bad under a running session (the cell drops its cached handle and re-opens)
+  broken = true;
+  audiences.close();
+  const refused = gate(r, token);
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.reason, 'link-guests');
+  assert.equal(revocations.isRevoked(sid), true);
+  // and it stays dead once the store reads again
+  broken = false;
+  assert.equal(gate(r, token).body.reason, 'agent-revoked');
+});
+
+test('a session is refused and revoked when the audience check itself throws', () => {
+  const r = rig();
+  r.signIn('m', 'member');
+  const { token } = r.control.handle({ op: 'mint', sid, subject: person }).body;
+  const throwing = {
+    control: {
+      gate: {
+        ...r.control.gate,
+        audienceBlocked: () => {
+          throw new Error('lookup exploded');
+        },
+      },
+    },
+  };
+  const refused = gate(throwing, token);
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.reason, 'link-guests');
+  assert.equal(r.revocations.isRevoked(sid), true);
+});
