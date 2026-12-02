@@ -327,6 +327,22 @@ export function codexFilesystem(
       if (access === 'none' && !host.exists(dirname(path))) fs.delete(path);
     }
   }
+  // Linux: a `none` inside a folder that is already `none` (and no grant in between) is hidden twice;
+  // bubblewrap cannot make a mount point inside the hidden one ("Can't mkdir parents for
+  // <home>/.config/maude: Read-only file system", the cell's HOME being under the denied /tmp), so the
+  // inner entry goes. What it protected stays unreachable through its parent.
+  if (host.platform === 'linux') {
+    for (const [path, access] of [...fs]) {
+      if (access !== 'none') continue;
+      let parent: string | undefined;
+      for (const other of fs.keys()) {
+        if (other !== path && inside(path, other) && (!parent || other.length > parent.length)) {
+          parent = other;
+        }
+      }
+      if (parent && fs.get(parent) === 'none') fs.delete(path);
+    }
+  }
   return { ...Object.fromEntries(fs), ':workspace_roots': codexProtectedGlobs() };
 }
 

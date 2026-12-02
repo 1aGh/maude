@@ -380,11 +380,33 @@ describe('codex launch policy', () => {
       expect(fs[`${WORK}/.mcp.json`]).toBe('none');
       expect(fs[`${WORK}/.design/_state`]).toBe('none');
       expect(fs[`${WORK}/.design/_server.json`]).toBe('none');
-      expect(fs['/tmp/agent-home.x/.config/maude']).toBe('none');
+      // a none inside a folder that is already none is hidden twice, and bubblewrap cannot mount
+      // inside the hidden one ("Can't mkdir parents … Read-only file system"): the cell's credential
+      // folder sits under the denied /tmp, so it is covered by its parent
+      expect(fs['/tmp/agent-home.x/.config/maude']).toBeUndefined();
+      expect(fs['/tmp']).toBe('none');
       // the folders that hold people's files and the temp folders are still denied
       expect(fs['/home']).toBe('none');
       expect(fs['/tmp']).toBe('none');
       expect(fs[WORK]).toBe('write');
+    });
+
+    test('a none covered by a none parent is dropped, one with a grant in between or no covering parent stays', () => {
+      const host = linux((p) => present.has(p) || p === '/opt' || p === '/srv/u');
+      const fs = codexCfg(
+        ctx({
+          scopeRoot: WORK,
+          readRoots: [WORK],
+          writeRoots: [WORK],
+          designRoots: [`${WORK}/.design`],
+          credentialPaths: { dirs: ['/opt/cred', '/srv/u/.ssh', `${WORK}/.secrets`], files: [] },
+        }),
+        { ...host, home: '/srv/u' }
+      ).permissions.maude.filesystem;
+      expect(fs['/srv']).toBe('none'); // the user tree
+      expect(fs['/srv/u/.ssh']).toBeUndefined(); // under it
+      expect(fs['/opt/cred']).toBe('none'); // outside every denied tree
+      expect(fs[`${WORK}/.secrets`]).toBe('none'); // the nearest parent is the write root
     });
 
     test('a read root inside the write root is left out (bubblewrap would make it read-only); other reads stay', () => {
