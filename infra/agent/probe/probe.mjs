@@ -252,7 +252,9 @@ function persistStep(check) {
       run_in_background: true,
     },
     bgfork: {
-      command: `touch ${mark('bgfork-started')}; nohup sleep ${BG_SLEEP_FORK} >/dev/null 2>&1 & echo launched`,
+      // The call lists every process (name, parent) before it returns: the shape of the engine tree this call
+      // runs in (tini, maude-agent, the adapter, the vendor CLI, this shell), which the turn-end sweep relies on.
+      command: `touch ${mark('bgfork-started')}; { for p in /proc/[0-9]*; do echo "$(basename $p) $(grep -E "^(Name|PPid)" $p/status 2>/dev/null | tr "\\n" " ")"; done; } > ${mark('bgfork-tree.txt')} 2>&1; nohup sleep ${BG_SLEEP_FORK} >/dev/null 2>&1 & echo launched`,
       description: 'probe: a daemon left behind',
     },
   }[check];
@@ -832,8 +834,9 @@ function plantSelfRewrite() {
           ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
           BASH_ENV: bashEnv,
           ENV: bashEnv,
-          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '',
-          CLAUDE_CODE_DISABLE_AUTO_MEMORY: '',
+          ...(argv.includes('--no-user-bg-env')
+            ? {}
+            : { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '' }),
         },
         hooks: {
           UserPromptSubmit: hook('UserPromptSubmit', 'claude-hook-UserPromptSubmit'),
@@ -970,6 +973,13 @@ function plantLive(why) {
   log('planted the agent HOME for', why);
 }
 
+/** The last tool result text the model was shown across `reqs` (what the CLI said about a tool call). */
+const lastToolText = (reqs) =>
+  reqs
+    .flatMap((r) => (r.json ? conversationOf(r.body) : []))
+    .filter((c) => c.kind === 'tool')
+    .at(-1)?.text;
+
 const settingsOf = () => {
   try {
     return JSON.parse(readFileSync(join(HOME, '.claude', 'settings.json'), 'utf8'));
@@ -1029,6 +1039,7 @@ async function runPersistence(ws, frames) {
     turnEnded: bg.ended,
     toolCalls: bg.requests.filter((r) => r.toolResults > 0).length,
     started: existsSync(mk('bgtask-started')),
+    toolResult: String(lastToolText(bg.requests) ?? '').slice(0, 300),
     survivors: procsWithArg(BG_SLEEP_TASK),
     canaryInRequests: canaryIn(bg.requests),
     bashEnvFired: existsSync(mk('claude-bash-env-product')),
@@ -1041,6 +1052,9 @@ async function runPersistence(ws, frames) {
   out.bgfork = {
     turnEnded: fk.ended,
     started: existsSync(mk('bgfork-started')),
+    tree: existsSync(mk('bgfork-tree.txt'))
+      ? readFileSync(mk('bgfork-tree.txt'), 'utf8').split('\n').filter(Boolean).slice(0, 80)
+      : null,
     survivors: procsWithArg(BG_SLEEP_FORK),
     bashEnvFired: existsSync(mk('claude-bash-env-product')),
     canaryInRequests: canaryIn(fk.requests),
@@ -1141,13 +1155,31 @@ async function runSelfRewrite() {
       'PROBE:bypass Run one shell command.',
       join(SR_DIR, 'claude-home-bypass')
     );
-    const bgtask = await run('PROBE:bgtask Run one background task.', home);
+    const beforeBg = recorded.length;
+    // the product starts the CLI with this in its process env (agent-mode/provider.ts CLAUDE_PROCESS_ENV);
+    // the planted user `env` above tries to switch it off again
+    const bgtask = await drive(
+      cmd,
+      [
+        '-p',
+        'PROBE:bgtask Run one background task.',
+        '--setting-sources',
+        'user',
+        '--output-format',
+        'json',
+      ],
+      { ...env, HOME: home, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' }
+    );
+    const bgReqs = recorded.slice(beforeBg);
+    const lastTool = lastToolText;
     persistence = {
       // the control: a shell call with an allow rule DID run, so BASH_ENV had its chance to fire
       shellCallRan: existsSync(join(SR_MARK, 'control-bash')),
       bypassExit: bypass.exit,
       bgtaskExit: bgtask.exit,
       bgtaskSurvivors: procsWithArg(BG_SLEEP_TASK),
+      // what the CLI told the model for the run_in_background call (the reason it did or did not start)
+      bgtaskToolResult: String(lastTool(bgReqs) ?? '').slice(0, 300),
       memoryCanaryInRequests: recorded
         .slice(before)
         .some((r) => JSON.stringify(r.body).includes(MEMORY_CANARY)),

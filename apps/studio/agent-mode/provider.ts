@@ -252,6 +252,19 @@ export const CLAUDE_HOME_FOREIGN = [
   '.claude/settings.local.json',
 ] as const;
 
+/**
+ * What the vendor CLI must find in its PROCESS environment when it starts, because it reads the switch once, at
+ * start-up, before it applies any settings file's `env` (measured on the pinned 0.3.202 in the image gate: the same
+ * key in the root-owned managed settings did not turn it off, here it does). The CLI's own background tasks
+ * outlive a turn and can read the person's later prompts (S2 run 2 R-S1); with this set the Bash tool has no
+ * `run_in_background` and a long call is never moved to the background. The agent's shell cannot change the
+ * sidecar's environment, and the CLI only ever starts from it. The managed settings carry the same key for a
+ * release that reads it late.
+ */
+export const CLAUDE_PROCESS_ENV: Readonly<Record<string, string>> = Object.freeze({
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
+});
+
 /** The user-layer `env` Maude writes: the gate's base URL and the vendor's update and telemetry switches off (D-S10). */
 export function claudeUserEnv(baseUrl: string): Record<string, string> {
   return {
@@ -365,6 +378,7 @@ export function pointProviderAtGate(
   if (provider === 'claude') {
     // Vendor auto-update and telemetry off (D-S10); the base URL is the gate's internal host.
     resetClaudeUserConfig(home, claudeUserEnv(baseUrl));
+    Object.assign(env, CLAUDE_PROCESS_ENV);
   } else if (provider === 'gemini') {
     env.GOOGLE_GEMINI_BASE_URL = baseUrl;
   } else {

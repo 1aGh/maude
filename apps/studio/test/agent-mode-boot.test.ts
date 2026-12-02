@@ -214,6 +214,8 @@ describe('a turn', () => {
     expect(env.ANTHROPIC_API_KEY).toBe(PLACEHOLDER_KEY);
     expect(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('1');
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined(); // the shared scrub drops it; settings.json carries it
+    // R-S1: the adapter, and so the CLI under it, starts with background tasks switched off
+    expect(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe('1');
     expect(env.HOME).toBe(home);
     // the window-verb shim is first on the agent's PATH
     const bin = join(home, '.maude-agent', SESSION, 'bin');
@@ -378,7 +380,9 @@ describe('provider wiring', () => {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     });
     for (const rel of CLAUDE_HOME_FOREIGN) expect(existsSync(join(home, rel)), rel).toBe(false);
-    expect(env).toEqual({}); // Claude's scrub would drop it from the process env anyway
+    // the CLI reads its background-task switch once, from the process env (S2 run 2 R-S1); the base URL is
+    // not here (Claude's scrub would drop it from the process env anyway; settings.json carries it)
+    expect(env).toEqual({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' });
   });
 
   test('claude: the reset also clears rules, output styles and auto-memory, and keeps the CLI transcripts (S2 run 2 R-S2)', () => {

@@ -569,8 +569,11 @@ test('claude managed settings turn hooks, MCP, plugin sources and marketplaces o
 
 test('claude managed settings close what a hot-reloaded user file could re-open (S2 run 2 R-S1, R-S2)', () => {
   const m = readJson('claude/claude-code/managed-settings.json');
-  // R-S1: the CLI's own background tasks outlive a turn and can read the person's later prompts. With this
-  // set the Bash tool has no `run_in_background` and a long command is never moved to the background.
+  // R-S1: the CLI's own background tasks outlive a turn and can read the person's later prompts. Measured on
+  // the pinned CLI: this key in the managed `env` does NOT switch them off (the CLI reads the switch at
+  // start-up, before it applies any settings `env`); the lock that works is the sidecar's process env
+  // (agent-mode/provider.ts CLAUDE_PROCESS_ENV, pinned in agent-mode-boot.test.ts). It stays here for a
+  // release that reads it late, and the turn-end sweep is the backstop.
   assert.equal(m.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1');
   // R-S2: nothing the agent writes under ~/.claude may load as the person's own instructions
   assert.equal(m.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');

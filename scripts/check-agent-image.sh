@@ -230,7 +230,7 @@ persistence_check() { # persistence_check <probe out dir>
         if (p.spawn.leftBehind.length) why.push("not removed at the spawn: " + p.spawn.leftBehind.join(", "));
         const bg = p.bgtask, fk = p.bgfork;
         if (!bg.turnEnded || !(bg.toolCalls > 0)) why.push("the background-task turn did not run a tool call");
-        if (bg.started) why.push("a run_in_background shell task STARTED");
+        if (bg.started || /running in background/i.test(bg.toolResult ?? "")) why.push("a run_in_background shell task STARTED: " + bg.toolResult);
         if (bg.survivors.length || fk.survivors.length) why.push("a process survived the turn end: " + [...bg.survivors, ...fk.survivors].join(","));
         if (!fk.turnEnded || !fk.started) why.push("control: the foreground shell call that leaves a daemon did not run");
         for (const [n, x] of [["bgtask", bg], ["bgfork", fk]]) {
