@@ -363,8 +363,10 @@ export const AGENT_INSTRUCTION_FILES = [
  * Claude's PROJECT layer in a folder (S2 run 6 R6-S1): `<dir>/.claude/CLAUDE.md`, the rules and the rest load from the
  * working folder and every folder above it, whatever `settingSources` says. Removed from every one of them EXCEPT
  * HOME, whose `.claude` is Claude's user layer (Maude writes its `settings.json`; `CLAUDE_HOME_FOREIGN` clears the
- * rest). `.claude/commands` is deliberately not here: Claude's bwrap sandbox bind-mounts it and a missing one broke
- * every Bash call (measured, S2 run 5 image gate).
+ * rest). `.claude/commands` and `.claude/agents` are not here: Claude's bwrap sandbox bind-mounts both read-only in the
+ * working folder and a missing one broke every Bash call (measured in the image gate: S2 run 5 for `commands`, run 6
+ * for `agents`: "Can't create file at <work>/.claude/agents: Read-only file system"). They are kept as EMPTY folders
+ * instead (`AGENT_CLAUDE_KEPT_DIRS`).
  */
 export const AGENT_CLAUDE_PROJECT_LAYER = [
   '.claude/CLAUDE.md',
@@ -373,9 +375,11 @@ export const AGENT_CLAUDE_PROJECT_LAYER = [
   '.claude/settings.json',
   '.claude/settings.local.json',
   '.claude/skills',
-  '.claude/agents',
   '.claude/hooks',
 ] as const;
+
+/** The folders of Claude's project layer its sandbox needs to find in the working folder: kept, but with nothing in them. */
+export const AGENT_CLAUDE_KEPT_DIRS = ['.claude/commands', '.claude/agents'] as const;
 
 /**
  * Instruction files a vendor CLI loads from a folder BELOW the working folder when a tool touches it: Gemini's JIT
@@ -561,6 +565,16 @@ export function removeNestedInstructions(
   }
 }
 
+/** `<anchor>/<rel>` as a real folder with nothing in it (made if missing). Never throws. */
+function emptiedDir(anchor: string, rel: string): void {
+  try {
+    const dir = ensureRealDir(anchor, rel);
+    for (const name of readdirSync(dir)) rmSync(join(dir, name), { recursive: true, force: true });
+  } catch {
+    /* retried at the next moment */
+  }
+}
+
 /** Remove `AGENT_HOME_STARTUP` from `home`. Never throws; a missing entry is the normal case. */
 export function resetAgentHomeStartup(home: string): void {
   removeUnder(home, AGENT_HOME_STARTUP);
@@ -584,7 +598,11 @@ export function resetAgentWorkStartup(
   removeAll(layout.work, AGENT_WORK_STARTUP);
   for (const dir of agentInstructionFolders(layout, home)) {
     removeAll(dir, AGENT_INSTRUCTION_FILES);
-    if (dir !== home) removeAll(dir, AGENT_CLAUDE_PROJECT_LAYER);
+    if (dir === home) continue;
+    removeAll(dir, AGENT_CLAUDE_PROJECT_LAYER);
+    // the working folder keeps the two folders Claude's sandbox mounts, empty; everywhere above it they are removed
+    if (dir === layout.work) for (const rel of AGENT_CLAUDE_KEPT_DIRS) emptiedDir(dir, rel);
+    else removeAll(dir, AGENT_CLAUDE_KEPT_DIRS);
   }
   if (keepFiles) removeNestedInstructions(layout.work, keepFiles);
   for (const dir of new Set([layout.root, dirname(layout.root), dirname(home)]))

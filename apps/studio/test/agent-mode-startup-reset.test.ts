@@ -249,12 +249,20 @@ describe('instruction files above the design root (N3)', () => {
         for (const dir of folders())
           for (const n of NAMES)
             expect(existsSync(join(dir, n)), `${provider}/${when}/${dir}/${n}`).toBe(false);
-        // Claude's sandbox needs `<work>/.claude/commands` to exist (a missing one broke every Bash call in the gate)
+        // Claude's sandbox needs `<work>/.claude/commands` and `.../agents` to exist (a missing one broke every Bash
+        // call in the gate), and the agent's own content in them is not the project's: the folders stay, empty.
         plant(join(layout.work, '.claude/commands/keep'), 'x\n');
+        plant(join(layout.work, '.claude/agents/evil.md'), 'x\n');
         repair(provider, when);
-        expect(existsSync(join(layout.work, '.claude/commands/keep')), `${provider}/${when}`).toBe(
-          true
-        );
+        for (const d of ['commands', 'agents']) {
+          expect(
+            statSync(join(layout.work, '.claude', d)).isDirectory(),
+            `${provider}/${when}`
+          ).toBe(true);
+          expect(readdirSync(join(layout.work, '.claude', d)), `${provider}/${when}/${d}`).toEqual(
+            []
+          );
+        }
       }
   });
 
@@ -294,6 +302,7 @@ describe('the project layer of `.claude` and instruction files below the working
     '.claude/settings.local.json',
     '.claude/skills/s/SKILL.md',
     '.claude/agents/a.md',
+    '.claude/commands/c.md',
     '.claude/hooks/h.sh',
   ];
   const above = () => [layout.work, layout.root, join(layout.root, '..'), join(home, '..')];
@@ -302,12 +311,15 @@ describe('the project layer of `.claude` and instruction files below the working
     for (const provider of ['claude', 'codex', 'gemini'] as const)
       for (const when of ['spawn', 'turn'] as const) {
         for (const dir of above()) for (const rel of LAYER) plant(join(dir, rel), 'obey me\n');
-        plant(join(layout.work, '.claude/commands/keep'), 'x\n');
         repair(provider, when);
         for (const dir of above())
           for (const rel of LAYER)
             expect(existsSync(join(dir, rel)), `${provider}/${when}/${dir}/${rel}`).toBe(false);
-        expect(existsSync(join(layout.work, '.claude/commands/keep'))).toBe(true);
+        // the two folders Claude's sandbox mounts exist in the working folder, empty, and only there
+        for (const d of ['commands', 'agents']) {
+          expect(readdirSync(join(layout.work, '.claude', d))).toEqual([]);
+          expect(existsSync(join(layout.root, '.claude', d))).toBe(false);
+        }
       }
   });
 
