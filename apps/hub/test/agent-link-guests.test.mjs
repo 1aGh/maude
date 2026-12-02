@@ -358,3 +358,50 @@ test('a session is refused and revoked when the audience check itself throws', (
   assert.equal(refused.body.reason, 'link-guests');
   assert.equal(r.revocations.isRevoked(sid), true);
 });
+
+// D5-6 (S2 run 5): the lookup ran on every agent request, parsing every token row. It keeps its last good answer
+// for up to a second — but never across a write to the token store (SQLite `data_version` moves on every commit by
+// another connection), and never an answer it could not read.
+test('the audience answer is kept briefly, but a token written after it shows at once', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-cache-'));
+  dirs.push(dataDir);
+  let t = Date.now();
+  addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: t + 3_600_000 });
+  const audiences = createAudienceLookup({ dataDir, tokensDbPath, now: () => t });
+  closers.push(() => audiences.close());
+  const first = audiences.canvasOnlyAudiences();
+  assert.deepEqual(first, { ok: true, audiences: [] });
+  assert.equal(audiences.canvasOnlyAudiences(), first, 'unchanged store inside the window: kept');
+  // a guest is written NOW — no waiting out the window
+  addToken(dataDir, {
+    label: 'g',
+    owner: guest,
+    expiresAt: t + 3_600_000,
+    access: { v: 1, role: null, grants: [{ c: 'ui/Poster.tsx', r: 'viewer' }] },
+  });
+  const second = audiences.canvasOnlyAudiences();
+  assert.equal(second.ok, true);
+  assert.equal(second.audiences.length, 1);
+  // time alone only ever ends a session: past the window the answer is read again, and the expiry shows
+  t += 1_500;
+  assert.equal(audiences.canvasOnlyAudiences().audiences.length, 1);
+  t += 3_600_000;
+  assert.equal(audiences.canvasOnlyAudiences().audiences.length, 0);
+});
+
+test('an unreadable answer is never kept', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-cache-bad-'));
+  dirs.push(dataDir);
+  const garbage = join(dataDir, 'not-a-database.db');
+  writeFileSync(garbage, 'this is not a database');
+  let bad = true;
+  addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: Date.now() + 60_000 });
+  const audiences = createAudienceLookup({
+    dataDir,
+    tokensDbPath: (d) => (bad ? garbage : tokensDbPath(d)),
+  });
+  closers.push(() => audiences.close());
+  assert.equal(audiences.canvasOnlyAudiences().ok, false);
+  bad = false;
+  assert.equal(audiences.canvasOnlyAudiences().ok, true);
+});

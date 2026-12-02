@@ -673,58 +673,74 @@ export function createAudienceLookup({ dataDir, tokensDbPath, now = () => Date.n
     return handle;
   };
   const unreadable = () => ({ ok: false, audiences: [] });
+  const dropHandle = () => {
+    try {
+      handle?.close();
+    } catch {
+      /* closed */
+    }
+    handle = null;
+    kept = null;
+  };
+  // S2 run 5, D5-6: the gate asks on every agent request, and every ask parsed every token row. The last GOOD
+  // answer is kept for at most KEEP_MS, and only while SQLite's `data_version` (it moves on every commit made by
+  // another connection, i.e. the token store's writers) is the one it was read under: a write is never served
+  // around. An answer that could not be read is never kept. Time only ever ENDS a session (expiry), so a kept
+  // answer can only err towards "an audience is still there" — the cautious side.
+  const KEEP_MS = 1000;
+  let kept = null;
+  const read = (db, t) => {
+    const seen = new Set();
+    const audiences = [];
+    for (const row of db
+      .prepare('SELECT access, expires_at FROM tokens WHERE access IS NOT NULL')
+      .all()) {
+      if (typeof row.expires_at === 'number' && row.expires_at <= t) continue;
+      // A claim this lookup cannot read is NOT "no audience": the row is a live session of unknown reach, and
+      // this answer now decides the agent gate (S2 run 5, D5-3). Fail closed — the caller holds or refuses.
+      let claim;
+      try {
+        claim = JSON.parse(row.access);
+      } catch {
+        return unreadable();
+      }
+      if (!claim || typeof claim !== 'object' || Array.isArray(claim)) return unreadable();
+      if (claim.role) continue; // a project role reads the whole project
+      if (claim.grants !== undefined && !Array.isArray(claim.grants)) return unreadable();
+      const list = claim.grants ?? [];
+      if (list.some((g) => typeof g?.c !== 'string')) return unreadable();
+      const grants = list.map((g) => g.c);
+      if (grants.length === 0) continue;
+      const key = [...grants].sort().join('\n');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const set = new Set(grants);
+      audiences.push({ grants, sees: (rel) => set.has(rel) });
+    }
+    return { ok: true, audiences };
+  };
   return {
     /** @returns {{ ok: boolean, audiences: Array<{ grants: string[], sees: (rel: string) => boolean }> }} */
     canvasOnlyAudiences() {
       try {
         const db = open();
-        if (!db) return { ok: true, audiences: [] };
+        if (!db) {
+          kept = null;
+          return { ok: true, audiences: [] };
+        }
         const t = now();
-        const seen = new Set();
-        const audiences = [];
-        for (const row of db
-          .prepare('SELECT access, expires_at FROM tokens WHERE access IS NOT NULL')
-          .all()) {
-          if (typeof row.expires_at === 'number' && row.expires_at <= t) continue;
-          // A claim this lookup cannot read is NOT "no audience": the row is a live session of unknown reach, and
-          // this answer now decides the agent gate (S2 run 5, D5-3). Fail closed — the caller holds or refuses.
-          let claim;
-          try {
-            claim = JSON.parse(row.access);
-          } catch {
-            return unreadable();
-          }
-          if (!claim || typeof claim !== 'object' || Array.isArray(claim)) return unreadable();
-          if (claim.role) continue; // a project role reads the whole project
-          if (claim.grants !== undefined && !Array.isArray(claim.grants)) return unreadable();
-          const list = claim.grants ?? [];
-          if (list.some((g) => typeof g?.c !== 'string')) return unreadable();
-          const grants = list.map((g) => g.c);
-          if (grants.length === 0) continue;
-          const key = [...grants].sort().join('\n');
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const set = new Set(grants);
-          audiences.push({ grants, sees: (rel) => set.has(rel) });
+        const version = db.pragma('data_version', { simple: true });
+        if (kept && kept.version === version && t >= kept.at && t - kept.at < KEEP_MS) {
+          return kept.answer;
         }
-        return { ok: true, audiences };
+        const answer = read(db, t);
+        kept = answer.ok ? { at: t, version, answer } : null;
+        return answer;
       } catch {
-        try {
-          handle?.close();
-        } catch {
-          /* closed */
-        }
-        handle = null;
-        return { ok: false, audiences: [] };
+        dropHandle();
+        return unreadable();
       }
     },
-    close() {
-      try {
-        handle?.close();
-      } catch {
-        /* closed */
-      }
-      handle = null;
-    },
+    close: dropHandle,
   };
 }
