@@ -87,6 +87,8 @@ export interface StartAgentOptions {
   codexSystemConfig?: string;
   /** Test seam: Gemini's system settings (default `/etc/gemini-cli/settings.json`, the image's read-only layer). */
   geminiSystemSettings?: string;
+  /** Test seam: how long a turn's writeback waits for the relay's `reads-ack` (default 5 s). */
+  reportAckMs?: number;
 }
 
 export interface AgentHandle {
@@ -204,6 +206,7 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
       descriptor.policy === 'claude-meta' ? undefined : (resolveAgentBin(descriptor) ?? undefined),
     plugins,
     makeBridge: opts.makeBridge,
+    reportAckMs: opts.reportAckMs,
   });
   const relay = startRelayChannel({
     port: opts.port ?? config.port,

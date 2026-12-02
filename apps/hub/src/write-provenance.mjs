@@ -32,11 +32,18 @@
 //   - a read the sidecar cannot name (an unparsed shell shape, an argv-array command, a report too big
 //     to keep, rows lost to the retention bound) is recorded `wide`, and a session that reported
 //     nothing is treated the same: both count as "read every canvas".
+//   - A TURN IS OPEN until the cell's own relay says the sidecar reported it (S2 run-2 R-B2). The relay sits
+//     OUTSIDE the agent's container and sees the person's `prompt` frame and the sidecar's own
+//     `reads-reported` frame (emitted only after the cell took the sidecar's report); it tells the hub over
+//     the loopback `/_agent-control` hop (`noteTurn`). While a turn is open every read-record decision is
+//     WIDE: the agent's shell holds the same bearer as the sidecar, so a report it posts itself (an empty
+//     one first, then a proposal mid-turn) is evidence from the judged party and never closes a turn. Only
+//     the relay can. The sidecar's own writeback runs AFTER its report and the relay's `reported`, so it is
+//     judged against the real record.
 // WHAT IT DOES NOT GUARANTEE. It is evidence of what the sidecar OBSERVED, not of what the model saw:
-// content a person pastes, or a read the sidecar missed AND did not mark wide, is invisible; and a
-// proposal the agent posts straight to the cell in the middle of a turn is judged against the reads
-// reported so far (the sidecar reports at the end of a turn, before its own writeback) — the hold is
-// not a boundary against an agent that drives the cell's API itself, only against the unattended copy.
+// content a person pastes, or a read the sidecar missed AND did not mark wide, is invisible. A proposal the
+// agent posts after the turn was reported (a background process that outlived it, S2 run-2 R-S1) is
+// judged against the whole record, which is complete for everything the sidecar could observe.
 //
 // STORAGE. One small SQLite file in the data dir. It is deliberately NOT in the backup set: losing it
 // turns every file into "unknown" and every session into "read everything", which only adds caution.
@@ -66,6 +73,7 @@ const OWN_CHANNELS = new Set(['desktop-sync', 'browser-shell']);
 export const MAX_WRITE_ROWS = 100_000;
 export const MAX_READ_ROWS = 200_000;
 export const MAX_READS_PER_REPORT = 2_000;
+const MAX_TURN_ROWS = 20_000;
 const MAX_REL = 512;
 const SID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 /** The read record of a shell command the sidecar could not resolve to files. */
@@ -151,6 +159,11 @@ export function openWriteProvenance({
       turn    INTEGER NOT NULL,
       at_ms   INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS turns (
+      sid   TEXT PRIMARY KEY,
+      open  INTEGER NOT NULL,
+      at_ms INTEGER NOT NULL
+    );
   `);
   stampSchemaVersion(db);
 
@@ -187,6 +200,19 @@ export function openWriteProvenance({
   const putWideRead = db.prepare(
     'INSERT OR REPLACE INTO reads (sid, turn, rel, at_ms) VALUES (?, 0, ?, ?)'
   );
+
+  const putTurn = db.prepare(
+    `INSERT INTO turns (sid, open, at_ms) VALUES (?, ?, ?)
+     ON CONFLICT(sid) DO UPDATE SET open = excluded.open, at_ms = excluded.at_ms`
+  );
+  const turnOf = db.prepare('SELECT open FROM turns WHERE sid = ?');
+  const countTurns = db.prepare('SELECT COUNT(*) AS n FROM turns');
+  const pruneTurns = db.prepare(
+    'DELETE FROM turns WHERE sid IN (SELECT sid FROM turns WHERE open = 0 ORDER BY at_ms ASC LIMIT ?)'
+  );
+
+  const isTurnOpen = (sid) =>
+    typeof sid === 'string' && SID_RE.test(sid) && turnOf.get(sid)?.open === 1;
 
   let writesSincePrune = 0;
 
@@ -269,6 +295,25 @@ export function openWriteProvenance({
       return { ok: true, kept, wide: isWide, turn };
     },
 
+    /**
+     * The relay's word on a session's turns (S2 run-2 R-B2). `open`: the person's prompt reached the
+     * relay, the agent is about to work. `reported`: the sidecar's report for it landed (the relay saw
+     * the sidecar's `reads-reported` frame). Called only from the control hop, never from an agent door.
+     * An unknown session is "not open", so a restart that loses nothing here (this is on disk) and a
+     * session that never prompted behave the same.
+     */
+    noteTurn({ sid, phase }) {
+      if (typeof sid !== 'string' || !SID_RE.test(sid)) return { ok: false, reason: 'bad-session' };
+      if (phase !== 'open' && phase !== 'reported') return { ok: false, reason: 'bad-request' };
+      putTurn.run(sid, phase === 'open' ? 1 : 0, now());
+      // Closed rows are only history: forget the oldest ones when the table grows.
+      if (countTurns.get().n > MAX_TURN_ROWS) pruneTurns.run(Math.ceil(MAX_TURN_ROWS / 10));
+      return { ok: true, open: phase === 'open' };
+    },
+
+    /** Is a turn of this session open (prompted, not yet reported by the sidecar)? */
+    turnOpenOf: isTurnOpen,
+
     /** Every read recorded for a session, for the audit: `[{ turn, rel, at }]`. */
     readsOf(sid) {
       if (typeof sid !== 'string' || !SID_RE.test(sid)) return [];
@@ -279,14 +324,16 @@ export function openWriteProvenance({
      * Everything the session has read since it started — the union over ALL its reports, not the latest
      * (B1 b: an agent keeps what it read in its context window, so a later turn can write what an earlier
      * one read). `known: false` = the session never reported at all (treated as "read everything" by the
-     * hold); `wide` = a read the sidecar could not name, in any report.
+     * hold); `wide` = a read the sidecar could not name, in any report, or a turn still open (`open`).
      */
     sessionReadsOf(sid) {
+      const open = isTurnOpen(sid);
       const s = typeof sid === 'string' && SID_RE.test(sid) ? sessionOf.get(sid) : null;
-      if (!s) return { known: false, turn: null, rels: new Set(), wide: true };
+      if (!s) return { known: false, turn: null, rels: new Set(), wide: true, open };
       const rels = new Set(readsOfSession.all(sid).map((r) => r.rel));
       const wide = rels.delete(WIDE_READ);
-      return { known: true, turn: s.turn, rels, wide };
+      // An open turn is an unreported one: whatever the record says, it is not the whole truth yet.
+      return { known: true, turn: s.turn, rels, wide: wide || open, open };
     },
 
     close() {

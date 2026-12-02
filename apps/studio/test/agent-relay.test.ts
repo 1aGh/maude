@@ -35,6 +35,9 @@ interface Rig {
   revoked: string[];
   minted: Array<{ sid: string; subject: string }>;
   mintRefusal: string | null;
+  /** S2 run-2 R-B2 — every turn boundary the relay told the cell about, in order. */
+  turns: Array<{ sid: string; subject: string; phase: string }>;
+  turnRefusal: string | null;
   audits: Array<{ kind: string; sid: string; subject: string; detail?: string }>;
   authority: AgentAuthority;
 }
@@ -47,6 +50,8 @@ function fakeAuthority(): Rig {
     revoked: [],
     minted: [],
     mintRefusal: null,
+    turns: [],
+    turnRefusal: null,
     audits: [],
     authority: null as unknown as AgentAuthority,
   };
@@ -79,6 +84,11 @@ function fakeAuthority(): Rig {
       if (description !== words(ref)) return { ok: false, reason: 'description-changed' };
       n += 1;
       return { ok: true, nonce: `mxc1.nonce-${n}`, description };
+    },
+    async turn({ sid, subject, phase }) {
+      if (rig.turnRefusal) return { ok: false, reason: rig.turnRefusal };
+      rig.turns.push({ sid, subject, phase });
+      return { ok: true };
     },
     async audit(e) {
       rig.audits.push(e);
@@ -1013,6 +1023,89 @@ describe('apply-hold (instruction files, cross-canvas writes)', () => {
     c.send({ t: 'apply-delete', rel: 'AGENTS.md', nonce: hold });
     await c.waitFor((f) => f.includes('apply-delete-refused'));
     expect(h.sidecar.received).toHaveLength(0);
+    c.ws.close();
+  });
+});
+
+describe('turn boundaries (S2 run-2 R-B2)', () => {
+  test('a prompt opens the cell\u2019s turn BEFORE the agent hears it', async () => {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    c.send({ t: 'prompt', text: 'tidy x' });
+    await until(() => h.sidecar.received.length === 1);
+    expect(h.rig.turns).toEqual([{ sid: SID_A, subject: ADA, phase: 'open' }]);
+    expect(JSON.parse(h.sidecar.received[0] as string).t).toBe('prompt');
+    // only a prompt opens a turn: an attach, a cancel and a sync do not
+    c.send({ t: 'attach', seq: 0 });
+    c.send({ t: 'cancel' });
+    await until(() => h.sidecar.received.length === 3);
+    expect(h.rig.turns).toHaveLength(1);
+    c.ws.close();
+  });
+
+  test('a cell that cannot open the turn cannot hold it: the prompt is NOT forwarded, and the person is told', async () => {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    h.rig.turnRefusal = 'unavailable';
+    c.send({ t: 'prompt', text: 'tidy x' });
+    await c.waitFor((f) => f.includes('turn-refused'));
+    expect(h.sidecar.received).toHaveLength(0);
+    expect(
+      h.rig.audits.some((a) => a.kind === 'agent-refused' && /turn not opened/.test(a.detail ?? ''))
+    ).toBe(true);
+    c.ws.close();
+  });
+
+  test('the sidecar\u2019s reads-reported is told to the cell, then acknowledged to the sidecar, and never reaches the browser', async () => {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    h.sidecar.push({ t: 'reads-reported', n: 7 });
+    await until(() => h.sidecar.received.length === 1);
+    expect(h.rig.turns).toEqual([{ sid: SID_A, subject: ADA, phase: 'reported' }]);
+    expect(JSON.parse(h.sidecar.received[0] as string)).toEqual({ t: 'reads-ack', n: 7, ok: true });
+    h.sidecar.push({ t: 'update', update: { x: 1 }, seq: 1 });
+    await c.waitFor((f) => f.includes('"update"'));
+    expect(c.frames.some((f) => f.includes('reads-reported'))).toBe(false);
+    c.ws.close();
+  });
+
+  test('a cell that does not take the report still gets the sidecar moving, with ok:false (the write is then held there)', async () => {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    h.rig.turnRefusal = 'unavailable';
+    h.sidecar.push({ t: 'reads-reported', n: 1 });
+    await until(() => h.sidecar.received.length === 1);
+    expect(JSON.parse(h.sidecar.received[0] as string)).toMatchObject({
+      t: 'reads-ack',
+      ok: false,
+    });
+    expect(h.rig.turns).toHaveLength(0);
+    c.ws.close();
+  });
+
+  test('the browser cannot say reported or ack: those frames are not ones the agent takes', async () => {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    c.send({ t: 'reads-reported', n: 1 });
+    c.send({ t: 'reads-ack', n: 1, ok: true });
+    await until(() => c.frames.filter((f) => f.includes('unknown-frame')).length === 2);
+    expect(h.sidecar.received).toHaveLength(0);
+    expect(h.rig.turns).toHaveLength(0);
     c.ws.close();
   });
 });

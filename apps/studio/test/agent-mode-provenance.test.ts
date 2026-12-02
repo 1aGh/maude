@@ -614,8 +614,9 @@ describe('a session', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  async function boot(cell: ReturnType<typeof cellWith>) {
+  async function boot(cell: ReturnType<typeof cellWith>, reportAckMs = 50) {
     const handle = await startAgentMode({
+      reportAckMs,
       env: {
         MAUDE_AGENT_PROVIDER: 'claude',
         MAUDE_AGENT_CELL_URL: 'http://cell.internal',
@@ -709,5 +710,77 @@ describe('a session', () => {
     expect(order).toEqual(['/api/agent/reads', '/api/projects/current/v1/proposals']);
     expect(cell.reads).toEqual([{ rels: [], wide: false }]);
     expect(cell.seen.every((s) => !('authorization' in s.headers))).toBe(true);
+  });
+
+  // ---- S2 run-2 R-B2: the sidecar tells the relay its report landed, and writes back only after the answer.
+  const proposalsSeen = (cell: ReturnType<typeof cellWith>) =>
+    cell.seen.filter((s) => s.path.endsWith('/proposals')).length;
+
+  test('R-B2: after its report the sidecar says reads-reported and holds its writeback until the relay acknowledges', async () => {
+    const cell = cellWith(WRITES);
+    const handle = await boot(cell, 30_000);
+    const r = await relay(handle.port);
+    await handle.session.checkoutDone;
+    r.ws.send(JSON.stringify({ t: 'prompt', text: 'make it better' }));
+    const reported = await r.waitFor('reads-reported');
+    expect(typeof reported.n).toBe('number');
+    // the report is at the cell; the proposal is not, and the turn has not ended
+    expect(cell.seen.some((s) => s.path === '/api/agent/reads')).toBe(true);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(proposalsSeen(cell)).toBe(0);
+    expect(r.frames.some((f) => f.t === 'turn-end')).toBe(false);
+    // an ack for another report number does not release it
+    r.ws.send(JSON.stringify({ t: 'reads-ack', n: (reported.n as number) + 5 }));
+    await new Promise((res) => setTimeout(res, 200));
+    expect(proposalsSeen(cell)).toBe(0);
+    r.ws.send(JSON.stringify({ t: 'reads-ack', n: reported.n, ok: true }));
+    await r.waitFor('turn-end');
+    expect(proposalsSeen(cell)).toBe(1);
+    const order = r.frames.map((f) => f.t);
+    expect(order.indexOf('reads-reported')).toBeLessThan(order.indexOf('turn-end'));
+  });
+
+  test('R-B2: a relay that never answers delays the writeback by reportAckMs and no more', async () => {
+    const cell = cellWith(WRITES);
+    const handle = await boot(cell, 150);
+    const r = await relay(handle.port);
+    await handle.session.checkoutDone;
+    r.ws.send(JSON.stringify({ t: 'prompt', text: 'make it better' }));
+    await r.waitFor('reads-reported');
+    await r.waitFor('turn-end');
+    expect(proposalsSeen(cell)).toBe(1);
+  });
+
+  test('R-B2: a report the cell did not take is NOT announced as reported (the turn stays open there)', async () => {
+    const cell = cellWith(WRITES);
+    const refusing = {
+      ...cell,
+      fetch: (async (url: string, init?: RequestInit) =>
+        String(url).endsWith('/api/agent/reads')
+          ? new Response(JSON.stringify({ error: 'no' }), { status: 500 })
+          : cell.fetch(url, init)) as typeof cell.fetch,
+    };
+    const handle = await boot(refusing, 30_000);
+    const r = await relay(handle.port);
+    await handle.session.checkoutDone;
+    r.ws.send(JSON.stringify({ t: 'prompt', text: 'make it better' }));
+    await r.waitFor('turn-end');
+    expect(r.frames.some((f) => f.t === 'reads-reported')).toBe(false);
+  });
+
+  test('R-B2: a sync writeback is a turn of its own — a prompt meanwhile is busy, not a second turn', async () => {
+    const cell = cellWith(WRITES);
+    const handle = await boot(cell, 30_000);
+    const r = await relay(handle.port);
+    await handle.session.checkoutDone;
+    r.ws.send(JSON.stringify({ t: 'sync' }));
+    const reported = await r.waitFor('reads-reported');
+    r.ws.send(JSON.stringify({ t: 'prompt', text: 'and another thing' }));
+    const busy = await r.waitFor('error');
+    expect(busy.code).toBe('busy');
+    // …and the turn that was refused did not run: the standing agent never started working on it
+    expect(r.frames.filter((f) => f.t === 'turn-end')).toHaveLength(0);
+    r.ws.send(JSON.stringify({ t: 'reads-ack', n: reported.n }));
+    await new Promise((res) => setTimeout(res, 100));
   });
 });
