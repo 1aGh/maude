@@ -7,13 +7,17 @@ All commands run from `apps/cloud/` with a Cloudflare login that can edit the `m
 ## Know first
 
 - **Deleting a row does not undo a leak.** The key still works at the provider until the person revokes it there. Every path below ends with "ask them to revoke at the provider".
-- **Two switches stop live sessions, both within about 60 seconds** (the gate asks `keyStatus` at least every `statusTtlSec` = 60): the global kill switch (`AI_AGENT_KILL`) and deleting or replacing the key row. A role removed from a project stops that project's sessions the same way.
-- Per-account `agentsEnabled` does not exist yet (plan Task 2.6). Until it does, "stop one account" means deleting that account's key rows.
+- **Three switches, from fastest to narrowest:**
+  - `AGENT_KILL` on the `maude-agent` Worker: checked on every request the sidecar makes, so live sessions end at their next request.
+  - `AI_AGENT_KILL` on the `maude-cloud` Worker: stops new tickets and `redeem` at once, and live sessions at their next request after the 60 s status cache (`statusTtlSec`).
+  - Per account: the operator switch (Operator > Agent usage > the account's switch, `POST /operator/agents/<account id>/switch`, table `agent_account_flags`) makes `keyStatus` answer `disabled`; deleting or replacing the key row makes it answer `removed`. Both reach live sessions on the same 60 s status cache.
+- A role removed from a project stops that project's sessions the same way.
 - The audit trail: `ai-key.added|replaced|removed` (provider + last4), `ai-session.ticket`, `ai-key.handout`, `ai-key.handout-refused`. None carries a key.
 
 ## A. One person's key leaked, or an account is suspected
 
-1. **Stop their sessions.** Delete the key row (this is what the Account page's Remove does, plus the audit row and e-mail):
+0. **Switch the account off** in Operator > Agent usage (keeps the key row for scoping; reversible). Then:
+1. **Stop their sessions for good.** Delete the key row (this is what the Account page's Remove does, plus the audit row and e-mail):
    `wrangler d1 execute maude-cloud-control-plane --remote --command "DELETE FROM ai_keys WHERE account_id = '<id>'"`
    Their live sessions end at the next status check (60 s at most). A direct delete leaves no audit row, so write the time and reason in the RCA. If they can still sign in, also ask them to sign out everywhere.
 2. **Ask them to revoke the key at the provider console** (Anthropic, OpenAI, Google), naming the last four. The `ai-key.added|replaced` rows from step 3 carry the provider and last four.
@@ -24,9 +28,10 @@ All commands run from `apps/cloud/` with a Cloudflare login that can edit the `m
 
 ## B. Global kill switch (cause unknown, or any suspicion of a platform-side leak)
 
-1. `wrangler secret put AI_AGENT_KILL` and enter `1`. (A secret applies to the running Worker at once; no build needed.)
-2. Confirm: a session start returns 503, `redeem` answers `killed`, and live sessions stop within 60 s. Check the agent Worker's refusal log.
-3. When resolved: `wrangler secret delete AI_AGENT_KILL`. Sessions restart on demand; nothing resumes by itself.
+1. From `apps/agent/`: `wrangler secret put AGENT_KILL` and enter `1` (stops live sessions at their next request).
+2. From `apps/cloud/`: `wrangler secret put AI_AGENT_KILL` and enter `1` (stops new tickets and `redeem`). A secret applies to the running Worker at once; no build needed.
+3. Confirm: a session start returns 503, `redeem` answers `killed`, live sessions end with reason `killed`. Check the agent Worker's refusal log.
+4. When resolved: `wrangler secret delete AGENT_KILL` and `wrangler secret delete AI_AGENT_KILL`. Sessions restart on demand; nothing resumes by itself.
 
 ## C. KEK compromise (`AI_KEYS_KEK` seen by someone it should not have been)
 

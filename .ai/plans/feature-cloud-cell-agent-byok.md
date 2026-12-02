@@ -398,15 +398,15 @@ Execute in order. Each task is a self-contained slice.
 
 | Finding | Status |
 | --- | --- |
-| Defender B-1 = attacker B2: a ticket is not bound to the person using it; a link starts a session with no click (another member's key, Gemini log feed, chain X2) | fixing: ticket account vs signed-in person at the relay, one-click start |
+| Defender B-1 = attacker B2: a ticket is not bound to the person using it; a link starts a session with no click (another member's key, Gemini log feed, chain X2) | **fixed** `f66bd9b16`: the ticket signs the person's e-mail, the relay refuses another subject (403 `ticket-account`), Start needs a click |
 | Defender B-2 + attacker S1: the agent can rewrite its own runtime config (hooks, MCP, Codex `notify`, Gemini system settings in the writable home, `~/.claude` merged at boot); background processes outlive a turn (chain X3) | fixing: root-owned config per provider, process-group kill at turn end |
 | Attacker B1: the cross-canvas copy hold trusts the agent's own read reports (forged `turn`, latest-turn only, unseen argv/quoted reads; chain X1) | fixing: server-side turn, session-wide reads, fail-closed read detection |
-| Defender S-1: kill switch and key removal reach only the provider leg | fixing (every leg rechecks `keyStatus`) |
-| Defender S-2, S-3: Workers invocation logs carry secret headers; `workers_dev = true` on maude-agent | fixing |
-| Attacker S3 (part): an empty prompt resets the idle clock | fixing |
+| Defender S-1: kill switch and key removal reach only the provider leg | **fixed** `2cbc3b762`: every leg rechecks `keyStatus` (60 s cache); a cell leg after a bad status gets 403 `session-ended` |
+| Defender S-2, S-3: Workers invocation logs carry secret headers; `workers_dev = true` on maude-agent | S-2 **fixed** `2cbc3b762` (`invocation_logs = false`; confirm the key on the first deploy). S-3 **kept on by decision**: a Worker with no route or trigger never deploys its image (the cells/render lesson), and the public URL answers 404 without the binding secret + internal host — named residual |
+| Attacker S3 (part): an empty prompt resets the idle clock | **fixed** `2cbc3b762`; plus Gemini requests now carry a forced `store:false` |
 | Defender S-4 = attacker S2: `dir.delete`, bulk moves, `history.restore` need no confirm nonce (recoverable via history) | owed: nonce or a named residual in DDR-253 |
 | Defender S-5: images deploy by tag, actions by tag, agent dirs outside Dependabot | owed with the `maude-deploy` lane (digest) |
-| Defender S-6: runbook stale and unwalked | updated (switches); walk on a throwaway app owed |
+| Defender S-6: runbook stale and unwalked | updated (three switches, `AGENT_KILL`, per-account switch); walk on a throwaway app owed; KEK re-wrap script owed |
 | Attacker S3 (rest): `max_instances = 2` per provider, no per-account session cap | owner decision (capacity) |
 | Attacker S4: provenance records only the last writer, so a teammate's `AGENTS.md` re-uploaded by the owner's Mac counts as the owner's | owed |
 | Attacker S5: the cross-canvas confirm names canvases, not content | owed |
