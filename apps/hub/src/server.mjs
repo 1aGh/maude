@@ -1019,6 +1019,9 @@ export function createHub(config = {}) {
   // Task 2.8 — provenance by channel + the agent sessions' read records. Recorded only where agents are on
   // (the one place the answer is read); a file with no record is "unknown", and unknown is untrusted.
   const writeProvenance = agentsEnabled ? openWriteProvenance({ dataDir }) : null;
+  // The canvas-only sessions the token store holds: the cross-canvas copy hold reads them, and so does the
+  // "no agent while there is a canvas-only audience" gate (DDR-253 amendment, 2026-12-02).
+  const audienceLookup = agentsEnabled ? createAudienceLookup({ dataDir, tokensDbPath }) : null;
   const agentControl = agentsEnabled
     ? createAgentControl({
         secret,
@@ -1027,10 +1030,10 @@ export function createHub(config = {}) {
         roleFor: (subject) => agentRoles.roleFor(subject),
         audit,
         provenance: writeProvenance,
+        audiences: audienceLookup,
       })
     : null;
   const agentControlToken = agentControl ? randomBytes(32).toString('hex') : null;
-  const audienceLookup = agentsEnabled ? createAudienceLookup({ dataDir, tokensDbPath }) : null;
   /** An agent line in the kept activity log: the PERSON is the actor, the session the target. */
   const agentAudit = ({ kind, sid, subject, detail }) =>
     audit({ kind, actor: subject ?? '', target: sid ?? '', detail: detail ?? '' });

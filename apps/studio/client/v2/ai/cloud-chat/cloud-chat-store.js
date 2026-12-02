@@ -138,6 +138,8 @@ export function createCloudChatStore(deps = {}) {
     const status = {
       enabled: b.enabled,
       canSummon: b.enabled && b.canSummon === true,
+      // The cell's one fixed reason a person who could start the AI cannot (DDR-253 amendment).
+      ...(b.blocked === 'link-guests' ? { blocked: 'link-guests' } : {}),
       session:
         b.session && typeof b.session.sessionId === 'string' && SID_RE.test(b.session.sessionId)
           ? {

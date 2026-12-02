@@ -456,6 +456,10 @@ export function createAgentRelay(options: AgentRelayOptions) {
 
   // ------------------------------------------------------------------ stopping
 
+  /** Why a session ends when the hub will not mint for it: the person is told the true one. */
+  const endReasonFor = (reason: string | undefined): string =>
+    reason === 'revoked' ? 'revoked' : reason === 'link-guests' ? 'link-guests' : 'role-changed';
+
   async function stopSession(
     s: Session,
     reason: string,
@@ -502,10 +506,9 @@ export function createAgentRelay(options: AgentRelayOptions) {
     if (s.stopped) return;
     const minted = await authority()?.mint({ sid: s.sid, subject: s.subject });
     if (!minted?.ok) {
-      // the person can no longer run an agent, or the session was revoked
-      await stopSession(s, minted?.reason === 'revoked' ? 'revoked' : 'role-changed', {
-        code: 4003,
-      });
+      // the person can no longer run an agent, the session was revoked, or the project now has a
+      // canvas-only audience (DDR-253 amendment)
+      await stopSession(s, endReasonFor(minted?.reason), { code: 4003 });
       return;
     }
     const r = await postAgent(
@@ -550,11 +553,22 @@ export function createAgentRelay(options: AgentRelayOptions) {
   const status = async (req: Request): Promise<Response> => {
     if (!options.enabled() || !authority()) return json(200, { enabled: false, canSummon: false });
     const who = identify(req, env);
-    const canSummon = who ? roleCanSummon(who.role) : false;
+    let canSummon = who ? roleCanSummon(who.role) : false;
+    // DDR-253 amendment: a person who could start the AI is told when a canvas-only audience stops them.
+    // Only asked of someone the claim already lets summon; the hub's answer can only take that away.
+    let blocked: 'link-guests' | undefined;
+    if (who && canSummon) {
+      const live = await authority()!.role(who.subject);
+      if (live?.blocked === 'link-guests') {
+        canSummon = false;
+        blocked = 'link-guests';
+      }
+    }
     const own = who ? sessions.get(bySubject.get(who.subject) ?? '') : undefined;
     return json(200, {
       enabled: true,
       canSummon,
+      ...(blocked ? { blocked } : {}),
       // The cell cannot know whether this person saved a key: keys live with the control plane (Decision 3),
       // never here. The Start step finds out there and says so; the panel treats `hasKey` as unknown.
       hasKey: null,
@@ -605,7 +619,11 @@ export function createAgentRelay(options: AgentRelayOptions) {
     const minted = await authority()!.mint({ sid: claims.sid, subject });
     if (!minted.ok) {
       audit({ sid: claims.sid, subject }, 'agent-refused', `start ${minted.reason}`);
-      return refuse(minted.reason === 'role' ? 403 : 502, minted.reason);
+      // `link-guests`: the project has a canvas-only audience, so no agent runs (DDR-253 amendment).
+      return refuse(
+        minted.reason === 'role' || minted.reason === 'link-guests' ? 403 : 502,
+        minted.reason
+      );
     }
     const secret = randomSecret();
     const s: Session = {
@@ -763,7 +781,9 @@ export function createAgentRelay(options: AgentRelayOptions) {
     // PER FRAME: the person's role NOW, from the hub. A downgrade ends the session on this very frame.
     const live = await authority()!.role(s.subject);
     if (!live?.canSummon) {
-      await stopSession(s, 'role-changed', { code: 4003 });
+      await stopSession(s, live?.blocked === 'link-guests' ? 'link-guests' : 'role-changed', {
+        code: 4003,
+      });
       return;
     }
     if (s.stopped) return;

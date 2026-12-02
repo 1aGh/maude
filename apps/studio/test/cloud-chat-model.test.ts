@@ -124,6 +124,12 @@ describe('viewOf', () => {
       'viewer'
     );
     expect(viewOf(on())).toBe('start');
+    // DDR-253 amendment: a canvas-only audience turns the AI off, and the face says that, not "your role"
+    expect(
+      viewOf(
+        on({ status: { enabled: true, canSummon: false, blocked: 'link-guests', session: null } })
+      )
+    ).toBe('linkGuests');
     expect(viewOf(on({ conn: 'starting' }))).toBe('start');
     expect(viewOf(on({ conn: 'connecting' }))).toBe('live');
     expect(viewOf(on({ conn: 'open' }))).toBe('live');
@@ -431,6 +437,9 @@ describe('words for closes and refusals', () => {
     expect(endNoteFor(4000, 'stopped')).toMatchObject({ restart: true, reconnect: false });
     expect(endNoteFor(4000, 'revoked').note).toContain('key was replaced or removed');
     expect(endNoteFor(4000, 'role-changed').note).toContain('can no longer edit');
+    expect(endNoteFor(4003, 'link-guests')).toMatchObject({ reconnect: false, restart: false });
+    expect(endNoteFor(4003, 'link-guests').note).toBe(NOTES.linkGuests);
+    expect(endNoteFor(4000, 'link-guests').note).toBe(NOTES.linkGuests);
     expect(endNoteFor(4001)).toMatchObject({ reconnect: true });
     expect(endNoteFor(4002)).toMatchObject({ reconnect: true, restart: true });
     expect(endNoteFor(4003)).toMatchObject({ reconnect: false, restart: false });
@@ -452,15 +461,25 @@ describe('words for closes and refusals', () => {
         'cross-origin',
         'killed',
         'already-running',
+        'link-guests',
         'nope',
       ].map(startRefusalNote),
+      endNoteFor(4003, 'link-guests').note,
       NOTES.off,
       NOTES.viewer,
+      NOTES.linkGuests,
       NOTES.unreachable,
       NOTES.keyNeeded('anthropic'),
       NOTES.noLinks,
     ].join(' ');
     expect(all).not.toMatch(/\b(agent|relay|token|ticket|sidecar|websocket)\b/i);
+  });
+
+  test('link guests: one plain sentence says why the AI is off and what to do, wherever it shows', () => {
+    expect(NOTES.linkGuests).toBe(
+      'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.'
+    );
+    expect(startRefusalNote('link-guests')).toBe(NOTES.linkGuests);
   });
 
   test('a viewer is told who may start it (Design Decision 3)', () => {

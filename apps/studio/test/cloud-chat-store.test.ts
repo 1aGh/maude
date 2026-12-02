@@ -248,6 +248,25 @@ describe('boot and the Start hand-off', () => {
     }
   });
 
+  test('link guests: the status keeps the reason; a start the cell refuses for it says it in plain words', async () => {
+    const t = setup({ status: { canSummon: false, blocked: 'link-guests' } });
+    await t.store.boot();
+    expect(t.store.getState().status).toMatchObject({ canSummon: false, blocked: 'link-guests' });
+    const refused = setup({
+      hash: `#agent-ticket=${TICKET}`,
+      routes: {
+        'POST /_api/agent/start': () => ({
+          status: 403,
+          body: { ok: false, reason: 'link-guests' },
+        }),
+      },
+    });
+    await refused.store.boot();
+    await refused.store.startHandoff();
+    expect(FakeSocket.all).toHaveLength(0);
+    expect(refused.store.getState().startNote).toContain('shared by link');
+  });
+
   test('a refused start puts the reason in the person’s words and opens no socket', async () => {
     const t = setup({
       hash: `#agent-ticket=${TICKET}`,

@@ -167,3 +167,27 @@ The question for each provider: may a customer's own API key drive an agent on a
 - The private deploy repo gains a third image lane (`maude-agent`). The owner deploys it; this repository only builds and publishes the image.
 - The desktop is unchanged: v2.3.0's chat path, keys file and e2e lanes do not move.
 - The public copy "it is deliberately not on our servers" changes to "it runs in your project's cloud on your own API key; your Claude subscription works in Maude Desktop". This changes only when Part 2 ships.
+
+## Amendment (2026-12-02): no cloud agent in a project with canvas-only link guests
+
+**Decision (owner, Michal, 2026-12-02; answer "Off with link guests").** The cloud AI does not start in a project that has any canvas-only guest, and a session that is running ends the moment one appears. The owner sees why, in plain words. The desktop AI is unchanged. The cross-canvas copy hold (Task 2.8) stays as defence in depth.
+
+**Why.** Four S2 rounds each found a new way round the hold (the latest, run 4: R4-B1, the hold replays one rename while the kernel follows a document's lineage, so a `lane.replace` on an old name writes into a guest's canvas unseen; R4-B2, asset uploads and the sidecar's writeback never pass the hold, and a guest canvas can show an asset). The hold is a heuristic over what the agent's own reports say, aimed at one victim: a person who reads fewer canvases than the agent did. With no canvas-only audience in the project, that person does not exist, so the whole class (X1) has no victim and nothing to bypass. This closes it now instead of by the next patch.
+
+**What counts as an audience ("canvas-only link guest").**
+
+- The cell: any unexpired session in its token store whose claim names canvases and no project role. This is the list the hold already reads, so the two agree.
+- The control plane (`apps/cloud/agent-audience.mjs`): the people who could sign in but have not. A canvas grant held by somebody who is neither the owner nor a member; an `anyone` share link scoped to a canvas that is not off or expired; an open canvas invitation. Team links and project-wide links give a project role, not a canvas, and do not count.
+- Both fail closed: a store or database that cannot answer counts as an audience.
+
+**Where it is enforced.**
+
+- Start: the control plane mints no ticket (`POST /agent/session` → `link-guests`), the Start page says it instead of offering a button, and the key handout refuses to redeem a ticket issued before the guest came. The cell's control hop refuses to mint an agent token (`mint` → 403 `link-guests`), so the relay's start is refused with that reason before any token exists and before the agent host hears of it.
+- While running: the one resolver every door asks (`resolveAgentSession`) revokes the session and answers 403 `link-guests` the moment the cell sees a canvas-only session. That covers writes, proposals, asset uploads and reads alike, so there is no door to forget. The relay re-asks per frame and at each token refresh, closes the socket with `link-guests`, and the panel says so. For a guest who has not signed in yet, the control plane's key-status answer (`link-guests`) ends the session at the egress gate's next re-check.
+- Smallest sound option, recorded: ending every live session when a grant or link is created would need the control plane to push a new notice to the cell and a new handler there. The two reads above close the same window without a new wire, so no push was added. A guest who has not opened the link cannot read anything yet, and the control plane's key-status check ends the session within the gate's re-check interval; the cell's own gate ends it the instant that guest opens the link.
+
+**What the person reads.** "The AI can't run in this project while it's shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app."
+
+**Not changed.** Desktop AI; the hold; `CLOUD_ELIMINATED`; the egress allow-list.
+
+**Revisit when** each canvas has its own origin (the C4 named gap, contract `168-hardening.md`: a distinct origin per canvas would let the sidecar's writes to one canvas be unreadable from another's frame by construction). Then an audience the AI cannot reach could be allowed again, with the hold as the second line.

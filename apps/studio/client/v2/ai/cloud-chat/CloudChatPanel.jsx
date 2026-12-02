@@ -519,6 +519,12 @@ export function CloudChatPanel({
         {NOTES.off}
       </p>
     );
+  } else if (view === 'linkGuests') {
+    body = (
+      <p className="cc-note" data-testid="cloud-chat-empty-link-guests">
+        {NOTES.linkGuests}
+      </p>
+    );
   } else if (view === 'viewer') {
     body = (
       <p className="cc-note" data-testid="cloud-chat-empty-viewer">

@@ -20,7 +20,8 @@
 // The ops (all answer `{ ok, ... }`; a refusal is `{ ok:false, reason }` with a fixed code):
 //
 //   role     { subject }                       → { role, canSummon }         the person's role NOW
-//   mint     { sid, subject }                  → { token }                    refused unless they may edit
+//   mint     { sid, subject }                  → { token }                    refused unless they may edit, and
+//                                                                              (`link-guests`, 403) while a canvas-only audience exists
 //   revoke   { sid, reason }                   → {}                           ends the session at the gate
 //   describe { sid, subject, rel }             → { description }              the cell's words for a delete
 //   confirm  { sid, subject, rel, description }→ { nonce, description }       only for the SAME words
@@ -188,6 +189,7 @@ export function createAgentControl({
   audit = () => {},
   now = () => Date.now(),
   provenance = null,
+  audiences = null,
 }) {
   if (!secret) throw new Error('agent control needs the hub secret');
   if (!project) throw new Error('agent control needs a project id');
@@ -196,12 +198,25 @@ export function createAgentControl({
   const sessions = new Map();
   const MAX_SESSIONS = 256;
 
+  /**
+   * DDR-253 amendment (2026-12-02): is there a canvas-only audience right now — an unexpired session whose
+   * claim names canvases and no project role (the very list the cross-canvas copy hold reads)? Then no
+   * agent starts and none keeps running. An unreadable store answers true (fail closed). No lookup wired
+   * (agents off, a test rig) = no gate.
+   */
+  const audienceBlocked = () => {
+    if (!audiences) return false;
+    const found = audiences.canvasOnlyAudiences();
+    return found.ok !== true || found.audiences.length > 0;
+  };
+
   /** What the gate (`hubAccessRefusal({ agent })`) and `withAgentVerify` take. */
   const gate = Object.freeze({
     secret,
     project,
     revocations,
     roleFor: (subject) => roleFor(subject),
+    audienceBlocked,
   });
 
   const refuse = (status, reason) => ({ status, body: { ok: false, reason } });
@@ -260,7 +275,12 @@ export function createAgentControl({
       if (!validSubject(subject)) return refuse(400, 'bad-request');
       const role = roleFor(subject);
       const eff = effectiveAgentRole(role);
-      return ok({ role: role ?? null, canSummon: Boolean(eff && can(eff, 'summon')) });
+      const canSummon = Boolean(eff && can(eff, 'summon'));
+      // A person who could summon but for the guests is told so, in a fixed word the relay and panel know.
+      if (canSummon && audienceBlocked()) {
+        return ok({ role: role ?? null, canSummon: false, blocked: 'link-guests' });
+      }
+      return ok({ role: role ?? null, canSummon });
     },
 
     mint({ sid, subject }) {
@@ -269,6 +289,8 @@ export function createAgentControl({
       const role = roleFor(subject);
       const eff = effectiveAgentRole(role);
       if (!eff || !can(eff, 'summon')) return refuse(403, 'role');
+      // Before any token exists: a project with a canvas-only audience runs no agent (DDR-253 amendment).
+      if (audienceBlocked()) return refuse(403, 'link-guests');
       const owner = sessions.get(sid);
       // A session id belongs to the person it was first minted for; no one else refreshes it.
       if (owner !== undefined && owner !== subject) return refuse(403, 'not-yours');

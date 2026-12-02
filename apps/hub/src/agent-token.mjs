@@ -231,6 +231,12 @@ const REFUSE = {
       reason: 'agent-role',
     },
   }),
+  // DDR-253 amendment (2026-12-02): no cloud agent in a project with a canvas-only audience.
+  linkGuests: () => ({
+    ok: false,
+    status: 403,
+    body: { error: 'The AI is off while this project is shared by link.', reason: 'link-guests' },
+  }),
   route: () => ({
     ok: false,
     status: 403,
@@ -257,7 +263,7 @@ const REFUSE = {
  * CURRENT project role, or null when they are not a member. It must be
  * synchronous. A throw, a promise, or an unknown role refuses (fail closed).
  *
- * @param {{ secret: string, token: string, project: string, revocations: object, roleFor: (subject: string, project: string) => (string|null), now?: number }} ctx
+ * @param {{ secret: string, token: string, project: string, revocations: object, roleFor: (subject: string, project: string) => (string|null), audienceBlocked?: (() => boolean)|null, now?: number }} ctx
  */
 export function resolveAgentSession({
   secret,
@@ -265,6 +271,7 @@ export function resolveAgentSession({
   project,
   revocations,
   roleFor,
+  audienceBlocked = null,
   now = Date.now(),
 }) {
   let v;
@@ -274,6 +281,25 @@ export function resolveAgentSession({
     return REFUSE.invalid('unreadable');
   }
   if (!v.ok) return v.reason === 'revoked' ? REFUSE.revoked() : REFUSE.invalid(v.reason);
+
+  // DDR-253 amendment (2026-12-02): while the project has a canvas-only audience (a link guest, a canvas
+  // grant), no agent session lives — on ANY door, reads included, because this resolver is the one every
+  // door asks. The session is revoked (it stays dead when the guest leaves); a lookup that throws counts as
+  // an audience (fail closed). The cross-canvas copy hold stays behind this as defence in depth.
+  let blocked = false;
+  try {
+    blocked = typeof audienceBlocked === 'function' ? audienceBlocked() === true : false;
+  } catch {
+    blocked = true;
+  }
+  if (blocked) {
+    try {
+      revocations.revoke(v.sid, 'link-guests');
+    } catch {
+      /* the request is refused either way */
+    }
+    return REFUSE.linkGuests();
+  }
 
   let current;
   try {

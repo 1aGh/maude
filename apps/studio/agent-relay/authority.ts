@@ -27,8 +27,14 @@ const holdFields = (h: HoldRef): Record<string, unknown> => ({
 });
 
 export interface AgentAuthority {
-  /** The person's CURRENT role and whether it may run an agent (Can edit and up). `null` = unknown, treated as no. */
-  role(subject: string): Promise<{ role: string | null; canSummon: boolean } | null>;
+  /**
+   * The person's CURRENT role and whether it may run an agent (Can edit and up). `null` = unknown, treated
+   * as no. `blocked` is the one other reason the answer is no: `link-guests` (the project has a
+   * canvas-only audience — DDR-253 amendment, 2026-12-02), so the person is told that, not "your role".
+   */
+  role(
+    subject: string
+  ): Promise<{ role: string | null; canSummon: boolean; blocked?: 'link-guests' } | null>;
   mint(args: {
     sid: string;
     subject: string;
@@ -109,6 +115,7 @@ export function createControlAuthority(opts: {
       return {
         role: typeof r.role === 'string' ? r.role : null,
         canSummon: r.canSummon === true,
+        ...(r.blocked === 'link-guests' ? { blocked: 'link-guests' as const } : {}),
       };
     },
     async mint({ sid, subject }) {

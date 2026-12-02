@@ -155,8 +155,9 @@ export const INITIAL_CHAT = Object.freeze({
 });
 
 /**
- * loading · off · viewer · start · live · ended.
+ * loading · off · linkGuests · viewer · start · live · ended.
  *   off     the cell has agents switched off (the default) — a quiet note, nothing to press
+ *   linkGuests  agents on, but the project has a canvas-only audience, so the AI is off (DDR-253 amendment)
  *   viewer  agents on, but this person cannot edit (Design Decision 3)
  *   start   can start: the Start card (the key note + the hand-off button)
  *   live    a session is connecting or open (while the ticket is still being redeemed the Start card shows,
@@ -167,6 +168,8 @@ export function viewOf(state) {
   const s = state.status;
   if (!s) return state.statusFailed ? 'off' : 'loading';
   if (!s.enabled) return 'off';
+  // A canvas-only audience turns the AI off for everyone; say that, not "only people who can edit".
+  if (!s.canSummon && s.blocked === 'link-guests') return 'linkGuests';
   if (!s.canSummon) return 'viewer';
   if (state.conn === 'connecting' || state.conn === 'open') return 'live';
   if (state.conn === 'closed' && state.end) return 'ended';
@@ -178,6 +181,9 @@ export function viewOf(state) {
 export const NOTES = Object.freeze({
   off: 'The AI is not switched on for Cloud projects yet. Maude Desktop has it today.',
   viewer: 'Only people who can edit start the AI here.',
+  // DDR-253 amendment (2026-12-02): no cloud AI in a project with a canvas-only audience.
+  linkGuests:
+    'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.',
   unreachable: 'The AI could not be reached. Check your connection and try again.',
   keyNeeded: (provider) =>
     `The AI uses your own ${PROVIDER_LABEL[provider] ?? 'provider'} key, saved in your Maude account. Your provider bills you directly.`,
@@ -229,6 +235,8 @@ export function startRefusalNote(reason) {
       return 'The AI is not available right now. Try again in a little while.';
     case 'no-access':
       return NOTES.viewer;
+    case 'link-guests':
+      return NOTES.linkGuests;
     case 'already-running':
       return 'Your AI is already running here.';
     case 'no-session':
@@ -246,6 +254,9 @@ export function startRefusalNote(reason) {
  */
 export function endNoteFor(code, reason = '') {
   const r = clean(reason, 40);
+  // Ended because a canvas-only audience appeared (relay.ts: 4003 from a frame or the lookup, 4000 otherwise).
+  if ((code === 4000 || code === 4003) && r === 'link-guests')
+    return { note: NOTES.linkGuests, reconnect: false, restart: false };
   if (code === 4000) {
     if (r === 'revoked')
       return {

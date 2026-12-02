@@ -353,6 +353,14 @@ export function openWriteProvenance({
 // ------------------------------------------------------------ the cross-canvas copy hold
 
 /**
+ * DEFENCE IN DEPTH since 2026-12-02 (DDR-253 amendment, owner answer "Off with link guests"): the cloud AI
+ * does not start in a project that has a canvas-only audience, and a running session ends the moment one
+ * appears (`agent-control.mjs` `audienceBlocked`, enforced by `resolveAgentSession` on every door; the
+ * control plane says the same for guests who have not signed in yet: `apps/cloud/agent-audience.mjs`).
+ * With no canvas-only audience this hold has nobody to protect, so it normally never fires. It stays on
+ * purpose: four review rounds each found a new way round it, and a guest session that lands in the instant
+ * between two checks must still meet it. Do not rely on it alone, and do not remove it with the gate.
+ *
  * THE HEURISTIC (documented, with its limits — DDR-253 § Residual risk).
  *
  * Writing to canvas X is held when some AUDIENCE can read X but not a canvas Y the session read at any

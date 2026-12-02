@@ -21,6 +21,7 @@
 // 303 to the cell would be blocked. This page's CSP names exactly one extra origin: the project's own cell.
 
 import { csrfFor } from './account-pages.mjs';
+import { hasCanvasAudience } from './agent-audience.mjs';
 import { agentKilled, agentReturnOrigin, canEditProject } from './ai-key-handout.mjs';
 import { aiKeysAvailable, keyVersionFor, PROVIDER_LABEL, PROVIDERS } from './ai-keys.mjs';
 import { esc, PUBLIC_PAGE_HEADERS, publicPage } from './brand.mjs';
@@ -29,6 +30,10 @@ export const AGENT_START_PATH = '/agent/start';
 
 const PROJECT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/** DDR-253 amendment (2026-12-02): the one sentence for "the AI is off while the project is shared by link". */
+const LINK_GUESTS =
+  'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.';
+
 /** What `notice=` may say. Fixed words only: nothing from the query is ever echoed. */
 const NOTICES = Object.freeze({
   'no-key': 'There is no key saved for this provider yet.',
@@ -36,6 +41,7 @@ const NOTICES = Object.freeze({
   'rate-limited': 'That was a lot of starts in a short time. Wait a minute and try again.',
   unavailable: 'The AI is not available right now. Try again in a little while.',
   disabled: 'The AI is turned off for this account.',
+  'link-guests': LINK_GUESTS,
 });
 
 function startCsp(cellOrigin) {
@@ -107,6 +113,19 @@ export async function handleAgentStartPage(request, env, { account, now = Date.n
         body: back,
       }),
       403,
+      cellOrigin
+    );
+  }
+
+  // DDR-253 amendment: a project with a canvas-only audience runs no AI — said before any key is asked for.
+  if (await hasCanvasAudience(env, projectId, { now })) {
+    return page(
+      publicPage({
+        title: 'The AI is off in this project',
+        sub: LINK_GUESTS,
+        body: back,
+      }),
+      200,
       cellOrigin
     );
   }
