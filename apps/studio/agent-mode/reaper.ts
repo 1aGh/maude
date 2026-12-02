@@ -101,10 +101,15 @@ export function readProcTable(procDir = '/proc'): ProcInfo[] {
         /* no stat: a recorded pid is then judged by its executable alone */
       }
       try {
-        const names = readFileSync(`${procDir}/${n}/environ`, 'utf8')
+        // A loader variable SET to something. The CLI's own sandbox exports `LD_PRELOAD=` empty, which preloads nothing,
+        // and read as a loader it kept the vendor CLI out of the engine record altogether (S2 run 6 D6-1).
+        const loads = readFileSync(`${procDir}/${n}/environ`, 'utf8')
           .split('\0')
-          .map((kv) => kv.slice(0, Math.max(0, kv.indexOf('='))));
-        if (names.some((k) => LOADER_ENV.has(k))) info.loader = true;
+          .some((kv) => {
+            const eq = kv.indexOf('=');
+            return eq > 0 && eq < kv.length - 1 && LOADER_ENV.has(kv.slice(0, eq));
+          });
+        if (loads) info.loader = true;
       } catch {
         /* no environ: nothing to say against it */
       }

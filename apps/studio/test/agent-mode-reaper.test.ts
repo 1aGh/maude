@@ -564,6 +564,34 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       }
     });
 
+    // S2 run 6 D6-1: the image gate showed an engine record with nothing below the adapter for Claude. Its CLI (and the
+    // sandbox's socat) carry `LD_PRELOAD=` with NO value, which the sandbox sets itself; an empty variable preloads
+    // nothing, and was read as "a process started with a loader variable", so the CLI was never taken for the engine.
+    test('an EMPTY loader variable is not a loader; a set one is (D6-1)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'reaper-loader-'));
+      try {
+        const put = (pid: number, environ: string) => {
+          mkdirSync(join(dir, String(pid)), { recursive: true });
+          writeFileSync(
+            join(dir, String(pid), 'status'),
+            `Name:\tx\nState:\tS\nPid:\t${pid}\nPPid:\t1\nUid:\t${UID}\t${UID}\t${UID}\t${UID}\n`
+          );
+          writeFileSync(join(dir, String(pid), 'environ'), environ);
+        };
+        put(1, 'PATH=/bin\0LD_PRELOAD=\0HOME=/x\0');
+        put(2, 'LD_PRELOAD=/work/evil.so\0');
+        put(3, 'NODE_OPTIONS=--require /work/x.js\0');
+        put(4, 'NODE_OPTIONS=\0LD_LIBRARY_PATH=\0');
+        const by = new Map(readProcTable(dir).map((p) => [p.pid, p]));
+        expect(by.get(1)?.loader).toBeFalsy();
+        expect(by.get(2)?.loader).toBe(true);
+        expect(by.get(3)?.loader).toBe(true);
+        expect(by.get(4)?.loader).toBeFalsy();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     test('startTimeOf reads field 22 even when the name holds spaces and parentheses', () => {
       const fields = (n: string) => `S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 ${n} 23`;
       expect(startTimeOf(`42 (a b) c) ${fields('987654')}`)).toBe('987654');
