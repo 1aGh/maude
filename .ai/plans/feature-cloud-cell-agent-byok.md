@@ -425,6 +425,11 @@ Execute in order. Each task is a self-contained slice.
 | Run 4 R4-B2: asset uploads (SVG too) never pass the hold, and the sidecar's writeback uploads every changed asset; a guest canvas shows the asset | closed by the same gate (`6067bc938`) |
 | Run 4 R4-S1: an unreadable proposal shows a confirm card with only `*` (the agent can force the empty card) | covered by the same decision |
 | Run 4 R4-S2, R4-S3: the sweep trusts argv/comm; Codex skills, Gemini memory/trustedFolders/working-folder `.env` (system-settings override), the PATH shim folder, a repo `.git/config` the unsandboxed Claude CLI reads, Claude shell snapshots | closed (`e88b04890`, `f78d746a4`, merge `21a42e1e1`): the engine is decided from `/proc/<pid>/exe` + root ownership; the reset before every spawn and around every turn covers Codex skills/prompts/agents, Gemini memory/trust/extensions, every `.env` up the walk, the shim folder, the working folder's `.git` (plus command-scope git pins) and Claude shell snapshots; image gate PASS for claude/codex/gemini. Residuals: Gemini memory control inconclusive in the direct run; a vendor CLI the agent starts itself is spared by the sweep (its children are not); no cgroup |
+| **Run 5 (2026-12-02, `…-s2-run5-cloud-cell-agent`, defender + attacker):** the link-guest gate holds on every door, both predicates fail closed, refusals leak nothing | — |
+| Run 5 D5-1 / R5-S2 (**blocker**): a kept tool process (Codex unified exec, Gemini pty) that execs into an image program counts as the engine and survives the sweep; R5-S3 a survivor rewrites skills/shim after the repair | fixing |
+| Run 5 D5-2: the reset follows symlinked parent folders; N3 working-folder and ancestor `CLAUDE.md`/`GEMINI.md` | fixing |
+| Run 5 D5-3, D5-4, D5-5: an unparsable claim counts as no audience; design-library grants are not an audience; two fail-closed paths untested | fixing |
+| Run 5 R5-S1: the audience is judged at write time, not at share time (unshare → AI copies → reshare; a link made mid-turn is invisible to the cell until the guest signs in) | owner call |
 | Criterion "byte-identical to v2.3.0": guards, REFUSED entries, `check-cloud-binary.sh`, `infra/cell/*` unchanged; the cell binary differs by the relay, by design | wording change needs the owner |
 
 ## Validation
