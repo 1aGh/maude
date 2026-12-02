@@ -5,8 +5,14 @@
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
     "DISABLE_BUG_COMMAND": "1",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "BASH_ENV": "",
+    "ENV": "",
+    "LD_PRELOAD": ""
   },
+  "permissions": { "disableBypassPermissionsMode": "disable" },
   "allowManagedHooksOnly": true,
   "statusLine": { "type": "command", "command": "true" },
   "allowedMcpServers": [],

@@ -66,6 +66,13 @@ export interface AgentSessionDeps {
   makeBridge?: (opts: AcpBridgeOptions) => AcpBridge;
   /** What runs at a turn's end and on cancel: kills what the turn left running (reaper.ts). Test seam. */
   reap?: () => Promise<unknown>;
+  /**
+   * Puts the vendor CLI's user-level config folder back to what Maude wrote (provider.ts
+   * `resetClaudeUserConfig`; Claude only). Runs before every adapter spawn, before every turn and at every
+   * turn's end, so a settings file the agent rewrote cannot outlive a turn or a CLI restart (S2 run 2 R-S2).
+   * `'spawn'` is the full repair (nothing of the CLI is running); `'turn'` leaves the CLI's own live state file.
+   */
+  repairConfig?: (when: 'spawn' | 'turn') => void;
   now?: () => number;
   /**
    * How long the sidecar waits, after its read report landed, for the relay's `reads-ack` before it writes
@@ -83,8 +90,15 @@ type CheckoutStatus =
 export function createAgentSession(deps: AgentSessionDeps) {
   const { config, layout, client, descriptor } = deps;
   const now = deps.now ?? Date.now;
-  const reap = deps.reap ?? (() => reapOrphans());
   const reportAckMs = deps.reportAckMs ?? 5_000;
+  const reap = deps.reap ?? (() => reapOrphans({ adapterPid: bridge?.adapterPid ?? null }));
+  const repair = (when: 'spawn' | 'turn' = 'turn') => {
+    try {
+      deps.repairConfig?.(when);
+    } catch {
+      /* the managed layer is the lock; a repair that failed does not stop a turn */
+    }
+  };
   const chatId = config.session;
   const claude = descriptor.policy === 'claude-meta';
 
@@ -188,6 +202,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
         ...(claude ? {} : { agentCli: true }),
       })}\n\n${CLOUD_BRIEF_ADDENDUM}${status.state === 'ready' ? `\n\n${status.report.provenanceBrief}` : ''}`,
       plugins: claude ? deps.plugins : undefined,
+      beforeSpawn: () => repair('spawn'),
       // No folder grants in a cloud session: the agent reads the checkout and the bundled plugin only.
       readOnlyRoots: () => [],
       readRoots: () => [],
@@ -305,6 +320,10 @@ export function createAgentSession(deps: AgentSessionDeps) {
       const str = (k: string) =>
         typeof frame[k] === 'string' && frame[k] ? (frame[k] as string) : null;
       b.setConfig(str('model'), str('effort'), str('mode'));
+      // The sidecar took this prompt: the Worker counts the person as active from this frame, not from the
+      // prompt it saw pass (a prompt answered `busy` or `checkout-failed` spends nothing; S2 run 2 R-S3).
+      emit({ t: 'turn-start' });
+      repair();
       const { stopReason, refusal } = await b.prompt(text, chatId);
       emit({ t: 'connected', sessionId: b.sessionId });
       if (stopReason === 'end_turn') await writeBack();
@@ -334,6 +353,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
    * (they are sent before this runs).
    */
   async function reapQuietly() {
+    repair();
     try {
       await reap();
     } catch {

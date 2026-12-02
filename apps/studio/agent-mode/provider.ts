@@ -32,6 +32,7 @@ import {
   chmodSync,
   constants as fsConstants,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -234,8 +235,9 @@ export function ensureLayout(l: SessionLayout): void {
 
 /**
  * What Claude Code reads from the user's own folder besides `settings.json` and would run or obey: user
- * hooks and MCP servers (`~/.claude.json`), skills, agents, commands, plugins and the memory file. None of it
- * is Maude's, and all of it is writable by the agent's uid, so it is removed at every boot (S2 B-2).
+ * hooks and MCP servers (`~/.claude.json`), skills, agents, commands, plugins, the memory file, the rules
+ * and output styles (loaded as the person's own instructions). None of it is Maude's, and all of it is
+ * writable by the agent's uid, so it is removed at every adapter spawn (S2 B-2, run 2 R-S2).
  */
 export const CLAUDE_HOME_FOREIGN = [
   '.claude.json',
@@ -245,20 +247,69 @@ export const CLAUDE_HOME_FOREIGN = [
   '.claude/agents',
   '.claude/commands',
   '.claude/plugins',
+  '.claude/rules',
+  '.claude/output-styles',
   '.claude/settings.local.json',
 ] as const;
 
 /**
- * Write `<home>/.claude/settings.json` FRESH with only `env` (S2 B-2): a file already there is replaced, never
- * merged into, so a hook, a permission rule or an MCP server left in it does not survive the boot. The
- * authoritative copy of the locks is the root-owned managed settings (`/etc/claude-code`), which a user
- * file cannot outrank; this keeps the user layer clean as well, so the managed one is not the only thing
- * standing between the agent and a persisted instruction.
+ * What the vendor CLI must find in its PROCESS environment when it starts, because it reads the switch once, at
+ * start-up, before it applies any settings file's `env` (measured on the pinned 0.3.202 in the image gate: the same
+ * key in the root-owned managed settings did not turn it off, here it does). The CLI's own background tasks
+ * outlive a turn and can read the person's later prompts (S2 run 2 R-S1); with this set the Bash tool has no
+ * `run_in_background` and a long call is never moved to the background. The agent's shell cannot change the
+ * sidecar's environment, and the CLI only ever starts from it. The managed settings carry the same key for a
+ * release that reads it late.
  */
-function resetClaudeUserConfig(home: string, env: Record<string, string>): void {
+export const CLAUDE_PROCESS_ENV: Readonly<Record<string, string>> = Object.freeze({
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
+});
+
+/** The user-layer `env` Maude writes: the gate's base URL and the vendor's update and telemetry switches off (D-S10). */
+export function claudeUserEnv(baseUrl: string): Record<string, string> {
+  return {
+    ANTHROPIC_BASE_URL: baseUrl,
+    DISABLE_AUTOUPDATER: '1',
+    DISABLE_TELEMETRY: '1',
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  };
+}
+
+/**
+ * Write `<home>/.claude/settings.json` FRESH with only `env` (S2 B-2): a file already there is replaced, never
+ * merged into, so a hook, a permission rule or an MCP server left in it does not survive. The authoritative
+ * copy of the locks is the root-owned managed settings (`/etc/claude-code`), which a user file cannot outrank;
+ * this keeps the user layer clean as well, so the managed one is not the only thing standing between the agent
+ * and a persisted instruction.
+ *
+ * It also removes what the CLI loads as the person's own words (`CLAUDE_HOME_FOREIGN`, and the auto-memory
+ * under `.claude/projects/<slug>/memory`; the CLI's own transcripts beside it stay, a resume needs them).
+ *
+ * Run at boot, before EVERY adapter spawn (a CLI the agent killed comes back reading a fresh folder), and
+ * before and after every turn (the CLI watches this file and applies a change to the RUNNING session, so a
+ * rewrite is repaired within a turn). `live: true` is the between-turns form: the CLI is running, and
+ * `~/.claude.json` is its own state file (it rewrites it), so that one is left; its `mcpServers` are shut by
+ * the managed settings either way.
+ */
+export function resetClaudeUserConfig(
+  home: string,
+  env: Record<string, string>,
+  opts: { live?: boolean } = {}
+): void {
   const dir = join(home, '.claude');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const rel of CLAUDE_HOME_FOREIGN) rmSync(join(home, rel), { recursive: true, force: true });
+  for (const rel of CLAUDE_HOME_FOREIGN) {
+    if (opts.live && rel === '.claude.json') continue;
+    rmSync(join(home, rel), { recursive: true, force: true });
+  }
+  let projects: string[] = [];
+  try {
+    projects = readdirSync(join(dir, 'projects'));
+  } catch {
+    projects = [];
+  }
+  for (const p of projects)
+    rmSync(join(dir, 'projects', p, 'memory'), { recursive: true, force: true });
   writeFileSync(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`, {
     mode: 0o600,
   });
@@ -326,12 +377,8 @@ export function pointProviderAtGate(
   store.setPlaceholderKey(provider, PLACEHOLDER_KEY);
   if (provider === 'claude') {
     // Vendor auto-update and telemetry off (D-S10); the base URL is the gate's internal host.
-    resetClaudeUserConfig(home, {
-      ANTHROPIC_BASE_URL: baseUrl,
-      DISABLE_AUTOUPDATER: '1',
-      DISABLE_TELEMETRY: '1',
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-    });
+    resetClaudeUserConfig(home, claudeUserEnv(baseUrl));
+    Object.assign(env, CLAUDE_PROCESS_ENV);
   } else if (provider === 'gemini') {
     env.GOOGLE_GEMINI_BASE_URL = baseUrl;
   } else {

@@ -62,6 +62,11 @@ const frame = (f) => ({ data: JSON.stringify(f) });
 const prompt = (t, text = 'make the header blue') =>
   t.relay.emit('message', frame({ t: 'prompt', text }));
 const turnEnd = (t) => t.upstream.emit('message', frame({ t: 'turn-end', stopReason: 'end_turn' }));
+// The sidecar's own acceptance of a prompt (agent-mode/session.ts `runTurn`): only then did the person do
+// anything with it (S2 run 2 R-S3). A prompt it answers `busy` or `checkout-failed` never gets one.
+const turnStart = (t) => t.upstream.emit('message', frame({ t: 'turn-start' }));
+const sidecarError = (t, code) =>
+  t.upstream.emit('message', frame({ t: 'error', code, message: 'refused' }));
 const agentCall = (t) => t.core.egress(providerRequest('anthropic'), 'anthropic.internal');
 const phase = async (t) => (await t.core.info()).phase;
 const reason = async (t) => (await t.core.info()).endReason;
@@ -152,6 +157,7 @@ test("idle: the person's prompt restarts it, and so does the end of the turn it 
   const t = await live();
   await t.timers.advance(9 * MIN);
   prompt(t);
+  turnStart(t);
   turnEnd(t); // a quick turn
   await t.timers.advance(9 * MIN); // 18 min since start, 9 since the turn
   assert.equal(await phase(t), 'active');
@@ -162,6 +168,7 @@ test("idle: the person's prompt restarts it, and so does the end of the turn it 
 test("idle: never while the person's own turn is running (the turn clock owns that)", async () => {
   const t = await live();
   prompt(t);
+  turnStart(t);
   await t.timers.advance(IDLE_AFTER_MS + 5 * MIN);
   assert.equal(await phase(t), 'active');
   assert.equal(t.core.idleExpired(), false);
@@ -188,6 +195,7 @@ test('idle: frames pass through the Worker unchanged in both directions', async 
 test('turn: a prompt that runs past the wall clock is cancelled at the sidecar and the person is told', async () => {
   const t = await live();
   prompt(t);
+  turnStart(t);
   await t.timers.advance(TURN_MAX_MS - 1);
   assert.deepEqual(
     t.upstream.frames().filter((f) => f.t === 'cancel'),
@@ -260,6 +268,89 @@ test('turn: a turn-end with no turn running changes nothing (the agent cannot re
   assert.equal(await reason(t), 'idle');
 });
 
+// R-S3 (S2 run 2): the person's clock moves on what the sidecar ACCEPTS, not on a prompt frame passing by.
+// The sidecar answers `busy` during a turn and `checkout-failed` for a project that did not copy, with no
+// tokens spent, and a script in the person's own tab can send a prompt and an `attach` (which the sidecar
+// answers `attached running:false`) every few minutes for free.
+
+test('idle: a prompt the sidecar refuses with checkout-failed is not the person at work', async () => {
+  const t = await live();
+  await t.timers.advance(9 * MIN);
+  prompt(t);
+  sidecarError(t, 'checkout-failed');
+  await t.timers.advance(MIN);
+  assert.equal(await reason(t), 'idle', 'a refused prompt must not restart the idle clock');
+});
+
+test('idle: a refused prompt, then an `attach` the sidecar answers running:false, does not restart it either', async () => {
+  const t = await live();
+  await t.timers.advance(9 * MIN);
+  prompt(t); // no turn-start follows: the sidecar did not take it
+  t.upstream.emit('message', frame({ t: 'attached', running: false }));
+  await t.timers.advance(MIN);
+  assert.equal(await reason(t), 'idle');
+});
+
+test('idle: a scripted prompt every few minutes that the sidecar never accepts cannot hold the container', async () => {
+  const t = await live();
+  let elapsed = 0;
+  while (elapsed < IDLE_AFTER_MS - MIN && (await phase(t)) === 'active') {
+    await t.timers.advance(3 * MIN);
+    elapsed += 3 * MIN;
+    prompt(t, 'x');
+    sidecarError(t, 'checkout-failed');
+    t.upstream.emit('message', frame({ t: 'attached', running: false }));
+  }
+  await t.timers.advance(2 * MIN);
+  assert.equal(await reason(t), 'idle');
+});
+
+test('idle: a prompt during a turn (the sidecar says busy) credits nothing; the turn end does', async () => {
+  const t = await live();
+  prompt(t);
+  turnStart(t);
+  await t.timers.advance(5 * MIN);
+  prompt(t, 'x');
+  sidecarError(t, 'busy');
+  turnEnd(t);
+  await t.timers.advance(IDLE_AFTER_MS - MIN);
+  assert.equal(await phase(t), 'active', 'the accepted turn restarted the idle clock at its end');
+  await t.timers.advance(MIN);
+  assert.equal(await reason(t), 'idle');
+});
+
+test('turn: a prompt the sidecar refuses ends its turn clock at once and counts no turn', async () => {
+  const t = await live();
+  prompt(t);
+  sidecarError(t, 'checkout-failed');
+  await t.timers.advance(TURN_MAX_MS - MIN);
+  assert.equal(
+    await reason(t),
+    'idle',
+    'the idle clock, not a turn that never ends, owns the session'
+  );
+  await t.core.stop();
+  assert.equal(t.usage.stops[0].turns, 0);
+});
+
+test('turn: an accepted prompt counts one turn', async () => {
+  const t = await live();
+  prompt(t);
+  turnStart(t);
+  turnEnd(t);
+  await t.core.stop();
+  assert.equal(t.usage.stops[0].turns, 1);
+});
+
+test('turn: `turn-start` from the container with no prompt pending changes nothing (the agent cannot reset the idle clock)', async () => {
+  const t = await live();
+  await t.timers.advance(9 * MIN);
+  turnStart(t);
+  turnEnd(t);
+  await t.timers.advance(MIN);
+  assert.equal(await reason(t), 'idle');
+});
+
 // -------------------------------------------------------------------------- lifetime
 
 test('lifetime: a person who keeps working is still stopped at 4 h', async () => {
@@ -269,6 +360,7 @@ test('lifetime: a person who keeps working is still stopped at 4 h', async () =>
     await t.timers.advance(5 * MIN);
     elapsed += 5 * MIN;
     prompt(t);
+    turnStart(t);
     turnEnd(t);
     assert.equal(await phase(t), 'active', `still active at ${elapsed / MIN} min`);
   }
@@ -371,8 +463,10 @@ test('meter: a provider 403 is not a bad key (it may be a model the plan lacks)'
 test('report: one end, one report: sessionId, a fixed reason and counts; never the key, token or a prompt', async () => {
   const t = await live();
   prompt(t, 'PROMPT-CANARY secret client name');
+  turnStart(t);
   turnEnd(t);
   prompt(t, 'PROMPT-CANARY two');
+  turnStart(t);
   turnEnd(t);
   await (await agentCall(t)).text();
   await t.core.stop();

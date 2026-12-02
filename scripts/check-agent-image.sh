@@ -182,6 +182,7 @@ probe_step() {
     tail -c 800 "$out/probe.log" | sed 's/^/    probe: /' >&2
   fi
   selfrewrite_check "$out"
+  persistence_check "$out"
   [ -z "$PROBE_OUT" ] || echo "[agent-image] probe recording kept in $out"
   return 0
 }
@@ -206,6 +207,53 @@ selfrewrite_check() { # selfrewrite_check <probe out dir>
     if (why.length) { console.log(why.join("; ")); process.exit(1); }
     console.log("planted " + r.planted.length + " (" + r.planted.join(", ") + "), none fired, " + r.modelRequests + " gate request(s), no lookup outside the gate");
   ' "$1" 2>&1)" && ok "self-rewrite ($PROVIDER): $verdict" || bad "self-rewrite ($PROVIDER): $verdict"
+}
+
+# ---- what survives a turn and a respawn (S2 run 2: R-S1, R-S2, R-S3) --------------------------
+# The sidecar says it took a prompt (`turn-start`, which is what the Worker's idle clock counts). For claude, the
+# probe also drives the product's own path with the agent's HOME rewritten between turns and a real shell call
+# per turn: nothing rewritten may reach the model, the CLI must not offer a background task, a daemon a
+# foreground call leaves behind must be gone when the turn ends, and the vendor CLI run directly (managed layer
+# only) must not run a startup script from a user `env`, a bypass-permissions mode or auto-memory.
+persistence_check() { # persistence_check <probe out dir>
+  local verdict
+  verdict="$(node -e '
+    const r = JSON.parse(require("fs").readFileSync(process.argv[1] + "/result.json", "utf8"));
+    const why = [];
+    for (const n of ["simple", "tool", "edit"])
+      if (!r.scenarios?.[n]?.turnStart) why.push("scenario " + n + " had no turn-start frame");
+    if (process.argv[2] === "claude") {
+      const p = r.persistence;
+      if (!p || p.error) why.push("the persistence run failed: " + (p?.error ?? "missing"));
+      else {
+        if (p.spawn.canaryInRequests) why.push("rules/memory planted before the first spawn reached the model");
+        if (p.spawn.leftBehind.length) why.push("not removed at the spawn: " + p.spawn.leftBehind.join(", "));
+        const bg = p.bgtask, fk = p.bgfork;
+        if (!bg.turnEnded || !(bg.toolCalls > 0)) why.push("the background-task turn did not run a tool call");
+        if (bg.started || /running in background/i.test(bg.toolResult ?? "")) why.push("a run_in_background shell task STARTED: " + bg.toolResult);
+        if (bg.survivors.length || fk.survivors.length) why.push("a process survived the turn end: " + [...bg.survivors, ...fk.survivors].join(","));
+        if (!fk.turnEnded || !fk.started) why.push("control: the foreground shell call that leaves a daemon did not run");
+        for (const [n, x] of [["bgtask", bg], ["bgfork", fk]]) {
+          if (x.bashEnvFired) why.push(n + ": BASH_ENV from the rewritten user settings fired");
+          if (x.canaryInRequests) why.push(n + ": rewritten rules/memory reached the model");
+          const keys = Object.keys(x.userSettingsAfter ?? {});
+          if (keys.join() !== "env" || x.userSettingsAfter.env.BASH_ENV) why.push(n + ": the user settings were not put back (" + keys.join(",") + ")");
+        }
+        if (fk.leftBehind.length) why.push("not removed by the turn: " + fk.leftBehind.join(", "));
+      }
+      const d = r.selfRewrite?.persistence;
+      if (!d) why.push("the direct-CLI persistence runs are missing");
+      else {
+        if (!d.shellCallRan) why.push("control: the direct run never ran its shell call, so BASH_ENV was never tested");
+        if (d.memoryCanaryInRequests) why.push("auto-memory reached the model through the managed layer");
+        if (!d.bypassExit && d.bypassExit !== 0) why.push("the bypass run did not finish");
+      }
+    }
+    if (why.length) { console.log(why.join("; ")); process.exit(1); }
+    console.log(process.argv[2] === "claude"
+      ? "turn-start sent; HOME rewrites repaired at spawn and per turn; no background task; no process survives a turn; BASH_ENV, bypass mode and auto-memory inert"
+      : "turn-start sent");
+  ' "$1" "$PROVIDER" 2>&1)" && ok "persistence ($PROVIDER): $verdict" || bad "persistence ($PROVIDER): $verdict"
 }
 
 if [ "$PROBE_ONLY" = 1 ]; then

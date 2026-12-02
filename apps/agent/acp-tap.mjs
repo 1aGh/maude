@@ -8,10 +8,13 @@
 // none of that may move either clock. The one authenticated channel the agent's shell cannot reach is
 // the relay's socket, paired by a secret the container never sees (`x-maude-relay`), and it passes
 // through this Worker. This module sits on that pass-through: it forwards every frame unchanged and
-// tells the session core two things, "the person sent a prompt" and "the sidecar ended a turn".
+// tells the session core what the person and the sidecar did: "the person sent a prompt", "the sidecar took
+// it" (`turn-start`), "the sidecar refused it" (`error` `busy` / `checkout-failed`) and "the sidecar ended
+// a turn".
 //
-// WHAT IT READS. Only the `t` field of a JSON text frame: `prompt` from the relay side, `turn-end`
-// and `attached` from the container side. It never keeps a frame, never logs one, and never alters
+// WHAT IT READS. Only the `t` field of a JSON text frame (and the `code` of an `error`, the `running` of
+// an `attached`): `prompt` from the relay side, `turn-start`, `turn-end`, `attached` and `error` from the
+// container side. It never keeps a frame, never logs one, and never alters
 // one. A frame it cannot parse (binary, not JSON, oversized) is forwarded and counts as nothing.
 //
 // SOCKETS ARE DUCK-TYPED (`addEventListener`, `send`, `close`) so this runs under Node in the tests
