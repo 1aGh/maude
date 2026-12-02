@@ -1,0 +1,32 @@
+{
+  "target": "cell",
+  "scenario": "simple",
+  "provider": "codex",
+  "request": {
+    "method": "POST",
+    "path": "/api/agent/reads",
+    "query": "",
+    "headers": {
+      "names": [
+        "accept",
+        "accept-encoding",
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "user-agent"
+      ],
+      "values": {
+        "content-type": "application/json",
+        "connection": "keep-alive",
+        "user-agent": "Bun/1.4.2",
+        "accept": "*/*",
+        "host": "cell.internal",
+        "accept-encoding": "gzip, deflate, br, zstd",
+        "content-length": "33"
+      },
+      "credentials": {}
+    },
+    "body": "{\"turn\":1,\"rels\":[],\"wide\":false}"
+  }
+}
