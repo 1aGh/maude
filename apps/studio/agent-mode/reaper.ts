@@ -12,8 +12,8 @@
 // lists and stops them), but a task survives every turn end and the person's later prompts are readable by
 // the agent (S2 run 2 R-S1: `tail -f` of the transcript into the cell's proposals door), so the CLI's
 // setting that turns them off is the first line and this is the backstop. Their children, once their
-// parent is killed, become orphans themselves, so the sweep runs until nothing is left (a few passes,
-// bounded).
+// parent is killed, become orphans themselves, so the sweep runs until a pass finds nothing (bounded: 20
+// passes or 2 s), parents first.
 //
 // A courtesy and a cost cap, not a boundary: a process the agent keeps ALIVE under a live parent, or one it
 // restarts, is the same agent with the same shell, and the real limits (the gate's allow-list, the meter,
@@ -85,39 +85,47 @@ export function strayPids(
  * only: anything else under the CLI at a turn's end is something a tool call started.
  */
 const CLI_HELPER_NAMES: ReadonlySet<string> = new Set(['socat']);
-/** The vendor CLI's program name (the native binary the SDK ships is called `claude`). */
-const CLI_NAME = 'claude';
 
 /**
- * Pure: the pids under the vendor CLI that a turn's end should stop (S2 run 2 R-S1). The CLI's own
- * background tasks are its children, and the CLI's setting that turns them off (managed `env`,
+ * Pure: the pids under the vendor CLI that a turn's end should stop (S2 run 2 R-S1, run 3 R3-S1). The CLI's
+ * own background tasks are its children, and the CLI's setting that turns them off (managed `env`,
  * CLAUDE_CODE_DISABLE_BACKGROUND_TASKS) is the first line; this is the backstop for a task that still got
  * out (`setsid`, a double fork under a CLI that adopts its orphans, a foreground command that left a loop
- * behind). At a turn's end no tool call is in flight, so everything below the CLI is a left-over.
+ * behind, a Codex unified-exec session, a pty child Gemini keeps). At a turn's end no tool call is in flight,
+ * so everything below the CLI is a left-over.
  *
- * Fails safe: with no adapter in the table, or no child of it named for the CLI, it kills nothing, because
- * then the engine cannot be told from a task and the sweep must not guess.
+ * The CLI is found by PID, never by name: it is what the adapter started. An adapter-JS agent (Claude, Codex)
+ * runs the vendor CLI as the adapter's child, so the adapter's children are the engine; a native-ACP agent
+ * (Gemini) IS the process Maude spawned, so `native` makes the adapter pid itself the engine and everything
+ * below it a left-over. The result is ordered parents first, so a killed parent cannot fork once more before
+ * its children are reached.
+ *
+ * Fails safe: with no adapter in the table, an adapter of another uid, or no engine process under it, it kills
+ * nothing, because then the engine cannot be told from a task and the sweep must not guess.
  */
 export function cliTreeStrays(
   table: readonly ProcInfo[],
-  opts: { uid: number; adapter: number | null | undefined }
+  opts: { uid: number; adapter: number | null | undefined; native?: boolean }
 ): number[] {
   if (opts.adapter == null) return [];
   const byPid = new Map(table.map((p) => [p.pid, p]));
   const adapter = byPid.get(opts.adapter);
   if (!adapter || adapter.uid !== opts.uid) return [];
-  const clis = table.filter(
-    (p) => p.ppid === opts.adapter && p.uid === opts.uid && p.name === CLI_NAME && p.state !== 'Z'
-  );
-  if (!clis.length) return [];
-  const cliPids = new Set(clis.map((p) => p.pid));
-  const under = (p: ProcInfo): boolean => {
+  const engine = opts.native
+    ? [adapter]
+    : table.filter((p) => p.ppid === opts.adapter && p.uid === opts.uid && p.state !== 'Z');
+  if (!engine.length) return [];
+  const cliPids = new Set(engine.map((p) => p.pid));
+  // How many parents up the engine is, or -1 when `p` is not below it. A cycle (a torn read) is not below.
+  const depthBelowEngine = (p: ProcInfo): number => {
     const seen = new Set<number>();
+    let depth = 0;
     for (let q: ProcInfo | undefined = p; q && !seen.has(q.pid); q = byPid.get(q.ppid)) {
       seen.add(q.pid);
-      if (cliPids.has(q.ppid)) return true;
+      depth++;
+      if (cliPids.has(q.ppid)) return depth;
     }
-    return false;
+    return -1;
   };
   return table
     .filter(
@@ -125,9 +133,11 @@ export function cliTreeStrays(
         p.uid === opts.uid &&
         p.state !== 'Z' &&
         !cliPids.has(p.pid) &&
-        under(p) &&
         !(CLI_HELPER_NAMES.has(p.name) && cliPids.has(p.ppid))
     )
+    .map((p) => ({ pid: p.pid, depth: depthBelowEngine(p) }))
+    .filter((p) => p.depth > 0)
+    .sort((x, y) => x.depth - y.depth)
     .map((p) => p.pid);
 }
 
@@ -135,12 +145,17 @@ export interface ReapOptions {
   procDir?: string;
   /** The ACP adapter's pid: with it the sweep also ends what the vendor CLI under it is running. */
   adapterPid?: number | null;
+  /** The agent is a native-ACP process (Gemini): the adapter pid is the vendor CLI itself, not its parent. */
+  native?: boolean;
   uid?: number;
   self?: number;
   kill?: (pid: number) => void;
   sleep?: (ms: number) => Promise<void>;
-  /** Passes before giving up (a killed parent's children are orphans only on the next one). Default 4. */
+  /** Passes before giving up (a killed parent's children are orphans only on the next one). Default 20. */
   passes?: number;
+  /** Wall-clock budget of the whole sweep, in ms; no pass starts after it. Default 2000. */
+  maxMs?: number;
+  now?: () => number;
 }
 
 /** Kill what a turn left running; returns the pids killed, in order. Never throws. */
@@ -154,12 +169,18 @@ export async function reapOrphans(opts: ReapOptions = {}): Promise<number[]> {
       process.kill(pid, 'SIGKILL');
     });
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  const started = now();
+  const maxMs = opts.maxMs ?? 2000;
   const killed: number[] = [];
-  for (let pass = 0; pass < (opts.passes ?? 4); pass++) {
+  // Until a pass finds nothing: a process that forks again as fast as it is killed outruns a fixed number of
+  // passes (S2 run 3 R3-S1), so the loop's end is "nothing left", with a pass and a time cap as the backstop.
+  for (let pass = 0; pass < (opts.passes ?? 20); pass++) {
+    if (pass > 0 && now() - started >= maxMs) break;
     const table = readProcTable(opts.procDir);
     const stray = [
       ...strayPids(table, { uid, self }),
-      ...cliTreeStrays(table, { uid, adapter: opts.adapterPid }),
+      ...cliTreeStrays(table, { uid, adapter: opts.adapterPid, native: opts.native }),
     ].filter((p, i, all) => !killed.includes(p) && all.indexOf(p) === i);
     if (!stray.length) break;
     for (const pid of stray) {

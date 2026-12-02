@@ -91,7 +91,14 @@ export function createAgentSession(deps: AgentSessionDeps) {
   const { config, layout, client, descriptor } = deps;
   const now = deps.now ?? Date.now;
   const reportAckMs = deps.reportAckMs ?? 5_000;
-  const reap = deps.reap ?? (() => reapOrphans({ adapterPid: bridge?.adapterPid ?? null }));
+  const reap =
+    deps.reap ??
+    (() =>
+      reapOrphans({
+        adapterPid: bridge?.adapterPid ?? null,
+        // a native-ACP agent (Gemini) is its own CLI: its tool calls are children of the pid we spawned
+        native: descriptor.launch.kind === 'native-acp',
+      }));
   const repair = (when: 'spawn' | 'turn' = 'turn') => {
     try {
       deps.repairConfig?.(when);

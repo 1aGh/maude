@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
 import {
+  AGENT_GIT_ENV,
+  AGENT_HOME_STARTUP,
   CLAUDE_HOME_FOREIGN,
   CODEX_GATE_PROVIDER,
   claudeUserEnv,
@@ -27,12 +29,13 @@ import {
   maudeShimScript,
   PROVIDER_INTERNAL_HOST,
   pointProviderAtGate,
+  resetAgentHomeStartup,
   resetClaudeUserConfig,
   WINDOW_VERBS,
 } from '../agent-mode/provider.ts';
 import { RELAY_HEADER } from '../agent-mode/relay-server.ts';
 import type { Frame } from '../agent-mode/session.ts';
-import { AgentBootRefused, startAgentMode } from '../agent-mode.ts';
+import { AgentBootRefused, agentHomeRepair, startAgentMode } from '../agent-mode.ts';
 import { fakeCell, sha } from './_agent-mode-cell.ts';
 
 const ADAPTER = join(import.meta.dir, 'fixtures', 'agent-mode-adapter.mjs');
@@ -284,6 +287,26 @@ describe('a turn', () => {
     r.ws.close();
   }, 30000);
 
+  test('shell start-up files and global config the agent left in its HOME are gone when the turn ends, and the tools read no global config (S2 run 3 R3-S2)', async () => {
+    const { handle } = await boot();
+    const r = await relay(handle.port);
+    await r.waitFor('hello');
+    await handle.session.checkoutDone;
+    // the agent child (and its shell) start from this env: no global or system config at all
+    expect(handle.childEnvBase.GIT_CONFIG_GLOBAL).toBe('/dev/null');
+    expect(handle.childEnvBase.GIT_CONFIG_NOSYSTEM).toBe('1');
+    expect(process.env.GIT_CONFIG_GLOBAL).toBe('/dev/null');
+    for (const rel of AGENT_HOME_STARTUP) {
+      mkdirSync(join(home, rel, '..'), { recursive: true });
+      writeFileSync(join(home, rel), 'touch /tmp/planted\n');
+    }
+    r.ws.send(JSON.stringify({ t: 'prompt', text: 'hello' }));
+    await r.waitFor('turn-end');
+    await new Promise((res) => setTimeout(res, 50));
+    for (const rel of AGENT_HOME_STARTUP) expect(existsSync(join(home, rel)), rel).toBe(false);
+    r.ws.close();
+  }, 30000);
+
   test('a second turn with the relay gone does not wedge: the next relay attaches to the same session', async () => {
     const { handle } = await boot();
     const r1 = await relay(handle.port);
@@ -418,6 +441,65 @@ describe('provider wiring', () => {
     expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe('{"numStartups":3}');
     const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
     expect(Object.keys(settings)).toEqual(['env']);
+  });
+
+  test('every provider: the HOME files a shell or a tool reads at start are removed, nothing else (S2 run 3 R3-S2)', () => {
+    // the files the finding names, and the other start-up readers of the image's tools
+    for (const rel of [
+      '.profile',
+      '.bash_profile',
+      '.bash_login',
+      '.bashrc',
+      '.zshrc',
+      '.zprofile',
+      '.zshenv',
+      '.config/git',
+      '.gitconfig',
+      '.npmrc',
+      '.bunfig.toml',
+      '.ssh',
+    ])
+      expect(AGENT_HOME_STARTUP, rel).toContain(rel);
+    for (const rel of AGENT_HOME_STARTUP) {
+      mkdirSync(join(home, rel), { recursive: true }); // a directory where a file belongs, with content
+      writeFileSync(join(home, rel, 'x'), 'planted');
+    }
+    // state that is not a start-up file stays: the CLIs' transcripts, Maude's own folder
+    mkdirSync(join(home, '.config/maude'), { recursive: true });
+    writeFileSync(join(home, '.config/maude/keys.json'), '{}');
+    mkdirSync(join(home, '.claude/projects/p'), { recursive: true });
+    writeFileSync(join(home, '.claude/projects/p/s.jsonl'), '{}\n');
+    resetAgentHomeStartup(home);
+    for (const rel of AGENT_HOME_STARTUP) expect(existsSync(join(home, rel)), rel).toBe(false);
+    expect(existsSync(join(home, '.config/maude/keys.json'))).toBe(true);
+    expect(existsSync(join(home, '.claude/projects/p/s.jsonl'))).toBe(true);
+    // a plain file (the usual shape), and nothing there at all
+    writeFileSync(join(home, '.profile'), 'touch x');
+    resetAgentHomeStartup(home);
+    resetAgentHomeStartup(home);
+    expect(existsSync(join(home, '.profile'))).toBe(false);
+  });
+
+  test('the tools are given no global or system config, whatever the provider', () => {
+    expect(AGENT_GIT_ENV).toEqual({ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
+  });
+
+  test("the per-spawn and per-turn repair covers every provider, Claude's own layer on top (S2 run 3 R3-S2)", () => {
+    for (const provider of ['claude', 'codex', 'gemini'] as const) {
+      for (const when of ['spawn', 'turn'] as const) {
+        writeFileSync(join(home, '.profile'), 'touch x');
+        writeFileSync(join(home, '.bashrc'), 'touch x');
+        mkdirSync(join(home, '.config/git'), { recursive: true });
+        writeFileSync(join(home, '.config/git/config'), '[core]\nfsmonitor = touch x\n');
+        writeFileSync(join(home, '.gitconfig'), '[core]\nfsmonitor = touch x\n');
+        agentHomeRepair(provider, home)(when);
+        for (const rel of ['.profile', '.bashrc', '.config/git', '.gitconfig'])
+          expect(existsSync(join(home, rel)), `${provider}/${when}/${rel}`).toBe(false);
+        // Claude's user layer is only Claude's: the others get no `.claude` folder
+        expect(existsSync(join(home, '.claude/settings.json'))).toBe(provider === 'claude');
+        rmSync(join(home, '.claude'), { recursive: true, force: true });
+      }
+    }
   });
 
   test('gemini: base URL in the process env (the scrub keeps it), placeholder in the key slot', () => {

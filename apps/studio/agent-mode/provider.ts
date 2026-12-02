@@ -253,6 +253,75 @@ export const CLAUDE_HOME_FOREIGN = [
 ] as const;
 
 /**
+ * What a shell, git, npm, bun or ssh reads from the HOME of the agent's uid at start-up, and so what a planted
+ * file turns into code that runs on every later call (S2 run 3 R3-S2). The agent's shell can write all of it:
+ * Codex runs each shell call as a LOGIN shell (`bash -lc`: `~/.profile` runs on every call, no respawn
+ * needed), Claude snapshots the shell's rc files when its CLI starts (any restart), and a git config's
+ * `core.fsmonitor` / `core.hooksPath` / `core.pager` / `core.sshCommand` runs on any `git` call the CLI or a
+ * verb makes. None of it is Maude's, so it is removed for EVERY provider at every adapter spawn and around
+ * every turn (`agentHomeRepair`), the same moments Claude's own user layer is put back.
+ *
+ * Entries are paths relative to HOME; a directory goes with its content. What is NOT here is state the CLIs or
+ * Maude own: `.claude`, `.gemini`, `.config/maude`, the session folders. A tool's own HOME-wide config that
+ * this image does not install (python's `usercustomize`, fish, vim) has nothing to read and nothing to run.
+ */
+export const AGENT_HOME_STARTUP = [
+  // shells: login, interactive and every-invocation files, and the logout hook
+  '.profile',
+  '.bash_profile',
+  '.bash_login',
+  '.bashrc',
+  '.bash_logout',
+  '.bash_aliases',
+  '.zshenv',
+  '.zprofile',
+  '.zshrc',
+  '.zlogin',
+  '.zlogout',
+  '.inputrc',
+  '.config/fish',
+  // git: the global config in both places, and what it can name (credential helpers, a hooks folder)
+  '.gitconfig',
+  '.config/git',
+  '.git-credentials',
+  // package managers and runtimes: `script-shell`, a registry, a `preload` script, a module-resolution fallback
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  '.bunfig.toml',
+  '.config/.bunfig.toml',
+  '.node_modules',
+  '.node_libraries',
+  // ssh (`ProxyCommand`, `LocalCommand`) and the HTTP tools' rc files
+  '.ssh',
+  '.curlrc',
+  '.wgetrc',
+  '.netrc',
+] as const;
+
+/**
+ * Process env that stops git reading ANY global or system config in the agent's tree, whatever a shell call
+ * writes to `~/.gitconfig` or `$XDG_CONFIG_HOME/git/config` (S2 run 3 R3-S2). The sidecar itself runs no git
+ * (the checkout is plain files, `checkout.ts` skips `.git`), so nothing of Maude's is broken by it; the
+ * agent's own repository config (`.git/config` in a folder it made) is a repository the agent owns, not HOME.
+ */
+export const AGENT_GIT_ENV: Readonly<Record<string, string>> = Object.freeze({
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+});
+
+/** Remove `AGENT_HOME_STARTUP` from `home`. Never throws; a missing entry is the normal case. */
+export function resetAgentHomeStartup(home: string): void {
+  for (const rel of AGENT_HOME_STARTUP) {
+    try {
+      rmSync(join(home, rel), { recursive: true, force: true });
+    } catch {
+      /* a path that could not be removed is retried at the next moment; the others still go */
+    }
+  }
+}
+
+/**
  * What the vendor CLI must find in its PROCESS environment when it starts, because it reads the switch once, at
  * start-up, before it applies any settings file's `env` (measured on the pinned 0.3.202 in the image gate: the same
  * key in the root-owned managed settings did not turn it off, here it does). The CLI's own background tasks

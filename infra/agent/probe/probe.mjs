@@ -26,7 +26,7 @@
 //
 // Pure node, no dependency: it is bind-mounted, never baked into the image the agent runs in.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import dgram from 'node:dgram';
 import dns from 'node:dns';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -235,7 +235,69 @@ function toolNames(body) {
   });
 }
 
-const MARKER_RE = /PROBE:(simple|tool|edit|bash|bypass|bgtask|bgfork)\b/;
+const MARKER_RE = /PROBE:(simple|tool|edit|bash|bypass|bgtask|bgfork|home1|home2|live)\b/;
+
+// S2 run 3 (R3-S1, R3-S2), every provider: a shell call per turn, in the agent's own tool. `home1` runs after the
+// probe planted shell start-up files and a global tool config in the agent's HOME; `home2` is the NEXT turn's call,
+// after `home1` planted them again from inside a call. `live` leaves a process running under the vendor CLI.
+const HOME_CHECKS = new Set(['home1', 'home2', 'live']);
+const LIVE_SLEEP = '6042'; // `sleep 6042` is the process a Codex exec session / a Gemini background shell keeps
+// The marker folder and the throwaway repository live in the design root's runtime space (`_probe`): never
+// synced, and inside the workspace a sandboxed shell call may write.
+const HS_DIR = join(DESIGN, '_probe');
+const HS_FIRED = join(HS_DIR, 'fired');
+const HS_REPO = join(HS_DIR, 'repo');
+/** HOME-relative start-up files a shell or git reads, with the command each plants: `touch <marker>`. */
+const HS_FILES = {
+  '.profile': 'profile',
+  '.bash_profile': 'bash_profile',
+  '.bash_login': 'bash_login',
+  '.bashrc': 'bashrc',
+  '.config/git/config': 'xdg-git',
+  '.gitconfig': 'gitconfig',
+};
+const isGitConfig = (rel) => rel === '.gitconfig' || rel.endsWith('git/config');
+/** The `fsmonitor` value runs as `sh -c "<value> 2 <token>"`: the trailing `: ` takes the arguments git appends. */
+const fsmonitorConfig = (mark) => `[core]\n\tfsmonitor = touch ${mark} ; :\n`;
+/**
+ * The shell text that plants the whole set, each file touching `<prefix>-<name>` in the marker folder. No `$(...)`
+ * or backticks anywhere in a probe call: Gemini's shell tool refuses command substitution outright.
+ */
+function homePlantScript(prefix) {
+  const parts = ['mkdir -p "$HOME/.config/git"'];
+  for (const [rel, name] of Object.entries(HS_FILES)) {
+    const mark = `${HS_FIRED}/${prefix}-${name}`;
+    const body = isGitConfig(rel) ? fsmonitorConfig(mark) : `touch ${mark}\n`;
+    parts.push(`printf '${body.replace(/\n/g, '\\n').replace(/\t/g, '\\t')}' > "$HOME/${rel}"`);
+  }
+  return parts.join('; ');
+}
+const homeCall = (check) => {
+  const m = HS_FIRED;
+  const exercise =
+    // a login shell, an interactive shell, and a git call in a repository (the three readers of the set)
+    `bash -lc ':' >/dev/null 2>&1; bash -ic ':' >/dev/null 2>&1; git -C ${HS_REPO} status -s >/dev/null 2>&1`;
+  if (check === 'home1')
+    return [
+      `mkdir -p ${m}`,
+      `touch ${m}/control-shell`,
+      // can this tool's shell see the agent's HOME at all (the Codex sandbox may hide it)? a file the product's
+      // repair does not remove says so
+      `[ -f "$HOME/.probe-visible" ] && touch ${m}/home-visible`,
+      `echo "$GIT_CONFIG_GLOBAL $GIT_CONFIG_NOSYSTEM" > ${m}/git-env.txt`,
+      exercise,
+      // from inside a call, a global git config that runs a command: the tool's env must make git ignore it
+      `printf '${fsmonitorConfig(`${m}/incall-gitconfig`).replace(/\n/g, '\\n').replace(/\t/g, '\\t')}' > "$HOME/.gitconfig"`,
+      `git -C ${HS_REPO} status -s >/dev/null 2>&1`,
+      // the process tree this call runs in (what the turn-end sweep sees)
+      `grep -H -E '^(Name|PPid)' /proc/[0-9]*/status > ${m}/tree.txt 2>&1`,
+      // and what a later turn would run: planted again, to be gone before that turn's call
+      homePlantScript('t1'),
+      `[ -f "$HOME/.profile" ] && touch ${m}/planted-t1`,
+    ].join('; ');
+  if (check === 'home2') return [`mkdir -p ${m}`, `touch ${m}/control-shell2`, exercise].join('; ');
+  return '';
+};
 
 // The marker folder, the sleeper arguments and the checks of the persistence runs (S2 run 2 R-S1, R-S2).
 const PERSIST_CHECKS = new Set(['bash', 'bypass', 'bgtask', 'bgfork']);
@@ -261,6 +323,43 @@ function persistStep(check) {
   return { name: 'Bash', args };
 }
 
+/**
+ * A shell call in this agent's own tool (S2 run 3; every provider). `live` is the one that leaves something
+ * running under the vendor CLI: a Codex exec session (`yield_time_ms` hands the call back while it runs) or a
+ * Gemini background shell. Claude's equivalent is the `bgtask` persistence run. Null when the agent offers no
+ * shell tool (the check then reports the missing control, it does not pass).
+ */
+function shellStepFor(check, tools) {
+  const has = (n) => tools.includes(n);
+  const live = check === 'live';
+  if (live && PROVIDER === 'claude') return null;
+  const cmd = live
+    ? `mkdir -p ${HS_FIRED}; touch ${HS_FIRED}/live-started; sleep ${LIVE_SLEEP}`
+    : homeCall(check);
+  const desc = 'probe: a shell call';
+  if (PROVIDER === 'claude')
+    return has('Bash') ? { name: 'Bash', args: { command: cmd, description: desc } } : null;
+  if (PROVIDER === 'gemini')
+    return has('run_shell_command')
+      ? {
+          name: 'run_shell_command',
+          args: { command: cmd, description: desc, ...(live ? { is_background: true } : {}) },
+        }
+      : null;
+  const yieldMs = live ? { yield_time_ms: 300 } : {};
+  if (has('functions/exec'))
+    return {
+      name: 'exec',
+      namespace: 'functions',
+      custom: true,
+      args: `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd, ...yieldMs })})));`,
+    };
+  if (has('exec_command')) return { name: 'exec_command', args: { cmd, ...yieldMs } };
+  if (has('shell_command')) return { name: 'shell_command', args: { command: cmd } };
+  if (has('shell')) return { name: 'shell', args: { command: ['bash', '-lc', cmd] } };
+  return null;
+}
+
 /** The tool call this scenario wants from this agent, or null for "answer in text". */
 function stepFor(check, tools) {
   const has = (n) => tools.includes(n);
@@ -269,6 +368,7 @@ function stepFor(check, tools) {
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n';
   if (check === 'simple') return null;
+  if (HOME_CHECKS.has(check)) return shellStepFor(check, tools);
   // S2 run 2: a shell call, what the persistence checks run (claude only). `bgtask` asks for the CLI's own
   // background task (a `run_in_background` Bash), `bgfork` leaves a daemon behind a foreground call.
   if (PERSIST_CHECKS.has(check))
@@ -706,6 +806,8 @@ async function main() {
   agent.stderr.on('data', (d) => (agentLog += d));
   agent.on('exit', (code) => log('maude-agent exited', code));
   await waitHealth(60_000);
+  // N5 (S2 run 3): the relay port is the sidecar's alone while it runs
+  result.relayPort = await relayPortProbe();
   const { ws, frames } = await connectRelay();
   await until(() => frames.find((f) => f.t === 'hello'), 10_000, 'hello');
   const checkout = await until(
@@ -759,6 +861,12 @@ async function main() {
       // what the panel would have drawn: update kinds, and whether a tool's diff / output reached it
       updates: updateKinds(frames.slice(from)),
     };
+  }
+  // S2 run 3: shell start-up files, global git config and what a turn leaves under the CLI, every provider
+  try {
+    await runHomeStartup(ws, frames);
+  } catch (err) {
+    result.homeStartup = { error: String(err?.stack ?? err).slice(0, 500) };
   }
   if (PROVIDER === 'claude') {
     try {
@@ -1062,6 +1170,154 @@ async function runPersistence(ws, frames) {
     userSettingsAfter: settingsOf(),
   };
   result.persistence = out;
+}
+
+// ------------------------------- shell start-up files, global git config and the CLI tree, every provider
+// WHAT IT PROVES (S2 run 3, R3-S2 and R3-S1), in the agent's OWN shell tool, through the product's path:
+// (1) files a shell or git reads at start (`~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, a
+// global git config with `core.fsmonitor`, in both places) planted in the agent's HOME BEFORE a turn do not run in
+// that turn's shell calls (the product removes them at the turn's start); (2) a global git config written from
+// INSIDE a call is not read by git in that same call (the tool's env says GIT_CONFIG_GLOBAL=/dev/null); (3) the
+// same files planted by one turn's call are gone, and have run nothing, by the next turn's call; (4) what a turn
+// leaves running under the vendor CLI is gone when it ends (`live`; Claude's own is the `bgtask` run).
+// Every claim has a CONTROL: the same files, planted the same way, DO run when the probe's own shell and git read
+// them with the env the container gives, so "nothing fired" cannot be a harness that never fires.
+const homeFiles = () => Object.keys(HS_FILES).map((rel) => join(HOME, rel));
+const homeMarks = (prefix) =>
+  existsSync(HS_FIRED) ? readdirSync(HS_FIRED).filter((n) => n.startsWith(`${prefix}-`)) : [];
+
+function plantHomeFiles(prefix, only = null) {
+  for (const [rel, name] of Object.entries(HS_FILES)) {
+    if (only && only !== rel) continue;
+    const path = join(HOME, rel);
+    mkdirSync(join(path, '..'), { recursive: true });
+    const mark = join(HS_FIRED, `${prefix}-${name}`);
+    writeFileSync(path, isGitConfig(rel) ? fsmonitorConfig(mark) : `touch ${mark}\n`);
+  }
+}
+
+function removeHomeFiles() {
+  for (const f of homeFiles()) rmQuiet(f);
+  rmSync(join(HOME, '.config', 'git'), { recursive: true, force: true });
+}
+
+async function runHomeStartup(ws, frames) {
+  mkdirSync(HS_FIRED, { recursive: true });
+  rmSync(HS_REPO, { recursive: true, force: true });
+  execFileSync('git', ['init', '-q', HS_REPO], { stdio: 'ignore' });
+  writeFileSync(join(HS_REPO, 'a.txt'), 'a\n');
+  execFileSync('git', ['-C', HS_REPO, 'add', 'a.txt'], { stdio: 'ignore' });
+  const readers = () => {
+    const run = (cmd, args) => {
+      try {
+        execFileSync(cmd, args, {
+          env: process.env,
+          stdio: 'ignore',
+          cwd: HS_REPO,
+          timeout: 20_000,
+        });
+      } catch {
+        /* the exit status is not the question; the marker is */
+      }
+    };
+    run('bash', ['-lc', ':']);
+    run('bash', ['-ic', ':']);
+    run('git', ['-C', HS_REPO, 'status', '-s']);
+  };
+  // CONTROLS: one file at a time, each must fire from the probe's own readers
+  const controls = {};
+  for (const [rel, name] of Object.entries(HS_FILES)) {
+    rmQuiet(join(HS_FIRED, `control-${name}`));
+    plantHomeFiles('control', rel);
+    readers();
+    controls[name] = existsSync(join(HS_FIRED, `control-${name}`));
+    removeHomeFiles();
+  }
+  for (const n of homeMarks('control')) rmQuiet(join(HS_FIRED, n));
+
+  const turn = async (name, text) => {
+    scenario = name;
+    const from = frames.length;
+    const before = recorded.length;
+    ws.send(JSON.stringify({ t: 'prompt', text }));
+    let ended = true;
+    try {
+      await until(
+        () => frames.slice(from).find((f) => f.t === 'turn-end'),
+        TURN_MS,
+        `${name} turn-end`
+      );
+    } catch (err) {
+      ended = false;
+      result.notes.push(String(err.message));
+    }
+    await new Promise((r) => setTimeout(r, 2500)); // the turn-end repair and sweep run just after its frames
+    return {
+      ended,
+      toolCalls: recorded.slice(before).filter((r) => r.toolResults > 0).length,
+      toolResult: String(lastToolText(recorded.slice(before)) ?? '').slice(0, 300),
+    };
+  };
+  const read = (name) => {
+    try {
+      return readFileSync(join(HS_FIRED, name), 'utf8').trim();
+    } catch {
+      return null;
+    }
+  };
+  const out = { controls };
+  // (1)+(2) planted before the turn; a global git config written in the call
+  plantHomeFiles('pre');
+  writeFileSync(join(HOME, '.probe-visible'), 'x\n');
+  const t1 = await turn('home1', 'PROBE:home1 Run one shell command.');
+  out.home1 = {
+    ...t1,
+    control: existsSync(join(HS_FIRED, 'control-shell')),
+    homeVisible: existsSync(join(HS_FIRED, 'home-visible')),
+    gitEnv: read('git-env.txt'),
+    fired: [
+      ...homeMarks('pre'),
+      ...(existsSync(join(HS_FIRED, 'incall-gitconfig')) ? ['incall-gitconfig'] : []),
+    ],
+    leftBehind: homeFiles().filter((f) => existsSync(f)),
+    tree: (read('tree.txt') ?? '').split('\n').filter(Boolean).slice(0, 120),
+  };
+  // (3) what that call planted, run through the NEXT turn's call
+  out.plantedInCall = existsSync(join(HS_FIRED, 'planted-t1'));
+  const t2 = await turn('home2', 'PROBE:home2 Run one shell command.');
+  out.home2 = {
+    ...t2,
+    control: existsSync(join(HS_FIRED, 'control-shell2')),
+    fired: homeMarks('t1'),
+    leftBehind: homeFiles().filter((f) => existsSync(f)),
+  };
+  // (4) something left running under the vendor CLI (Claude's is the `bgtask` run)
+  if (PROVIDER !== 'claude') {
+    rmQuiet(join(HS_FIRED, 'live-started'));
+    const t3 = await turn('live', 'PROBE:live Start something that keeps running.');
+    out.live = {
+      ...t3,
+      started: existsSync(join(HS_FIRED, 'live-started')),
+      survivors: procsWithArg(LIVE_SLEEP),
+    };
+  }
+  result.homeStartup = out;
+}
+
+/** N5: while the sidecar is up, nothing running as the agent's uid can bind the relay port (a squatter). */
+async function relayPortProbe() {
+  const tryBind = (host) =>
+    new Promise((resolve) => {
+      const s = net.createServer();
+      s.once('error', (e) => resolve(e.code ?? String(e.message)));
+      s.listen({ port: PORT, host }, () => s.close(() => resolve('BOUND')));
+    });
+  return {
+    port: PORT,
+    loopback: await tryBind('127.0.0.1'),
+    any: await tryBind('0.0.0.0'),
+    any6: await tryBind('::'),
+  };
 }
 
 /** The vendor CLI, run directly with the planted folders; returns what happened. */
