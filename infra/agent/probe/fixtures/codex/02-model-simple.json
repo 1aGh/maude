@@ -149,9 +149,7 @@
         "context": "all_turns"
       },
       "store": false,
-      "include": [
-        "reasoning.encrypted_content"
-      ],
+      "include": ["reasoning.encrypted_content"],
       "prompt_cache_key": "01a23430-6187-7e02-b5b2-04a23b94500c",
       "text": {
         "verbosity": "low",
@@ -165,9 +163,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "title"
-            ],
+            "required": ["title"],
             "additionalProperties": false
           },
           "name": "codex_output_schema"

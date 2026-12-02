@@ -7,13 +7,7 @@
     "path": "/_project-file/brief/hello.txt",
     "query": "",
     "headers": {
-      "names": [
-        "accept",
-        "accept-encoding",
-        "connection",
-        "host",
-        "user-agent"
-      ],
+      "names": ["accept", "accept-encoding", "connection", "host", "user-agent"],
       "values": {
         "connection": "keep-alive",
         "user-agent": "Bun/1.4.2",

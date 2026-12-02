@@ -7,13 +7,7 @@
     "path": "/api/project-config",
     "query": "",
     "headers": {
-      "names": [
-        "accept",
-        "accept-encoding",
-        "connection",
-        "host",
-        "user-agent"
-      ],
+      "names": ["accept", "accept-encoding", "connection", "host", "user-agent"],
       "values": {
         "accept": "application/json",
         "connection": "keep-alive",

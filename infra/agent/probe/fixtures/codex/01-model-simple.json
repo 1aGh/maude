@@ -218,9 +218,7 @@
         "context": "all_turns"
       },
       "store": false,
-      "include": [
-        "reasoning.encrypted_content"
-      ],
+      "include": ["reasoning.encrypted_content"],
       "prompt_cache_key": "01a23430-5f8c-7042-a8de-656ae2987c67",
       "text": {
         "verbosity": "low"
