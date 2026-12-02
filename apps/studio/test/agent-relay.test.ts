@@ -585,6 +585,16 @@ describe('link guests: the AI is off while the project has a canvas-only audienc
     expect(body).toMatchObject({ enabled: true, canSummon: false, blocked: 'link-guests' });
   });
 
+  test('status does not offer the AI when the hub cannot say who may start it (D5-7)', async () => {
+    const h = harness();
+    const asked = await h.get('/_api/agent/status');
+    expect(((await asked.json()) as { canSummon: boolean }).canSummon).toBe(true);
+    h.rig.authority.role = async () => null; // the hub's role lookup failed
+    const body = (await (await h.get('/_api/agent/status')).json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ enabled: true, canSummon: false });
+    expect(body.blocked).toBeUndefined();
+  });
+
   test('a session that is running ends on the next frame once a guest appears, saying why', async () => {
     const h = harness();
     await h.start();

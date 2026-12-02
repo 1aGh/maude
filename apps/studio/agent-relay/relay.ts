@@ -555,11 +555,14 @@ export function createAgentRelay(options: AgentRelayOptions) {
     const who = identify(req, env);
     let canSummon = who ? roleCanSummon(who.role) : false;
     // DDR-253 amendment: a person who could start the AI is told when a canvas-only audience stops them.
-    // Only asked of someone the claim already lets summon; the hub's answer can only take that away.
+    // Only asked of someone the claim already lets summon; the hub's answer can only take that away — and an
+    // answer that never came (the role lookup failed) takes it away too: the panel offers no Start it cannot
+    // honour (S2 run 5, D5-7; the start path re-asks the hub anyway).
     let blocked: 'link-guests' | undefined;
     if (who && canSummon) {
       const live = await authority()!.role(who.subject);
-      if (live?.blocked === 'link-guests') {
+      if (!live) canSummon = false;
+      else if (live.blocked === 'link-guests') {
         canSummon = false;
         blocked = 'link-guests';
       }
