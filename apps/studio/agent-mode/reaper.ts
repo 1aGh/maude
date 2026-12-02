@@ -30,6 +30,8 @@ export interface ProcInfo {
   state: string;
   /** The program name (`Name:` of `/proc/<pid>/status`, 15 characters at most); `?` when unreadable. */
   name: string;
+  /** The first words of `/proc/<pid>/cmdline` (argv); absent when unreadable. */
+  cmd?: string[];
 }
 
 /** One `/proc/<pid>/status` (a missing or torn file is `null`). */
@@ -55,7 +57,14 @@ export function readProcTable(procDir = '/proc'): ProcInfo[] {
     if (!/^\d+$/.test(n)) continue;
     try {
       const info = parseStatus(Number(n), readFileSync(`${procDir}/${n}/status`, 'utf8'));
-      if (info) out.push(info);
+      if (!info) continue;
+      try {
+        const argv = readFileSync(`${procDir}/${n}/cmdline`, 'utf8').split('\0').filter(Boolean);
+        if (argv.length) info.cmd = argv.slice(0, 6);
+      } catch {
+        /* no cmdline: the process is judged by its status alone */
+      }
+      out.push(info);
     } catch {
       /* gone between the listing and the read */
     }
@@ -86,22 +95,44 @@ export function strayPids(
  */
 const CLI_HELPER_NAMES: ReadonlySet<string> = new Set(['socat']);
 
+/** The folders of the image's own programs (root-owned, so the agent's uid cannot put a program there). */
+const IMAGE_PROGRAM_DIRS: readonly string[] = ['/opt/agent/', '/opt/maude/'];
+const JS_RUNTIMES: ReadonlySet<string> = new Set(['node', 'bun', 'maude-agent']);
+
+/**
+ * True for a process that is one of the image's own programs: its executable lives in the image's root-owned
+ * folders, or it is a JS runtime running a script from them (the vendor launchers are `node` scripts, and a
+ * native CLI is started through one: codex-acp > `node codex.js` > the native codex; Gemini re-launches itself
+ * as `node --max-old-space-size=... gemini.js`). A tool call's shell and what it starts are never image programs.
+ */
+export function isImageProgram(cmd: readonly string[] | undefined): boolean {
+  const argv0 = cmd?.[0];
+  if (!argv0) return false;
+  if (IMAGE_PROGRAM_DIRS.some((d) => argv0.startsWith(d))) return true;
+  if (!JS_RUNTIMES.has(argv0.split('/').pop() ?? '')) return false;
+  const script = cmd?.slice(1).find((a) => !a.startsWith('-'));
+  return !!script && IMAGE_PROGRAM_DIRS.some((d) => script.startsWith(d));
+}
+
 /**
  * Pure: the pids under the vendor CLI that a turn's end should stop (S2 run 2 R-S1, run 3 R3-S1). The CLI's
  * own background tasks are its children, and the CLI's setting that turns them off (managed `env`,
  * CLAUDE_CODE_DISABLE_BACKGROUND_TASKS) is the first line; this is the backstop for a task that still got
  * out (`setsid`, a double fork under a CLI that adopts its orphans, a foreground command that left a loop
  * behind, a Codex unified-exec session, a pty child Gemini keeps). At a turn's end no tool call is in flight,
- * so everything below the CLI is a left-over.
+ * so everything below the CLI that is not part of the engine is a left-over.
  *
- * The CLI is found by PID, never by name: it is what the adapter started. An adapter-JS agent (Claude, Codex)
- * runs the vendor CLI as the adapter's child, so the adapter's children are the engine; a native-ACP agent
- * (Gemini) IS the process Maude spawned, so `native` makes the adapter pid itself the engine and everything
- * below it a left-over. The result is ordered parents first, so a killed parent cannot fork once more before
- * its children are reached.
+ * The engine is found by PID and by what it runs, never by the program's name (Codex and Gemini have no
+ * process called `claude`): starting at the adapter, a child is the engine when it is one of the image's own
+ * programs (`isImageProgram`), and so, recursively, is such a child of an engine process. That follows a
+ * launcher chain of any depth (Codex: node launcher > native CLI; Gemini: itself > its re-launch) and stops at
+ * the first thing a tool call started: its shell, which is not an image program, and everything below it.
+ * A native-ACP agent (Gemini) IS the process Maude spawned: `native` makes the adapter the engine itself.
+ * The result is ordered parents first, so a killed parent cannot fork once more before its children are
+ * reached. Sparing a sandbox helper (socat) is by name, directly under an engine process only.
  *
- * Fails safe: with no adapter in the table, an adapter of another uid, or no engine process under it, it kills
- * nothing, because then the engine cannot be told from a task and the sweep must not guess.
+ * Fails safe: with no adapter in the table, an adapter of another uid, or (adapter-JS) no engine process under
+ * it, it kills nothing, because then the engine cannot be told from a task and the sweep must not guess.
  */
 export function cliTreeStrays(
   table: readonly ProcInfo[],
@@ -111,34 +142,36 @@ export function cliTreeStrays(
   const byPid = new Map(table.map((p) => [p.pid, p]));
   const adapter = byPid.get(opts.adapter);
   if (!adapter || adapter.uid !== opts.uid) return [];
-  const engine = opts.native
-    ? [adapter]
-    : table.filter((p) => p.ppid === opts.adapter && p.uid === opts.uid && p.state !== 'Z');
-  if (!engine.length) return [];
-  const cliPids = new Set(engine.map((p) => p.pid));
-  // How many parents up the engine is, or -1 when `p` is not below it. A cycle (a torn read) is not below.
-  const depthBelowEngine = (p: ProcInfo): number => {
-    const seen = new Set<number>();
-    let depth = 0;
-    for (let q: ProcInfo | undefined = p; q && !seen.has(q.pid); q = byPid.get(q.ppid)) {
-      seen.add(q.pid);
-      depth++;
-      if (cliPids.has(q.ppid)) return depth;
+  const live = (p: ProcInfo) => p.uid === opts.uid && p.state !== 'Z';
+  const kids = new Map<number, ProcInfo[]>();
+  for (const p of table) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
+  const engine = new Set<number>([adapter.pid]);
+  for (const queue = [adapter.pid]; queue.length; ) {
+    const e = queue.shift() as number;
+    for (const c of kids.get(e) ?? [])
+      if (live(c) && !engine.has(c.pid) && isImageProgram(c.cmd)) {
+        engine.add(c.pid);
+        queue.push(c.pid);
+      }
+  }
+  if (!opts.native && engine.size === 1) return [];
+  // Everything below an engine process that is not itself engine, shallowest first.
+  const out: { pid: number; depth: number }[] = [];
+  const walk = (pid: number, depth: number, seen: Set<number>) => {
+    for (const c of kids.get(pid) ?? []) {
+      if (seen.has(c.pid)) continue;
+      seen.add(c.pid);
+      if (engine.has(c.pid)) {
+        walk(c.pid, depth, seen);
+        continue;
+      }
+      if (live(c) && !(CLI_HELPER_NAMES.has(c.name) && engine.has(c.ppid)))
+        out.push({ pid: c.pid, depth });
+      walk(c.pid, depth + 1, seen);
     }
-    return -1;
   };
-  return table
-    .filter(
-      (p) =>
-        p.uid === opts.uid &&
-        p.state !== 'Z' &&
-        !cliPids.has(p.pid) &&
-        !(CLI_HELPER_NAMES.has(p.name) && cliPids.has(p.ppid))
-    )
-    .map((p) => ({ pid: p.pid, depth: depthBelowEngine(p) }))
-    .filter((p) => p.depth > 0)
-    .sort((x, y) => x.depth - y.depth)
-    .map((p) => p.pid);
+  walk(adapter.pid, 1, new Set([adapter.pid]));
+  return out.sort((x, y) => x.depth - y.depth).map((p) => p.pid);
 }
 
 export interface ReapOptions {
