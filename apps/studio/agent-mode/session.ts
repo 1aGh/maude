@@ -437,6 +437,15 @@ export function createAgentSession(deps: AgentSessionDeps) {
     get checkoutStatus() {
       return status;
     },
+    /**
+     * The files the checkout placed under the design root (absolute), or null until it is filled: what the repair
+     * keeps when it sweeps instruction files the agent made (S2 run 6 R6-S1).
+     */
+    placedFiles(): ReadonlySet<string> | null {
+      if (!state) return null;
+      const design = join(layout.work, '.design');
+      return new Set([...state.files.keys()].map((rel) => join(design, rel)));
+    },
     /** Resolves when the checkout is filled (or failed). */
     checkoutDone: checkout,
     hello(): Frame {

@@ -30,6 +30,7 @@
 import {
   accessSync,
   chmodSync,
+  type Dirent,
   constants as fsConstants,
   lstatSync,
   mkdirSync,
@@ -355,6 +356,37 @@ export const AGENT_INSTRUCTION_FILES = [
   '.mcp.json',
 ] as const;
 
+/**
+ * Claude's PROJECT layer in a folder (S2 run 6 R6-S1): `<dir>/.claude/CLAUDE.md`, the rules and the rest load from the
+ * working folder and every folder above it, whatever `settingSources` says. Removed from every one of them EXCEPT
+ * HOME, whose `.claude` is Claude's user layer (Maude writes its `settings.json`; `CLAUDE_HOME_FOREIGN` clears the
+ * rest). `.claude/commands` is deliberately not here: Claude's bwrap sandbox bind-mounts it and a missing one broke
+ * every Bash call (measured, S2 run 5 image gate).
+ */
+export const AGENT_CLAUDE_PROJECT_LAYER = [
+  '.claude/CLAUDE.md',
+  '.claude/CLAUDE.local.md',
+  '.claude/rules',
+  '.claude/settings.json',
+  '.claude/settings.local.json',
+  '.claude/skills',
+  '.claude/agents',
+  '.claude/hooks',
+] as const;
+
+/**
+ * Instruction files a vendor CLI loads from a folder BELOW the working folder when a tool touches it: Gemini's JIT
+ * memory (pinned 0.66: `loadJitSubdirectoryMemory`, no setting turns it off while the project's own files must keep
+ * loading) and Claude's nested `CLAUDE.md`. S2 run 6 R6-S1.
+ */
+export const AGENT_NESTED_INSTRUCTION_FILES = [
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'GEMINI.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
+] as const;
+
 /** The working folder and every folder above it that the agent's uid can write: the session folder, `.maude-agent`, HOME, HOME's parent. */
 export function agentInstructionFolders(layout: SessionLayout, home: string): string[] {
   return [...new Set([layout.work, layout.root, dirname(layout.root), home, dirname(home)])];
@@ -472,6 +504,42 @@ function writeFileNoFollow(file: string, text: string): void {
   writeFileSync(file, text, { mode: 0o600 });
 }
 
+/**
+ * Remove every `AGENT_NESTED_INSTRUCTION_FILES` file under `work` that is not in `keep` (absolute paths the checkout
+ * placed: the project's own, which must keep loading). Links are never followed; a link by such a name is removed
+ * itself. Bounded, so a tree the agent made huge cannot stall a turn. Never throws.
+ */
+export function removeNestedInstructions(
+  work: string,
+  keep: ReadonlySet<string>,
+  limit = 200_000
+): void {
+  const names = new Set<string>(AGENT_NESTED_INSTRUCTION_FILES);
+  const todo = [work];
+  let seen = 0;
+  while (todo.length && seen < limit) {
+    const dir = todo.pop() as string;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      seen += 1;
+      const abs = join(dir, e.name);
+      if (e.isDirectory()) todo.push(abs);
+      else if (names.has(e.name) && !keep.has(abs)) {
+        try {
+          rmSync(abs, { force: true });
+        } catch {
+          /* retried at the next moment */
+        }
+      }
+    }
+  }
+}
+
 /** Remove `AGENT_HOME_STARTUP` from `home`. Never throws; a missing entry is the normal case. */
 export function resetAgentHomeStartup(home: string): void {
   removeUnder(home, AGENT_HOME_STARTUP);
@@ -487,9 +555,17 @@ function removeAll(dir: string, rels: readonly string[]): void {
  * (S2 run 4 R4-S3). Gemini looks for a `.env` in the working folder and then in every parent up to the root, and
  * stops at the first it finds, so the session folder, `.maude-agent` and the parent of HOME are cleared too.
  */
-export function resetAgentWorkStartup(layout: SessionLayout, home: string): void {
+export function resetAgentWorkStartup(
+  layout: SessionLayout,
+  home: string,
+  keepFiles?: ReadonlySet<string> | null
+): void {
   removeAll(layout.work, AGENT_WORK_STARTUP);
-  for (const dir of agentInstructionFolders(layout, home)) removeAll(dir, AGENT_INSTRUCTION_FILES);
+  for (const dir of agentInstructionFolders(layout, home)) {
+    removeAll(dir, AGENT_INSTRUCTION_FILES);
+    if (dir !== home) removeAll(dir, AGENT_CLAUDE_PROJECT_LAYER);
+  }
+  if (keepFiles) removeNestedInstructions(layout.work, keepFiles);
   for (const dir of new Set([layout.root, dirname(layout.root), dirname(home)]))
     removeAll(dir, ['.env', '.gemini/.env']);
 }

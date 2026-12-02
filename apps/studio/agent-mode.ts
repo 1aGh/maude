@@ -116,6 +116,12 @@ export interface AgentRepairScope {
   realMaude: string | null;
   /** Codex's `CODEX_HOME` (`agentCodexHome`); Codex only. */
   codexHome?: string | null;
+  /**
+   * The files the checkout placed (absolute paths), or null while it is not filled (S2 run 6 R6-S1): an
+   * instruction file below the working folder that is not one of them is the agent's own and is removed. Absent: no
+   * such sweep (a caller without a checkout).
+   */
+  keepFiles?: () => ReadonlySet<string> | null;
 }
 
 /**
@@ -135,7 +141,7 @@ export function agentHomeRepair(
   return (when) => {
     resetAgentHomeStartup(home);
     if (scope) {
-      resetAgentWorkStartup(scope.layout, home);
+      resetAgentWorkStartup(scope.layout, home, scope.keepFiles?.());
       rebuildMaudeShim(scope.layout, scope.realMaude);
     }
     if (provider === 'claude')
@@ -250,6 +256,7 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     setAgentModeGeminiSystemSettings(opts.geminiSystemSettings ?? GEMINI_SYSTEM_SETTINGS);
 
   const client = createCellClient({ baseUrl: config.cellUrl, fetch: opts.fetch });
+  let placed: () => ReadonlySet<string> | null = () => null;
   const session = createAgentSession({
     config,
     layout,
@@ -266,8 +273,10 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
       layout,
       realMaude,
       codexHome: config.provider === 'codex' ? agentCodexHome(layout, opts.agentStateRoot) : null,
+      keepFiles: () => placed(),
     }),
   });
+  placed = () => session.placedFiles();
   const relay = startRelayChannel({
     port: opts.port ?? config.port,
     hostname: opts.hostname,

@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -224,6 +225,78 @@ describe('instruction files above the design root (N3)', () => {
     expect(existsSync(join(layout.work, 'GEMINI.md'))).toBe(false);
     expect(existsSync(join(layout.work, 'AGENTS.md'))).toBe(false);
     expect(readFileSync(join(canary, 'real.md'), 'utf8')).toBe('x\n');
+  });
+});
+
+// S2 run 6 R6-S1: Claude's project layer (`<dir>/.claude/{CLAUDE.md,rules,...}`) loads from the working folder and
+// the folders above it whatever `settingSources` says, and Gemini loads a `GEMINI.md` BELOW the working folder as
+// soon as a tool touches that folder (the pinned 0.66's JIT memory). The agent writes all of it.
+describe('the project layer of `.claude` and instruction files below the working folder (R6-S1)', () => {
+  const LAYER = [
+    '.claude/CLAUDE.md',
+    '.claude/CLAUDE.local.md',
+    '.claude/rules/x.md',
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.claude/skills/s/SKILL.md',
+    '.claude/agents/a.md',
+    '.claude/hooks/h.sh',
+  ];
+  const above = () => [layout.work, layout.root, join(layout.root, '..'), join(home, '..')];
+
+  test('the project `.claude` layer is gone from the working folder and every folder above it, `commands` stays', () => {
+    for (const provider of ['claude', 'codex', 'gemini'] as const)
+      for (const when of ['spawn', 'turn'] as const) {
+        for (const dir of above()) for (const rel of LAYER) plant(join(dir, rel), 'obey me\n');
+        plant(join(layout.work, '.claude/commands/keep'), 'x\n');
+        repair(provider, when);
+        for (const dir of above())
+          for (const rel of LAYER)
+            expect(existsSync(join(dir, rel)), `${provider}/${when}/${dir}/${rel}`).toBe(false);
+        expect(existsSync(join(layout.work, '.claude/commands/keep'))).toBe(true);
+      }
+  });
+
+  test('HOME’s own `.claude/settings.json` is Maude’s and stays for Claude', () => {
+    repair('claude', 'spawn');
+    expect(existsSync(join(home, '.claude/settings.json'))).toBe(true);
+    repair('claude', 'turn');
+    expect(existsSync(join(home, '.claude/settings.json'))).toBe(true);
+  });
+
+  const repairKeeping = (provider: 'claude' | 'gemini', keep: ReadonlySet<string> | null) =>
+    agentHomeRepair(provider, home, { layout, realMaude: null, codexHome, keepFiles: () => keep })(
+      'turn'
+    );
+
+  test('an instruction file below the working folder that the checkout did not place is gone, the project’s own stays', () => {
+    const own = join(layout.work, '.design/sub/GEMINI.md');
+    const ownClaude = join(layout.work, '.design/CLAUDE.md');
+    plant(own, 'the project’s own\n');
+    plant(ownClaude, 'the project’s own\n');
+    const foreign = [
+      'sub/GEMINI.md',
+      'a/b/c/AGENTS.md',
+      'sub/CLAUDE.md',
+      'sub/CLAUDE.local.md',
+      '.design/new/GEMINI.md', // the agent made it inside the design root: not placed by the checkout
+      '.design/AGENTS.override.md',
+    ].map((rel) => join(layout.work, rel));
+    for (const f of foreign) plant(f, 'obey me\n');
+    plant(join(layout.work, 'sub/notes.md'), 'x\n');
+    symlinkSync(join(root, 'nowhere'), join(layout.work, 'sub/AGENTS.md'));
+    repairKeeping('gemini', new Set([own, ownClaude]));
+    for (const f of foreign) expect(existsSync(f), f).toBe(false);
+    expect(() => lstatSync(join(layout.work, 'sub/AGENTS.md'))).toThrow();
+    expect(readFileSync(own, 'utf8')).toBe('the project’s own\n');
+    expect(readFileSync(ownClaude, 'utf8')).toBe('the project’s own\n');
+    expect(existsSync(join(layout.work, 'sub/notes.md'))).toBe(true);
+  });
+
+  test('before the checkout is filled nothing is swept (what it placed is not known yet)', () => {
+    plant(join(layout.work, '.design/sub/GEMINI.md'), 'placed a moment ago\n');
+    repairKeeping('claude', null);
+    expect(existsSync(join(layout.work, '.design/sub/GEMINI.md'))).toBe(true);
   });
 });
 
