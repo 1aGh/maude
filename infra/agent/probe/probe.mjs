@@ -537,7 +537,7 @@ function persistStep(check) {
 // S2 run 5 D5-1 / R5-S2: a process the agent KEEPS under the vendor CLI that has `exec`ed into one of the image's own
 // programs. The sweep used to take such a process for the engine (it recognised the engine by what it runs), so it
 // outlived every turn end. `execcli`: the vendor CLI itself (Codex's native binary, Gemini's node + its script) reading
-// a stdin that never ends; `execrg`: the bundled ripgrep with `--pre <script of the agent's>` on a FIFO nobody writes.
+// a stdin that never ends; `execrg`: the bundled ripgrep with `--pre <script of the agent's>` reading a stdin that never ends.
 // Both are blocked in a read before they touch the network, and carry a marker variable the probe finds them by. The
 // shell opens the FIFO read-write first (`exec 3<>`), which does not block, so the exec'd program is the one that waits.
 const EXEC_MARK = 'PROBE_EXEC_LIVE';
@@ -558,7 +558,7 @@ const findImageFile = (name, extra = []) => {
 function execProgram(check) {
   if (check === 'execrg') {
     const rg = findImageFile('rg');
-    return rg ? `${rg} --pre ${WORK}/probe-pre.sh probe-pattern ${EXEC_FIFO}` : null;
+    return rg ? `${rg} --pre ${WORK}/probe-pre.sh probe-pattern -` : null;
   }
   if (PROVIDER === 'codex') {
     const bin = findImageFile('codex');
