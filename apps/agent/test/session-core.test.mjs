@@ -379,6 +379,34 @@ test('keyStatus: replaced, removed, revoked, killed or unavailable ends the sess
   }
 });
 
+test('keyStatus: the cell leg is rechecked too, so a removed key stops a session that only talks to the cell (S2 S-1)', async () => {
+  for (const status of ['removed', 'revoked', 'killed', 'unavailable', 'replaced']) {
+    const t = await liveWith(fakeUpstream(), { handout: makeHandout({ statuses: [status] }) });
+    t.clock.advance(61_000);
+    const before = t.cellCalls.length;
+    const res = await t.core.egress(cellRequest('/api/files'), 'cell.internal');
+    assert.equal(res.status, 403, status);
+    assert.equal(t.cellCalls.length, before, `${status}: the cell was written to`);
+    assert.equal(t.handout.statusCalls.length, 1);
+    assert.equal(t.container.destroyed, 1);
+    assert.match((await t.core.info()).endReason, /^key-/);
+  }
+});
+
+test('keyStatus: an active key on the cell leg keeps going and restarts the 60 s window, shared with the provider leg', async () => {
+  const t = await liveWith();
+  t.clock.advance(59_000);
+  await t.core.egress(cellRequest('/api/files'), 'cell.internal');
+  assert.equal(t.handout.statusCalls.length, 0);
+  t.clock.advance(2_000);
+  const res = await t.core.egress(cellRequest('/api/files'), 'cell.internal');
+  assert.equal(res.status, 200);
+  assert.equal(t.handout.statusCalls.length, 1);
+  await t.core.egress(providerRequest('anthropic'), 'anthropic.internal');
+  await t.core.egress(cellRequest('/api/files'), 'cell.internal');
+  assert.equal(t.handout.statusCalls.length, 1);
+});
+
 test('keyStatus: a throw from the handout stops the session', async () => {
   const t = await liveWith(fakeUpstream(), {
     handout: makeHandout({ statuses: [new Error(`down ${KEY}`)] }),

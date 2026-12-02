@@ -647,6 +647,13 @@ export class AgentSessionCore {
     await this.#awaitStart();
     const gone = await this.#liveCheck();
     if (gone) return refused(gone);
+    // S2 S-1: the key's status gates EVERY leg, not only the provider one. A session that only
+    // writes to the cell between provider calls must stop within the 60 s window too (kill
+    // switch, key removal, per-account disable). A provider leg that fails here falls through:
+    // the key is gone, so the gate answers 401 as it always did.
+    if (!(await this.#statusFresh()) && host === 'cell.internal') {
+      return refused('session-ended');
+    }
 
     const env = this.#d.env;
     const project = this.#meta.project;
@@ -678,13 +685,22 @@ export class AgentSessionCore {
   /** The person's key, if this is the session's provider and the control plane still says so. */
   async #keyFor(provider) {
     if (this.#key === null || provider !== this.#meta.provider) return null;
-    if (this.#d.now() - this.#statusAt >= this.#statusTtlMs) {
-      this.#statusFlight ??= this.#recheck().finally(() => {
-        this.#statusFlight = null;
-      });
-      if (!(await this.#statusFlight)) return null;
-    }
+    if (!(await this.#statusFresh())) return null;
     return this.#key;
+  }
+
+  /**
+   * True while the control plane vouches for the key: inside the 60 s window, or after a recheck
+   * that said `active`. One question is shared by every concurrent caller, whatever leg it is on.
+   * False once the session has been ended by a bad status (or has no key to check).
+   */
+  async #statusFresh() {
+    if (this.#key === null) return false;
+    if (this.#d.now() - this.#statusAt < this.#statusTtlMs) return true;
+    this.#statusFlight ??= this.#recheck().finally(() => {
+      this.#statusFlight = null;
+    });
+    return await this.#statusFlight;
   }
 
   /** `keyStatus`: anything but `active` (a throw included) ends the session. */
