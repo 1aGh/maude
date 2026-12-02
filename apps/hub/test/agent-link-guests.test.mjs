@@ -13,6 +13,7 @@ import { after, test } from 'node:test';
 import { hubAccessRefusal } from '../src/access-gate.mjs';
 import { createAgentControl, createRoleLookup } from '../src/agent-control.mjs';
 import { openAgentRevocations } from '../src/agent-revocations.mjs';
+import { closeDsGrants, createDsGrantStore } from '../src/ds-grants.mjs';
 import { addToken, tokensDbPath } from '../src/tokens.mjs';
 import { agentWriteHold, createAudienceLookup } from '../src/write-provenance.mjs';
 
@@ -216,4 +217,82 @@ test('the copy hold holds (does not crash) on an unreadable claim row', () => {
     verifyConfirmNonce: () => ({ ok: false }),
   });
   assert.equal(refusal.code, 'confirm-required');
+});
+
+// D5-4 (S2 run 5): a design-library grant (`mdsg_…`, MAUDE_DS_LIBRARY_GRANTS=1) lets a NON-member read one design
+// system — an audience narrower than the project that neither the session list nor the control plane counts
+// (ds grants live only in the cell's `ds-grants.db`, so the cell is the only place that can know).
+test('a live design-library grant is an audience while the flag is on; revoked, expired or flag-off is not', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-ds-'));
+  dirs.push(dataDir);
+  const revocations = openAgentRevocations({ dataDir });
+  const roles = createRoleLookup({ dataDir });
+  const audiences = createAudienceLookup({ dataDir, tokensDbPath });
+  let flag = true;
+  let t = Date.now();
+  const grants = createDsGrantStore({
+    dataDir,
+    projectId: project,
+    enabled: () => flag,
+    now: () => t,
+  });
+  closers.push(
+    () => revocations.close(),
+    () => roles.close(),
+    () => audiences.close(),
+    () => closeDsGrants(dataDir)
+  );
+  const control = createAgentControl({
+    secret,
+    project,
+    revocations,
+    roleFor: (s) => roles.roleFor(s),
+    audiences,
+    dsGrantAudience: () => grants.enabled() && grants.list().length > 0,
+  });
+  addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: t + 30 * 86_400_000 });
+  const mint = (s) => control.handle({ op: 'mint', sid: s, subject: person });
+  assert.equal(mint(sid).status, 200);
+
+  const { grant } = grants.mint({ system: 'brand', expiresInDays: 1 });
+  assert.deepEqual(mint('ses-hhhhhhhh'), {
+    status: 403,
+    body: { ok: false, reason: 'link-guests' },
+  });
+  assert.equal(control.handle({ op: 'role', subject: person }).body.blocked, 'link-guests');
+
+  flag = false; // the door is dark: the token reads nothing, so there is no audience
+  assert.equal(mint('ses-iiiiiiii').status, 200);
+  flag = true;
+  assert.equal(mint('ses-jjjjjjjj').status, 403);
+
+  assert.equal(grants.revoke(grant.id), true);
+  assert.equal(mint('ses-kkkkkkkk').status, 200);
+
+  grants.mint({ system: 'brand', expiresInDays: 1 });
+  assert.equal(mint('ses-llllllll').status, 403);
+  t += 2 * 86_400_000; // the grant expired
+  assert.equal(mint('ses-mmmmmmmm').status, 200);
+});
+
+test('a design-library lookup that throws counts as an audience (fail closed)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-ds-throw-'));
+  dirs.push(dataDir);
+  const revocations = openAgentRevocations({ dataDir });
+  const roles = createRoleLookup({ dataDir });
+  closers.push(
+    () => revocations.close(),
+    () => roles.close()
+  );
+  const control = createAgentControl({
+    secret,
+    project,
+    revocations,
+    roleFor: (s) => roles.roleFor(s),
+    dsGrantAudience: () => {
+      throw new Error('ds-grants.db is unreadable');
+    },
+  });
+  addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: Date.now() + 60_000 });
+  assert.equal(control.handle({ op: 'mint', sid, subject: person }).body.reason, 'link-guests');
 });

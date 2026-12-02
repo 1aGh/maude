@@ -179,6 +179,8 @@ export function createRoleLookup({ dataDir, now = () => Date.now() }) {
  *   roleFor: (subject: string) => (string | null),
  *   audit?: (event: { kind: string, actor?: string, target?: string, detail?: string }) => void,
  *   now?: () => number,
+ *   audiences?: { canvasOnlyAudiences(): { ok: boolean, audiences: object[] } } | null,
+ *   dsGrantAudience?: (() => boolean) | null,   // true while a live design-library grant exists (S2 run 5, D5-4)
  * }} deps
  */
 export function createAgentControl({
@@ -190,6 +192,7 @@ export function createAgentControl({
   now = () => Date.now(),
   provenance = null,
   audiences = null,
+  dsGrantAudience = null,
 }) {
   if (!secret) throw new Error('agent control needs the hub secret');
   if (!project) throw new Error('agent control needs a project id');
@@ -205,6 +208,16 @@ export function createAgentControl({
    * (agents off, a test rig) = no gate.
    */
   const audienceBlocked = () => {
+    // S2 run 5, D5-4: a live design-library grant (`mdsg_…`) lets a non-member read one design system — an
+    // audience narrower than the project that is not a session. Only this cell knows (ds-grants.db), so the
+    // gate asks it here; a lookup that throws counts as an audience.
+    if (dsGrantAudience) {
+      try {
+        if (dsGrantAudience() === true) return true;
+      } catch {
+        return true;
+      }
+    }
     if (!audiences) return false;
     const found = audiences.canvasOnlyAudiences();
     return found.ok !== true || found.audiences.length > 0;
