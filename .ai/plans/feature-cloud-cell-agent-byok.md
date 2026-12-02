@@ -411,6 +411,11 @@ Execute in order. Each task is a self-contained slice.
 | Attacker S4: provenance records only the last writer, so a teammate's `AGENTS.md` re-uploaded by the owner's Mac counts as the owner's | owed |
 | Attacker S5: the cross-canvas confirm names canvases, not content | owed |
 | Attacker S6: relay per-person state in one process; 256 leaked session ids make the hub answer `busy` | owed |
+| **Run 2 (2026-12-02, `.ai/logs/security-reviews/2026-12-02-s2-run2-cloud-cell-agent.md`):** ticket fixation closed; the gate should-fixes and the checkout-race fix closed | — |
+| Run 2 R-B1: a read through a path the sidecar can't resolve (`/proc/self/cwd/…`, Gemini dir param, `read_many_files`, no-arg calls) is recorded as nothing, not wide | fixing: unresolvable or unknown read → wide |
+| Run 2 R-B2: an empty report from the agent's shell, then a mid-turn proposal, is judged against nothing (the "mid-turn residual" is exploitable) | fixing: turn boundaries from the relay; a cross-canvas write during an open or unreported turn is held |
+| Run 2 R-S1, R-S2: CLI background tasks outlive the reaper; hot-reloaded Claude `env`/permission rules, `disableBypassPermissionsMode`, reset per CLI spawn, memory/rules | fixing |
+| Run 2 R-S3: prompts refused by the sidecar (`busy`, `checkout-failed`) still count as activity | fixing |
 | Criterion "byte-identical to v2.3.0": guards, REFUSED entries, `check-cloud-binary.sh`, `infra/cell/*` unchanged; the cell binary differs by the relay, by design | wording change needs the owner |
 
 ## Validation
