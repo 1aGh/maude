@@ -1434,4 +1434,29 @@ describe('no key and no relay secret ever reaches the panel', () => {
     expect(JSON.stringify(h.sidecar.starts)).toContain('mxa1.fake-');
     expect([startText, ...c.frames].join('\n')).not.toContain('mxa1.');
   });
+
+  test('the audit trail strikes a key-shaped run out of what the sidecar wrote down', async () => {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    // a file name is the sidecar's own text, and it lands in the audit line of its writeback
+    h.sidecar.push({
+      t: 'writeback',
+      outcomes: [
+        { what: `file:notes/${KEY}.md`, status: 'accepted' },
+        { what: `file:notes/${GEMINI_KEY}.md`, status: 'rejected', code: 'bad-path' },
+        { what: 'file:notes/plain.md', status: 'accepted' },
+      ],
+      held: [],
+    });
+    await until(() => h.rig.audits.filter((a) => a.kind === 'agent-write').length === 3);
+    const lines = h.rig.audits.map((a) => a.detail ?? '').join('\n');
+    expect(lines).not.toContain('sk-ant');
+    expect(lines).not.toContain('AIza');
+    expect(lines).toContain('file:notes/[redacted].md');
+    expect(lines).toContain('file:notes/plain.md'); // an ordinary name is untouched
+    c.ws.close();
+  });
 });
