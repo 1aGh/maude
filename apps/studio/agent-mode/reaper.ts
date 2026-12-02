@@ -41,6 +41,22 @@ export interface ProcInfo {
   exe?: string;
   /** The process started with a variable that makes a root-owned program load code of the agent's (`loaderEnv`). */
   loader?: boolean;
+  /**
+   * When the kernel started it (`starttime`, field 22 of `/proc/<pid>/stat`, in clock ticks since boot). A pid
+   * the kernel hands to a different process later has a different one, so a recorded engine pid is only the
+   * engine while this still matches (S2 run 5 D5-1); absent when unreadable.
+   */
+  start?: string;
+}
+
+/** `starttime` of one `/proc/<pid>/stat`: the 22nd field, counted after the `)` that closes the free-text name. */
+export function startTimeOf(stat: string): string | null {
+  const rest = stat
+    .slice(stat.lastIndexOf(')') + 1)
+    .trim()
+    .split(/\s+/);
+  const v = rest[19]; // field 3 (the state) is rest[0], so field 22 is rest[19]
+  return v && /^\d+$/.test(v) ? v : null;
 }
 
 /** One `/proc/<pid>/status` (a missing or torn file is `null`). */
@@ -77,6 +93,12 @@ export function readProcTable(procDir = '/proc'): ProcInfo[] {
         info.exe = readlinkSync(`${procDir}/${n}/exe`);
       } catch {
         /* unreadable (a process of another uid, or gone): it is never taken for an image program */
+      }
+      try {
+        const start = startTimeOf(readFileSync(`${procDir}/${n}/stat`, 'utf8'));
+        if (start) info.start = start;
+      } catch {
+        /* no stat: a recorded pid is then judged by its executable alone */
       }
       try {
         const names = readFileSync(`${procDir}/${n}/environ`, 'utf8')
@@ -193,30 +215,109 @@ export function isImageProgram(p: ProcInfo, owned: OwnerCheck = rootOwned): bool
   return IMAGE_PROGRAM_DIRS.some((d) => exe.startsWith(d)) && owned(exe);
 }
 
+/** What identifies one process of the engine: the executable it ran at the handshake, and when it started. */
+export interface EngineIdentity {
+  exe: string;
+  start?: string;
+}
+
 /**
- * Pure: the pids under the vendor CLI that a turn's end should stop (S2 run 2 R-S1, run 3 R3-S1). The CLI's
- * own background tasks are its children, and the CLI's setting that turns them off (managed `env`,
+ * The engine, recorded once at the adapter's handshake (S2 run 5 D5-1 / R5-S2). It is a set of PIDS with what
+ * identifies each, taken when no tool call can exist yet (after `initialize` and after the session was created,
+ * before the first prompt), so nothing the agent started is in it. At a sweep a process is engine only if it is
+ * in this record AND still the same process (same start time) running the same executable AND still an image
+ * program; every other process below the adapter is a task, whatever its executable is. That is what closes the
+ * `exec` of a kept tool process into the vendor CLI, into the image's node with a script of the image, or into
+ * the bundled ripgrep: such a process is an image program by its executable but was never recorded.
+ */
+export interface EngineRecord {
+  adapter: number;
+  pids: ReadonlyMap<number, EngineIdentity>;
+}
+
+const childrenOf = (table: readonly ProcInfo[]) => {
+  const kids = new Map<number, ProcInfo[]>();
+  for (const p of table) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
+  return kids;
+};
+
+/**
+ * The image programs below `adapter` found by what they run: starting at the adapter, a child is engine when it
+ * is one of the image's own programs (`isImageProgram`, from `/proc/<pid>/exe`), and so, recursively, is such a
+ * child of an engine process. That follows a launcher chain of any depth (Codex: node launcher > native CLI;
+ * Gemini: itself > its re-launch) and stops at the first thing a tool call started. Only valid while no tool
+ * call is running (the handshake), which is the one place it is used.
+ */
+function discoverEngine(
+  table: readonly ProcInfo[],
+  adapter: ProcInfo,
+  uid: number,
+  owned: OwnerCheck
+): ProcInfo[] {
+  const live = (p: ProcInfo) => p.uid === uid && p.state !== 'Z';
+  const kids = childrenOf(table);
+  const found = new Map<number, ProcInfo>([[adapter.pid, adapter]]);
+  for (const queue = [adapter.pid]; queue.length; ) {
+    const e = queue.shift() as number;
+    for (const c of kids.get(e) ?? [])
+      if (live(c) && !found.has(c.pid) && isImageProgram(c, owned)) {
+        found.set(c.pid, c);
+        queue.push(c.pid);
+      }
+  }
+  return [...found.values()];
+}
+
+/**
+ * Record the engine under `adapter` (null when the adapter is not there or is another uid's). Called by the
+ * session after the adapter's handshake and again after each (re)start of the adapter, never while a tool call
+ * can be running.
+ */
+export function recordEngine(
+  table: readonly ProcInfo[],
+  opts: { uid: number; adapter: number | null | undefined; owned?: OwnerCheck; native?: boolean }
+): EngineRecord | null {
+  if (opts.adapter == null) return null;
+  const adapter = table.find((p) => p.pid === opts.adapter);
+  if (!adapter || adapter.uid !== opts.uid || adapter.state === 'Z') return null;
+  const pids = new Map<number, EngineIdentity>();
+  for (const p of discoverEngine(table, adapter, opts.uid, opts.owned ?? rootOwned))
+    pids.set(p.pid, { exe: p.exe ?? '', ...(p.start ? { start: p.start } : {}) });
+  return { adapter: adapter.pid, pids };
+}
+
+/**
+ * Pure: the pids under the vendor CLI that a turn's end should stop (S2 run 2 R-S1, run 3 R3-S1, run 5 D5-1). The
+ * CLI's own background tasks are its children, and the CLI's setting that turns them off (managed `env`,
  * CLAUDE_CODE_DISABLE_BACKGROUND_TASKS) is the first line; this is the backstop for a task that still got
  * out (`setsid`, a double fork under a CLI that adopts its orphans, a foreground command that left a loop
  * behind, a Codex unified-exec session, a pty child Gemini keeps). At a turn's end no tool call is in flight,
  * so everything below the CLI that is not part of the engine is a left-over.
  *
- * The engine is found by PID and by what it runs, never by the program's name or argv (Codex and Gemini have
- * no process called `claude`, and the agent writes both for its own processes): starting at the adapter, a child
- * is the engine when it is one of the image's own programs (`isImageProgram`, from `/proc/<pid>/exe`), and so,
- * recursively, is such a child of an engine process. That follows a launcher chain of any depth (Codex: node
- * launcher > native CLI; Gemini: itself > its re-launch) and stops at the first thing a tool call started: its
- * shell, which is not an image program, and everything below it. A native-ACP agent (Gemini) IS the process
- * Maude spawned: `native` makes the adapter the engine itself. The result is ordered parents first, so a killed
- * parent cannot fork once more before its children are reached. Sparing a sandbox helper is by executable (the
- * image's socat), directly under an engine process only.
+ * The engine is the `engine` RECORD (`recordEngine`, taken at the adapter's handshake): by pid, by start time
+ * and by the executable the kernel loaded, and it must still be an image program (`isImageProgram`). It is never
+ * found at the sweep from what a process looks like now, because a task the agent kept alive can `exec` into an
+ * image program and look exactly like the engine. A native-ACP agent (Gemini) IS the process Maude spawned:
+ * `native` makes the adapter the engine itself. The result is ordered parents first, so a killed parent cannot
+ * fork once more before its children are reached. Sparing a sandbox helper is by executable (the image's socat),
+ * directly under an engine process only.
+ *
+ * `engine` omitted: the engine is discovered from the table as it stands (no handshake record; only right while
+ * no tool call runs: tests and a desktop run). `engine` given but null, for another adapter, or holding no CLI:
+ * kills nothing, because then the engine cannot be told from a task and the sweep must not guess.
  *
  * Fails safe: with no adapter in the table, an adapter of another uid, or (adapter-JS) no engine process under
- * it, it kills nothing, because then the engine cannot be told from a task and the sweep must not guess.
+ * it, it kills nothing.
  */
 export function cliTreeStrays(
   table: readonly ProcInfo[],
-  opts: { uid: number; adapter: number | null | undefined; native?: boolean; owned?: OwnerCheck }
+  opts: {
+    uid: number;
+    adapter: number | null | undefined;
+    native?: boolean;
+    owned?: OwnerCheck;
+    engine?: EngineRecord | null;
+  }
 ): number[] {
   if (opts.adapter == null) return [];
   const byPid = new Map(table.map((p) => [p.pid, p]));
@@ -224,16 +325,25 @@ export function cliTreeStrays(
   if (!adapter || adapter.uid !== opts.uid) return [];
   const owned = opts.owned ?? rootOwned;
   const live = (p: ProcInfo) => p.uid === opts.uid && p.state !== 'Z';
-  const kids = new Map<number, ProcInfo[]>();
-  for (const p of table) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
-  const engine = new Set<number>([adapter.pid]);
-  for (const queue = [adapter.pid]; queue.length; ) {
-    const e = queue.shift() as number;
-    for (const c of kids.get(e) ?? [])
-      if (live(c) && !engine.has(c.pid) && isImageProgram(c, owned)) {
-        engine.add(c.pid);
-        queue.push(c.pid);
-      }
+  const kids = childrenOf(table);
+  let engine: Set<number>;
+  if (opts.engine === undefined) {
+    engine = new Set(discoverEngine(table, adapter, opts.uid, owned).map((p) => p.pid));
+  } else {
+    if (!opts.engine || opts.engine.adapter !== adapter.pid) return [];
+    engine = new Set<number>([adapter.pid]);
+    for (const [pid, id] of opts.engine.pids) {
+      const p = byPid.get(pid);
+      if (
+        p &&
+        pid !== adapter.pid &&
+        live(p) &&
+        p.exe === id.exe &&
+        p.start === id.start &&
+        isImageProgram(p, owned)
+      )
+        engine.add(pid);
+    }
   }
   if (!opts.native && engine.size === 1) return [];
   // Everything below an engine process that is not itself engine, shallowest first.
@@ -262,6 +372,11 @@ export interface ReapOptions {
   adapterPid?: number | null;
   /** The agent is a native-ACP process (Gemini): the adapter pid is the vendor CLI itself, not its parent. */
   native?: boolean;
+  /**
+   * The engine as recorded at the adapter's handshake (`recordEngine`); see `cliTreeStrays`. Omitted only by a
+   * caller with no handshake (tests, a desktop run); the cloud session always passes it, null when none was taken.
+   */
+  engine?: EngineRecord | null;
   uid?: number;
   self?: number;
   /** Test seam: what counts as owned by the image (default: a root-owned file the agent cannot write). */
@@ -302,6 +417,7 @@ export async function reapOrphans(opts: ReapOptions = {}): Promise<number[]> {
         adapter: opts.adapterPid,
         native: opts.native,
         owned: opts.owned,
+        engine: opts.engine,
       }),
     ].filter((p, i, all) => !killed.includes(p) && all.indexOf(p) === i);
     if (!stray.length) break;
