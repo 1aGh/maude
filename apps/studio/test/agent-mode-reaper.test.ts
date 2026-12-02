@@ -722,7 +722,7 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     reap: () => Promise<unknown>,
     prompt: () => Promise<unknown>,
     extra: Partial<Parameters<typeof createAgentSession>[0]> = {},
-    state: { bridgeOpts?: unknown } = {}
+    state: { bridgeOpts?: unknown; adapterPid?: number | null } = {}
   ) {
     const work = join(root, 'work');
     const chat = join(root, 'chat');
@@ -736,6 +736,9 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
       agentInfo: null,
       agentAttribution: null,
       backgroundTasks: [],
+      get adapterPid() {
+        return state.adapterPid ?? null;
+      },
       setTranscriptPath() {},
       setSessionStorePath() {},
       setMay() {},
@@ -781,16 +784,16 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     s.attach(() => {});
     await s.onFrame({ t: 'prompt', text: 'hi' });
     await settle();
-    expect(reaps).toBe(1);
+    expect(reaps).toBe(2);
     fail = true;
     await s.onFrame({ t: 'prompt', text: 'again' });
     await settle();
-    expect(reaps).toBe(2);
+    expect(reaps).toBe(4);
     await s.onFrame({ t: 'cancel' });
     await settle();
-    expect(reaps).toBe(3);
+    expect(reaps).toBe(5);
     await s.stop();
-    expect(reaps).toBe(4);
+    expect(reaps).toBe(6);
   });
 
   test('a sweep that throws never breaks the turn', async () => {
@@ -863,9 +866,11 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     expect(frames.find((f) => f.t === 'error')?.code).toBe('checkout-failed');
   });
 
-  test('the agent config is repaired before a turn runs, after it, and before every adapter spawn (R-S2)', async () => {
+  // S2 run 5 R5-S3: the repair used to run BEFORE the sweep, so a survivor of the turn could rewrite the repaired
+  // files (a skill, the PATH shim, a start-up file) in the window between the two and keep them for the next turn.
+  test('the sweep runs BEFORE the repair at a turn end, before a turn and before every adapter spawn (R5-S3)', async () => {
     const calls: string[] = [];
-    const state: { bridgeOpts?: { beforeSpawn?: () => void } } = {};
+    const state: { bridgeOpts?: { beforeSpawn?: () => Promise<void> } } = {};
     const s = make(
       async () => void calls.push('reap'),
       async () => {
@@ -879,8 +884,92 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     s.attach(() => {});
     await s.onFrame({ t: 'prompt', text: 'hi' });
     await settle();
-    expect(calls).toEqual(['repair:turn', 'prompt', 'repair:turn', 'reap']);
-    state.bridgeOpts?.beforeSpawn?.();
-    expect(calls.at(-1)).toBe('repair:spawn');
+    expect(calls).toEqual(['reap', 'repair:turn', 'prompt', 'reap', 'repair:turn']);
+    calls.length = 0;
+    await state.bridgeOpts?.beforeSpawn?.();
+    expect(calls).toEqual(['reap', 'repair:spawn']);
+    // cancel and stop sweep first as well
+    calls.length = 0;
+    await s.onFrame({ t: 'cancel' });
+    await settle();
+    await s.stop();
+    expect(calls).toEqual(['reap', 'repair:turn', 'reap', 'repair:turn']);
+  });
+
+  test('a slow sweep still finishes before the repair starts (the repair never overlaps a survivor)', async () => {
+    const calls: string[] = [];
+    let endSweep: () => void = () => {};
+    const s = make(
+      () =>
+        new Promise<void>((r) => {
+          calls.push('sweep:start');
+          endSweep = () => {
+            calls.push('sweep:end');
+            r();
+          };
+        }),
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      { repairConfig: (when) => void calls.push(`repair:${when}`) }
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    void s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    expect(calls).toEqual(['sweep:start']);
+    endSweep();
+    await settle();
+    expect(calls.slice(0, 3)).toEqual(['sweep:start', 'sweep:end', 'repair:turn']);
+  });
+
+  // S2 run 5 D5-1 / R5-S2: the sweep is told which processes are the engine, as recorded at the handshake.
+  test('the engine is recorded when the bridge says it is up, and the sweep is handed that record', async () => {
+    const swept: Array<Record<string, unknown>> = [];
+    const asked: Array<[number | null, boolean]> = [];
+    const rec = { adapter: 4242, pids: new Map([[4242, { exe: '/opt/agent/x' }]]) };
+    const state: { bridgeOpts?: { onEngineReady?: () => void }; adapterPid?: number | null } = {
+      adapterPid: 4242,
+    };
+    const s = make(
+      undefined as unknown as () => Promise<unknown>,
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      {
+        reap: undefined,
+        reapOrphans: (async (o: Record<string, unknown>) => void swept.push(o)) as never,
+        recordEngine: (adapter, native) => {
+          asked.push([adapter, native]);
+          return rec;
+        },
+      },
+      state
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    await s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    // nothing recorded yet: the sweep is told so (null), and so kills nothing below the CLI
+    expect(swept.at(-1)).toMatchObject({ adapterPid: 4242, native: false, engine: null });
+    state.bridgeOpts?.onEngineReady?.();
+    expect(asked).toEqual([[4242, false]]);
+    swept.length = 0;
+    await s.onFrame({ t: 'prompt', text: 'again' });
+    await settle();
+    expect(swept.length).toBeGreaterThan(0);
+    for (const o of swept) expect(o).toMatchObject({ adapterPid: 4242, engine: rec });
+  });
+
+  test('a record that cannot be taken never stops the session', async () => {
+    const state: { bridgeOpts?: { onEngineReady?: () => void } } = {};
+    const s = make(
+      async () => {},
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      {
+        recordEngine: () => {
+          throw new Error('no /proc');
+        },
+      },
+      state
+    );
+    await s.checkoutDone;
+    expect(() => state.bridgeOpts?.onEngineReady?.()).not.toThrow();
   });
 });
