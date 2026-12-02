@@ -343,6 +343,38 @@ test("cell: a path that names another project is refused, the session's own is n
   }
 });
 
+test('cell: the two Task 2.8 doors pass exactly (provenance read, reads report); their neighbours do not', async () => {
+  const get = await run(gate, new Request('http://cell.internal/api/provenance'));
+  assert.equal(get.res.status, 200, get.text);
+  assert.equal(get.calls[0].url, `${CELL_ORIGIN}/api/provenance`);
+  assert.equal(get.calls[0].headers.authorization, `Bearer ${TOKEN}`);
+  const post = await run(
+    gate,
+    new Request('http://cell.internal/api/agent/reads', { method: 'POST', body: '{"reads":[]}' })
+  );
+  assert.equal(post.res.status, 200, post.text);
+  assert.equal(post.calls[0].url, `${CELL_ORIGIN}/api/agent/reads`);
+  for (const [method, path] of [
+    ['POST', '/api/provenance'],
+    ['GET', '/api/provenance/'],
+    ['GET', '/api/provenance?x=1'],
+    ['GET', '/api/agent/reads'],
+    ['PUT', '/api/agent/reads'],
+    ['POST', '/api/agent/reads/x'],
+    ['POST', '/api/agent'],
+  ]) {
+    const r = await run(
+      gate,
+      new Request(`http://cell.internal${path}`, {
+        method,
+        body: method === 'GET' ? undefined : '{}',
+      })
+    );
+    assert.ok(r.res.status === 403 || r.res.status === 405, `${method} ${path} -> ${r.res.status}`);
+    assert.equal(r.calls.length, 0, `${method} ${path}`);
+  }
+});
+
 test('cell: only the agent routes pass; methods and paths outside the list are refused', async () => {
   for (const [method, path] of [
     ['GET', '/api/members'],

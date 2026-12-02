@@ -482,6 +482,11 @@ export const CELL_ROUTES = Object.freeze([
   { id: 'project-config', methods: READ, path: '/api/project-config' },
   { id: 'project-format', methods: READ, path: '/api/project-format' },
   { id: 'comments-read', methods: READ, path: '/api/comments' },
+  // Task 2.8 (apps/hub/src/agent-token.mjs `provenance-read`, `reads-report`): who last wrote what, and what
+  // the agent opened this turn. The conformance probe found the gate lacked both: a session's first
+  // provenance request was a 403. Exact paths, no query.
+  { id: 'provenance-read', methods: READ, path: '/api/provenance' },
+  { id: 'reads-report', methods: POST, path: '/api/agent/reads' },
   { id: 'file-read', methods: READ, prefix: '/api/file/' },
   // An asset at the file door. The cell decides which paths are assets and which need a confirm.
   { id: 'file-write', methods: ['PUT', 'DELETE'], prefix: '/api/file/' },
