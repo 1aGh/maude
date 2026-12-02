@@ -1,7 +1,7 @@
 // S2 S-7 / S1 A-S2 part 3 — what a turn leaves running is killed when the turn ends or is cancelled.
 // The sweep reads `/proc` (Linux only), so the table is a fixture folder here, and the kill is a spy.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,6 +15,7 @@ import {
   parseStatus,
   readProcTable,
   reapOrphans,
+  rootOwned,
   strayPids,
 } from '../agent-mode/reaper.ts';
 import { createAgentSession } from '../agent-mode/session.ts';
@@ -22,16 +23,26 @@ import { fakeCell } from './_agent-mode-cell.ts';
 
 const UID = 10001;
 /** What the image's own programs run as (`/opt/agent/...`); a tool call's programs are anything else. */
-const IMAGE_CMD = ['/opt/agent/node_modules/.bin/vendor-cli', '--acp'];
+const IMAGE_EXE = '/opt/agent/node_modules/.bin/vendor-cli';
+const IMAGE_CMD = [IMAGE_EXE, '--acp'];
+const NODE = '/usr/local/bin/node';
+const SOCAT = '/usr/bin/socat';
+/** The root-owned files of the image (the real check is a `stat`: root-owned, not writable by the agent's uid). */
+const imageOwned = (path: string) => path.startsWith('/opt/') || path === NODE || path === SOCAT;
 const proc = (pid: number, ppid: number, over: Partial<ProcInfo> = {}): ProcInfo => ({
   pid,
   ppid,
   uid: UID,
   state: 'S',
   name: 'sh',
-  ...(['claude', 'codex', 'gemini'].includes(over.name ?? '') ? { cmd: IMAGE_CMD } : {}),
+  ...(['claude', 'codex', 'gemini'].includes(over.name ?? '')
+    ? { cmd: IMAGE_CMD, exe: IMAGE_EXE }
+    : {}),
+  ...(over.name === 'socat' ? { exe: SOCAT, cmd: ['socat', 'x'] } : {}),
   ...over,
 });
+const strays = (table: readonly ProcInfo[], o: Parameters<typeof cliTreeStrays>[1]) =>
+  cliTreeStrays(table, { owned: imageOwned, ...o });
 
 describe('strayPids', () => {
   test('an orphan of this uid is a stray; the engine tree, other uids, init and this process are not', () => {
@@ -72,7 +83,7 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       proc(16, 12, { name: 'node' }), // a command exec'd directly by the CLI
       proc(17, 15, { name: 'sleep' }), // grandchild
     ];
-    expect(cliTreeStrays(table, { uid: UID, adapter: 11 }).sort((a, b) => a - b)).toEqual([
+    expect(strays(table, { uid: UID, adapter: 11 }).sort((a, b) => a - b)).toEqual([
       14, 15, 16, 17,
     ]);
   });
@@ -84,16 +95,16 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       proc(14, 12, { name: 'bash', uid: 0 }),
       proc(20, 1, { name: 'bash' }), // an orphan: the orphan sweep's job, not this one's
     ];
-    expect(cliTreeStrays(table, { uid: UID, adapter: 11 })).toEqual([]);
+    expect(strays(table, { uid: UID, adapter: 11 })).toEqual([]);
   });
 
   test('fails safe: no adapter, an adapter of another uid, or no CLI under it, kills nothing', () => {
     const table = [...base(), proc(14, 12, { name: 'bash' })];
-    expect(cliTreeStrays(table, { uid: UID, adapter: 99 })).toEqual([]);
-    expect(cliTreeStrays(table, { uid: UID, adapter: null })).toEqual([]);
-    expect(cliTreeStrays(table, { uid: 0, adapter: 11 })).toEqual([]);
+    expect(strays(table, { uid: UID, adapter: 99 })).toEqual([]);
+    expect(strays(table, { uid: UID, adapter: null })).toEqual([]);
+    expect(strays(table, { uid: 0, adapter: 11 })).toEqual([]);
     // the adapter has not started a CLI yet
-    expect(cliTreeStrays(base().slice(0, 3), { uid: UID, adapter: 11 })).toEqual([]);
+    expect(strays(base().slice(0, 3), { uid: UID, adapter: 11 })).toEqual([]);
   });
 
   // S2 run 3 R3-S1: the CLI is the adapter's child, whatever it is called. The sweep used to look for a
@@ -105,20 +116,20 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       proc(10, 1, { name: 'maude-agent' }),
       proc(11, 10, {
         name: 'node',
+        exe: NODE,
         cmd: ['/usr/local/bin/node', '/opt/agent/node_modules/codex-acp/index.js'],
       }),
       proc(12, 11, {
         name: 'node',
+        exe: NODE,
         cmd: ['node', '/opt/agent/node_modules/.bin/codex', 'app-server'],
       }),
       proc(13, 12, { name: 'codex' }), // the native CLI under its launcher: engine, never a stray
       proc(14, 13, { name: 'bash', cmd: ['bash', '-lc', 'sleep 6042'] }), // a long-running exec session
       proc(15, 14, { name: 'sleep' }),
-      proc(16, 13, { name: 'node', cmd: ['node', '/work/loop.js'] }), // a script of the agent's own
+      proc(16, 13, { name: 'node', exe: NODE, cmd: ['node', '/work/loop.js'] }), // a script of the agent's own
     ];
-    expect(cliTreeStrays(table, { uid: UID, adapter: 11 }).sort((a, b) => a - b)).toEqual([
-      14, 15, 16,
-    ]);
+    expect(strays(table, { uid: UID, adapter: 11 }).sort((a, b) => a - b)).toEqual([14, 15, 16]);
   });
 
   test('a tool call that runs an image program is still below its shell, so it goes with it', () => {
@@ -127,7 +138,7 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       proc(14, 12, { name: 'bash', cmd: ['bash', '-c', 'x'] }),
       proc(15, 14, { name: 'codex' }), // `codex exec ...` started from a shell
     ];
-    expect(cliTreeStrays(table, { uid: UID, adapter: 11 })).toEqual([14, 15]);
+    expect(strays(table, { uid: UID, adapter: 11 })).toEqual([14, 15]);
   });
 
   test('a native-ACP agent (Gemini) is its own CLI, and its re-launch is engine too', () => {
@@ -136,26 +147,126 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       proc(1, 0, { uid: 0, name: 'tini' }),
       proc(10, 1, { name: 'maude-agent' }),
       proc(11, 10, { name: 'gemini' }),
-      proc(16, 11, { name: 'node', cmd: ['node', '--max-old-space-size=4096', '/opt/agent/g.js'] }),
+      proc(16, 11, {
+        name: 'node',
+        exe: NODE,
+        cmd: ['node', '--max-old-space-size=4096', '/opt/agent/g.js'],
+      }),
       proc(17, 16, { name: 'bash', cmd: ['bash'] }),
       proc(12, 11, { name: 'bash', cmd: ['bash', '-c', 'x'] }),
       proc(13, 12, { name: 'sleep' }),
       proc(14, 11, { name: 'socat' }),
     ];
-    expect(
-      cliTreeStrays(table, { uid: UID, adapter: 11, native: true }).sort((a, b) => a - b)
-    ).toEqual([12, 13, 17]);
+    expect(strays(table, { uid: UID, adapter: 11, native: true }).sort((a, b) => a - b)).toEqual([
+      12, 13, 17,
+    ]);
   });
 
-  test('image programs: by their folder, or a JS runtime running a script from it; nothing else', () => {
-    expect(isImageProgram(['/opt/agent/node_modules/x/claude'])).toBe(true);
-    expect(isImageProgram(['node', '--flag', '/opt/maude/bin/x.js'])).toBe(true);
-    expect(isImageProgram(['/usr/local/bin/node', '/opt/agent/a.js'])).toBe(true);
-    expect(isImageProgram(['bash', '-c', '/opt/agent/a.js'])).toBe(false);
-    expect(isImageProgram(['node', '/work/a.js'])).toBe(false);
-    expect(isImageProgram(['/work/opt/agent/a'])).toBe(false);
-    expect(isImageProgram([])).toBe(false);
-    expect(isImageProgram(undefined)).toBe(false);
+  test('image programs: the executable the kernel loaded, or the image node running a script of the image', () => {
+    const p = (over: Partial<ProcInfo>): ProcInfo => ({
+      pid: 50,
+      ppid: 11,
+      uid: UID,
+      state: 'S',
+      name: 'x',
+      ...over,
+    });
+    const is = (over: Partial<ProcInfo>) => isImageProgram(p(over), imageOwned);
+    expect(is({ exe: '/opt/agent/node_modules/x/claude', cmd: ['claude'] })).toBe(true);
+    expect(is({ exe: NODE, cmd: ['node', '--flag-not-listed', '/opt/maude/bin/x.js'] })).toBe(
+      false
+    );
+    expect(
+      is({ exe: NODE, cmd: ['node', '--max-old-space-size=4096', '/opt/maude/bin/x.js'] })
+    ).toBe(true);
+    expect(is({ exe: NODE, cmd: ['/usr/local/bin/node', '/opt/agent/a.js'] })).toBe(true);
+    expect(is({ exe: '/usr/bin/bash', cmd: ['bash', '-c', '/opt/agent/a.js'] })).toBe(false);
+    expect(is({ exe: NODE, cmd: ['node', '/work/a.js'] })).toBe(false);
+    expect(is({ exe: '/work/opt/agent/a', cmd: ['/opt/agent/a'] })).toBe(false);
+    expect(is({ cmd: ['/opt/agent/a'] })).toBe(false); // no readable exe: never taken for the engine
+    expect(is({ cmd: [] })).toBe(false);
+  });
+
+  // S2 run 4 R4-S2: the sweep used to decide "engine" from argv and the program name, which the agent writes
+  // for its own processes. Each case below was a process the sweep SPARED before (fail-first).
+  describe('forged identities (R4-S2): argv, name and a copied binary say nothing', () => {
+    // tini 1 > maude-agent 10 > adapter 11 > claude 12 > the process under test 40
+    const under = (over: Partial<ProcInfo>) => [...base(), proc(40, 12, over)];
+
+    test('`exec -a /opt/agent/x bash`: the argv is the image’s, the executable is bash', () => {
+      const t = under({
+        name: 'bash',
+        exe: '/usr/bin/bash',
+        cmd: ['/opt/agent/node_modules/x', 'loop'],
+      });
+      expect(strays(t, { uid: UID, adapter: 11 })).toEqual([40]);
+    });
+
+    test('a retitled node (process.title = "node /opt/agent/x.js"): one argv string, no script', () => {
+      const t = under({ name: 'node', exe: NODE, cmd: ['node /opt/agent/node_modules/x.js'] });
+      expect(strays(t, { uid: UID, adapter: 11 })).toEqual([40]);
+    });
+
+    test('node with a preload in front of a script of the image', () => {
+      for (const cmd of [
+        ['node', '--require=/work/e.js', '/opt/agent/node_modules/x.js'],
+        ['node', '--import=/work/e.mjs', '/opt/agent/node_modules/x.js'],
+        ['node', '-r', '/work/e.js', '/opt/agent/node_modules/x.js'],
+        ['node', '--env-file=/work/e.env', '/opt/agent/node_modules/x.js'],
+      ])
+        expect(strays(under({ name: 'node', exe: NODE, cmd }), { uid: UID, adapter: 11 })).toEqual([
+          40,
+        ]);
+    });
+
+    test('the image’s node under NODE_OPTIONS or LD_PRELOAD (a loader variable in its environment)', () => {
+      const t = under({
+        name: 'node',
+        exe: NODE,
+        cmd: ['node', '/opt/agent/node_modules/x.js'],
+        loader: true,
+      });
+      expect(strays(t, { uid: UID, adapter: 11 })).toEqual([40]);
+    });
+
+    test('the sidecar binary is a Bun for anyone who sets BUN_BE_BUN: never part of the engine', () => {
+      const t = under({
+        name: 'maude-agent',
+        exe: '/opt/maude/bin/maude-agent',
+        cmd: ['/opt/maude/bin/maude-agent', '/work/e.ts'],
+      });
+      expect(strays(t, { uid: UID, adapter: 11 })).toEqual([40]);
+    });
+
+    test('a copy of socat (or bash named socat) is not the sandbox helper; the image’s socat is', () => {
+      const copy = [...base(), proc(40, 12, { name: 'socat', exe: '/work/socat', cmd: ['socat'] })];
+      expect(strays(copy, { uid: UID, adapter: 11 })).toEqual([40]);
+      const spoof = [
+        ...base(),
+        proc(41, 12, { name: 'socat', exe: '/usr/bin/bash', cmd: ['socat'] }),
+      ];
+      expect(strays(spoof, { uid: UID, adapter: 11 })).toEqual([41]);
+      const real = [...base(), proc(42, 12, { name: 'socat' })];
+      expect(strays(real, { uid: UID, adapter: 11 })).toEqual([]);
+    });
+
+    test('a native program under /opt that the agent copied out is not the image’s', () => {
+      const t = under({ name: 'claude', exe: '/work/claude', cmd: IMAGE_CMD });
+      expect(strays(t, { uid: UID, adapter: 11 })).toEqual([40]);
+    });
+
+    test('the default owner check is a stat: root-owned and not writable by the agent', () => {
+      // on a dev machine /bin/sh is root-owned and read-only to this user; a file this test just made is neither
+      expect(rootOwned('/bin/sh')).toBe(true);
+      const dir = mkdtempSync(join(tmpdir(), 'reaper-owned-'));
+      try {
+        writeFileSync(join(dir, 'mine'), 'x');
+        expect(rootOwned(join(dir, 'mine'))).toBe(false);
+        expect(rootOwned(join(dir, 'missing'))).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   test('parents come before their children, so a process cannot fork again after its parent was killed', () => {
@@ -166,7 +277,7 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       proc(20, 12, { name: 'node' }),
       proc(31, 30, { name: 'sleep' }),
     ];
-    const order = cliTreeStrays(table, { uid: UID, adapter: 11 });
+    const order = strays(table, { uid: UID, adapter: 11 });
     expect(order.indexOf(14)).toBeLessThan(order.indexOf(30));
     expect(order.indexOf(30)).toBeLessThan(order.indexOf(31));
   });
@@ -181,8 +292,10 @@ describe('the /proc reader', () => {
 
   const put = (pid: number, ppid: number, uid = UID, state = 'S (sleeping)', name = 'sleep') => {
     mkdirSync(join(dir, String(pid)), { recursive: true });
-    if (['claude', 'codex', 'gemini'].includes(name))
+    if (['claude', 'codex', 'gemini'].includes(name)) {
       writeFileSync(join(dir, String(pid), 'cmdline'), `${IMAGE_CMD.join('\0')}\0`);
+      symlinkSync(IMAGE_EXE, join(dir, String(pid), 'exe'));
+    }
     writeFileSync(
       join(dir, String(pid), 'status'),
       `Name:\t${name}\nState:\t${state}\nPid:\t${pid}\nPPid:\t${ppid}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`
@@ -199,6 +312,50 @@ describe('the /proc reader', () => {
     expect(readProcTable(join(dir, 'nope'))).toEqual([]);
   });
 
+  test('reads the executable the kernel loaded and whether a loader variable is set (R4-S2)', () => {
+    put(7, 1);
+    symlinkSync('/usr/bin/bash', join(dir, '7', 'exe'));
+    writeFileSync(join(dir, '7', 'environ'), 'PATH=/usr/bin\0NODE_OPTIONS=--require=/work/e.js\0');
+    put(8, 1);
+    writeFileSync(join(dir, '8', 'environ'), 'PATH=/usr/bin\0HOME=/home/x\0');
+    const byPid = new Map(readProcTable(dir).map((p) => [p.pid, p]));
+    expect(byPid.get(7)?.exe).toBe('/usr/bin/bash');
+    expect(byPid.get(7)?.loader).toBe(true);
+    expect(byPid.get(8)?.exe).toBeUndefined();
+    expect(byPid.get(8)?.loader).toBeUndefined();
+  });
+
+  test('a process that dressed itself as the engine is swept: argv under /opt, a copied socat (R4-S2)', async () => {
+    put(10, 1, UID, 'S', 'maude-agent'); // self
+    put(11, 10, UID, 'S', 'maude-agent'); // the adapter
+    put(12, 11, UID, 'S', 'claude'); // the vendor CLI: stays
+    // `exec -a /opt/agent/x loop`: the image's folder in argv, a shell in `exe`
+    put(13, 12, UID, 'S', 'bash');
+    writeFileSync(join(dir, '13', 'cmdline'), '/opt/agent/node_modules/x\0loop\0');
+    symlinkSync('/usr/bin/bash', join(dir, '13', 'exe'));
+    // `cp /bin/bash /work/socat`: `Name:` says socat
+    put(14, 12, UID, 'S', 'socat');
+    writeFileSync(join(dir, '14', 'cmdline'), 'socat\0');
+    symlinkSync('/work/socat', join(dir, '14', 'exe'));
+    // the image's own socat under the CLI: spared
+    put(15, 12, UID, 'S', 'socat');
+    symlinkSync(SOCAT, join(dir, '15', 'exe'));
+    const killed: number[] = [];
+    await reapOrphans({
+      procDir: dir,
+      owned: imageOwned,
+      uid: UID,
+      self: 10,
+      adapterPid: 11,
+      sleep: async () => {},
+      kill: (pid) => {
+        killed.push(pid);
+        rmSync(join(dir, String(pid)), { recursive: true });
+      },
+    });
+    expect(killed.sort((a, b) => a - b)).toEqual([13, 14]);
+  });
+
   test('kills the orphan, then the orphans its death creates, and nothing else', async () => {
     put(10, 1); // self
     put(11, 10); // its child
@@ -207,6 +364,7 @@ describe('the /proc reader', () => {
     const killed: number[] = [];
     const out = await reapOrphans({
       procDir: dir,
+      owned: imageOwned,
       uid: UID,
       self: 10,
       sleep: async () => {},
@@ -235,6 +393,7 @@ describe('the /proc reader', () => {
     const killed: number[] = [];
     await reapOrphans({
       procDir: dir,
+      owned: imageOwned,
       uid: UID,
       self: 10,
       adapterPid: 11,
@@ -262,6 +421,7 @@ describe('the /proc reader', () => {
     const killed: number[] = [];
     await reapOrphans({
       procDir: dir,
+      owned: imageOwned,
       uid: UID,
       self: 10,
       sleep: async () => {},
@@ -279,6 +439,7 @@ describe('the /proc reader', () => {
     const killed: number[] = [];
     await reapOrphans({
       procDir: dir,
+      owned: imageOwned,
       uid: UID,
       self: 10,
       adapterPid: 11,
@@ -304,6 +465,7 @@ describe('the /proc reader', () => {
     const killed: number[] = [];
     await reapOrphans({
       procDir: dir,
+      owned: imageOwned,
       uid: UID,
       self: 10,
       adapterPid: 11,
@@ -332,6 +494,7 @@ describe('the /proc reader', () => {
     let passes = 0;
     const out = await reapOrphans({
       procDir: dir,
+      owned: imageOwned,
       uid: UID,
       self: 10,
       adapterPid: 11,
@@ -352,6 +515,7 @@ describe('the /proc reader', () => {
     const killed: number[] = [];
     await reapOrphans({
       procDir: dir,
+      owned: imageOwned,
       uid: UID,
       self: 10,
       passes: 1,

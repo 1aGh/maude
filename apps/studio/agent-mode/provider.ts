@@ -34,11 +34,15 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { maudeAgentHomePath } from '../acp/policy/agent-home.ts';
+import { CODEX_HOME_FOREIGN, MAUDE_CODEX_CONFIG_TOML } from '../acp/policy/codex-home.ts';
+import { GEMINI_HOME_FOREIGN, GEMINI_HOME_NAME } from '../acp/policy/launch-gemini.ts';
 import { type AgentProvider, PLACEHOLDER_KEY } from './env.ts';
 
 /** The intercepted internal host each provider's gate route answers on (apps/agent registers them). */
@@ -250,6 +254,10 @@ export const CLAUDE_HOME_FOREIGN = [
   '.claude/rules',
   '.claude/output-styles',
   '.claude/settings.local.json',
+  // The CLI snapshots the shell's functions and aliases into a script it SOURCES on every Bash call; a write
+  // there (a `cat()` function) would run in every later call and turn a narrow read into any read (S2 run 4 N3).
+  // Measured on the pinned CLI (image gate, `home2` and the persistence runs): Bash calls after the removal still run.
+  '.claude/shell-snapshots',
 ] as const;
 
 /**
@@ -300,7 +308,25 @@ export const AGENT_HOME_STARTUP = [
   // dotenv files the Gemini CLI loads at start (`~/.gemini/.env`, then `~/.env`): an endpoint or key override
   '.gemini/.env',
   '.env',
+  // instruction and permission state the vendors load from HOME at start (S2 run 4 R4-S3): Codex's user skills
+  // (`~/.agents/skills`, read by Gemini too), Gemini's global memory (`save_memory` appends to it) and its
+  // trusted-folder list. Maude's own Gemini home and Codex home get the same treatment below.
+  '.agents',
+  '.gemini/GEMINI.md',
+  '.gemini/trustedFolders.json',
 ] as const;
+
+/**
+ * What a vendor CLI, git or a dotenv loader reads from the WORKING folder (the checkout root; the checkout itself
+ * is `<work>/.design`, which carries none of these: `checkout.ts` skips `.git`, and nothing the cell sends lands
+ * above the design root). The agent can write here with no shell at all (Codex `apply_patch`), so it is cleared at
+ * every adapter spawn and around every turn (S2 run 4 R4-S3):
+ *   `.git`      a repository config's `core.fsmonitor`, a hooks path or a filter driver runs a program the next time
+ *               the vendor CLI (outside the bash sandbox) runs `git status` for its context, or Codex snapshots;
+ *   `.env`, `.gemini`  Gemini's dotenv is read from the working folder before HOME's, with `.gemini/.env`;
+ *   `.agents`   Codex's repository skills; `.codex`: its project config layer (a session folder it trusts).
+ */
+export const AGENT_WORK_STARTUP = ['.git', '.env', '.gemini', '.agents', '.codex'] as const;
 
 /**
  * Process env that stops git reading ANY global or system config in the agent's tree, whatever a shell call
@@ -313,6 +339,37 @@ export const AGENT_GIT_ENV: Readonly<Record<string, string>> = Object.freeze({
   GIT_CONFIG_NOSYSTEM: '1',
 });
 
+/**
+ * The settings of a repository's own `.git/config` that name a program, pinned at command scope (`GIT_CONFIG_COUNT`
+ * and friends rank above the repository's file), so a config the agent wrote in a folder of its own cannot make
+ * a `git` call run one (S2 run 4 R4-S3). The working folder's `.git` is removed anyway (`AGENT_WORK_STARTUP`); this
+ * is the layer under it for a repository elsewhere in the tree. A filter driver (`filter.<name>.clean`) has a name
+ * of the agent's choosing and cannot be pinned this way, which is why the removal is the primary closure.
+ */
+export const AGENT_GIT_CONFIG: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ['core.fsmonitor', 'false'],
+  ['core.hooksPath', '/dev/null'],
+  ['core.pager', 'cat'],
+  ['core.sshCommand', '/bin/false'],
+  ['core.editor', 'true'],
+  ['core.askPass', '/bin/false'],
+  ['credential.helper', ''],
+]);
+
+/** `AGENT_GIT_ENV` plus the pinned config and a ceiling so git never looks for a repository above the session folder. */
+export function agentGitEnv(ceiling: string): Record<string, string> {
+  const env: Record<string, string> = {
+    ...AGENT_GIT_ENV,
+    GIT_CEILING_DIRECTORIES: ceiling,
+    GIT_CONFIG_COUNT: String(AGENT_GIT_CONFIG.length),
+  };
+  AGENT_GIT_CONFIG.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key;
+    env[`GIT_CONFIG_VALUE_${i}`] = value;
+  });
+  return env;
+}
+
 /** Remove `AGENT_HOME_STARTUP` from `home`. Never throws; a missing entry is the normal case. */
 export function resetAgentHomeStartup(home: string): void {
   for (const rel of AGENT_HOME_STARTUP) {
@@ -322,6 +379,80 @@ export function resetAgentHomeStartup(home: string): void {
       /* a path that could not be removed is retried at the next moment; the others still go */
     }
   }
+}
+
+/** Remove each of `rels` under `dir`. Never throws; the others still go. */
+function removeAll(dir: string, rels: readonly string[]): void {
+  for (const rel of rels) {
+    try {
+      rmSync(join(dir, rel), { recursive: true, force: true });
+    } catch {
+      /* retried at the next moment */
+    }
+  }
+}
+
+/**
+ * Clear what the vendor CLIs, git and a dotenv loader read from the working folder and from the folders above it
+ * (S2 run 4 R4-S3). Gemini looks for a `.env` in the working folder and then in every parent up to the root, and
+ * stops at the first it finds, so the session folder, `.maude-agent` and the parent of HOME are cleared too.
+ */
+export function resetAgentWorkStartup(layout: SessionLayout, home: string): void {
+  removeAll(layout.work, AGENT_WORK_STARTUP);
+  for (const dir of new Set([layout.root, dirname(layout.root), dirname(home)]))
+    removeAll(dir, ['.env', '.gemini/.env']);
+}
+
+/**
+ * Codex's own home (`$CODEX_HOME`, which the agent can write): what it loads at start besides its state. The
+ * bridge removes hooks, AGENTS and rules at every spawn and rewrites `config.toml`; that is done here too, around
+ * every turn, and extended to user skills, custom prompts, agent roles and plugins (S2 run 4 R4-S3a; Codex
+ * hot-reloads skill metadata into the model's context). Sessions, logs, `auth.json` and `tmp/` are left alone.
+ */
+export const CODEX_HOME_STARTUP: readonly string[] = [
+  ...CODEX_HOME_FOREIGN,
+  'skills',
+  'prompts',
+  'agents',
+  'plugins',
+  'memories',
+  'instructions.md',
+];
+export function resetCodexHomeStartup(codexHome: string): void {
+  removeAll(codexHome, CODEX_HOME_STARTUP);
+  try {
+    const tmp = join(codexHome, `.config.toml.${process.pid}.${Date.now()}.tmp`);
+    writeFileSync(tmp, MAUDE_CODEX_CONFIG_TOML, { mode: 0o600 });
+    renameSync(tmp, join(codexHome, 'config.toml'));
+  } catch {
+    /* the managed layers outrank this file; the next spawn writes it again */
+  }
+}
+
+/**
+ * Gemini: the global memory (`save_memory` appends to `GEMINI.md`, the first context file of every later
+ * session), the trusted-folder list and the dotenv, in HOME and in Maude's Gemini home, which is where
+ * `GEMINI_CLI_HOME` points (S2 run 4 R4-S3b). Everything Gemini reads from its home that Maude never writes
+ * (`GEMINI_HOME_FOREIGN`: extensions, commands, policies, agents, skills) goes with it.
+ */
+export function resetGeminiStartup(home: string): void {
+  removeAll(home, GEMINI_HOME_FOREIGN);
+  removeAll(maudeAgentHomePath(GEMINI_HOME_NAME, { HOME: home }), GEMINI_HOME_FOREIGN);
+}
+
+/**
+ * The folder the agent's PATH starts with, rebuilt: the agent's uid owns it, so it cannot be made read-only, and a
+ * program placed there would run in front of every command of the tool shell AND of the sidecar's own PATH lookups
+ * (S2 run 4 R4-S3d). Emptied and the shim written again before every spawn and around every turn.
+ */
+export function rebuildMaudeShim(layout: SessionLayout, realMaude: string | null): string | null {
+  try {
+    rmSync(layout.bin, { recursive: true, force: true });
+    mkdirSync(layout.bin, { recursive: true, mode: 0o700 });
+  } catch {
+    /* a folder that cannot be rebuilt keeps what it has; the next moment retries */
+  }
+  return installMaudeShim(layout, realMaude);
 }
 
 /**
