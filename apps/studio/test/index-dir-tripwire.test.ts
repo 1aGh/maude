@@ -33,6 +33,8 @@ const EXEMPT: Record<string, string> = {
     'classifies and kills the lane’s own studio processes; it boots none (wdio.conf.ts sets the index)',
   'apps/hub/test/studio-child.test.mjs':
     'unit test of childEnv()/launch() with an injected fake spawn: no studio process is ever started',
+  'apps/studio/test/agent-mode-env.test.ts':
+    'pure test of readAgentEnv() over literal env objects (HOME: /home/agent is a fixture value); `maude-server --agent` is only named in a comment, nothing is booted',
   'apps/hub/test/render-door-lane.test.mjs':
     'the hub supervises its studio as a cell (workspace mode): the index service persists nothing there',
 };
