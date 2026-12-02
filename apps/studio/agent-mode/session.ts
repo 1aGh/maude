@@ -74,8 +74,10 @@ export interface AgentSessionDeps {
    * `resetClaudeUserConfig`; Claude only). Runs before every adapter spawn, before every turn and at every
    * turn's end, so a settings file the agent rewrote cannot outlive a turn or a CLI restart (S2 run 2 R-S2).
    * `'spawn'` is the full repair (nothing of the CLI is running); `'turn'` leaves the CLI's own live state file.
+   * A `true` answer means the running adapter cannot be trusted (Codex's helper folder was not what Codex made,
+   * S2 run 6 R6-S3): it is replaced by a new one before the next prompt.
    */
-  repairConfig?: (when: 'spawn' | 'turn') => void;
+  repairConfig?: (when: 'spawn' | 'turn') => boolean | void;
   now?: () => number;
   /**
    * How long the sidecar waits, after its read report landed, for the relay's `reads-ack` before it writes
@@ -118,9 +120,11 @@ export function createAgentSession(deps: AgentSessionDeps) {
         native,
         engine,
       }));
+  /** A repair said the running adapter must be replaced: done before the next prompt, never under a turn. */
+  let restartPending = false;
   const repair = (when: 'spawn' | 'turn' = 'turn') => {
     try {
-      deps.repairConfig?.(when);
+      if (deps.repairConfig?.(when) === true && when === 'turn') restartPending = true;
     } catch {
       /* the managed layer is the lock; a repair that failed does not stop a turn */
     }
@@ -356,14 +360,26 @@ export function createAgentSession(deps: AgentSessionDeps) {
           chat: chatId,
           message: `The project could not be copied for the agent: ${status.error}`,
         });
-      const b = ensureBridge();
+      let b = ensureBridge();
       const str = (k: string) =>
         typeof frame[k] === 'string' && frame[k] ? (frame[k] as string) : null;
-      b.setConfig(str('model'), str('effort'), str('mode'));
+      const pick = () => b.setConfig(str('model'), str('effort'), str('mode'));
+      pick();
       // The sidecar took this prompt: the Worker counts the person as active from this frame, not from the
       // prompt it saw pass (a prompt answered `busy` or `checkout-failed` spends nothing; S2 run 2 R-S3).
       emit({ t: 'turn-start' });
       await reapQuietly(); // sweep, then repair: a survivor cannot write back between the two (R5-S3)
+      if (restartPending) {
+        // The adapter's helper folder was swapped (R6-S3): a new adapter, whose spawn removes it and starts clean.
+        restartPending = false;
+        engine = null;
+        const old = bridge;
+        bridge = null;
+        await old?.stop().catch(() => {});
+        await sweepQuietly();
+        b = ensureBridge();
+        pick();
+      }
       const { stopReason, refusal } = await b.prompt(text, chatId);
       emit({ t: 'connected', sessionId: b.sessionId });
       if (stopReason === 'end_turn') await writeBack();

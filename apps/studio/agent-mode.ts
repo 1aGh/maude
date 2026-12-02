@@ -131,14 +131,16 @@ export interface AgentRepairScope {
  * (`resetAgentWorkStartup`), the folder the agent's PATH starts with (`rebuildMaudeShim`), and per provider:
  * Claude's user layer on top (S2 run 2 R-S2: `resetClaudeUserConfig`, which keeps the CLI's live state file
  * between turns), Codex's home (skills, prompts, roles, `config.toml`) and Gemini's memory and trust list.
- * Run before every adapter spawn and around every turn (`session.ts`).
+ * Run before every adapter spawn and around every turn (`session.ts`). Returns true when the running adapter must be
+ * replaced (Codex's helper folder was not what Codex made, S2 run 6 R6-S3); the session does that before the next prompt.
  */
 export function agentHomeRepair(
   provider: AgentProvider,
   home: string,
   scope?: AgentRepairScope
-): (when: 'spawn' | 'turn') => void {
+): (when: 'spawn' | 'turn') => boolean {
   return (when) => {
+    let restart = false;
     resetAgentHomeStartup(home);
     if (scope) {
       resetAgentWorkStartup(scope.layout, home, scope.keepFiles?.());
@@ -148,8 +150,10 @@ export function agentHomeRepair(
       resetClaudeUserConfig(home, claudeUserEnv(PROVIDER_INTERNAL_HOST.claude), {
         live: when === 'turn',
       });
-    if (provider === 'codex' && scope?.codexHome) resetCodexHomeStartup(scope.codexHome);
+    if (provider === 'codex' && scope?.codexHome)
+      restart = resetCodexHomeStartup(scope.codexHome, { when });
     if (provider === 'gemini') resetGeminiStartup(home);
+    return restart;
   };
 }
 

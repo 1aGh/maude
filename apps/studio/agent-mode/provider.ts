@@ -36,11 +36,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 import { maudeAgentHomePath } from '../acp/policy/agent-home.ts';
 import { CODEX_HOME_FOREIGN, MAUDE_CODEX_CONFIG_TOML } from '../acp/policy/codex-home.ts';
@@ -585,15 +587,116 @@ export const CODEX_HOME_STARTUP: readonly string[] = [
   'memories',
   'instructions.md',
 ];
-export function resetCodexHomeStartup(codexHome: string): void {
+/** Where the image keeps the vendor binaries (root-owned, read-only for the agent's uid): the only place Codex's helper links may lead. */
+export const AGENT_BINARY_ROOT = '/opt/agent';
+
+export interface CodexArg0Trust {
+  /** The folder every helper link must resolve into. */
+  root: string;
+  /** The uid that must own what a link resolves to (root in the image). */
+  uid: number;
+}
+
+/**
+ * What is wrong with `$CODEX_HOME/tmp/arg0*` (S2 run 6 R6-S3), or null. Codex runs its sandbox helper
+ * (`codex-linux-sandbox`, `apply_patch`) from links there, OUTSIDE its sandbox, and the agent's uid can replace one with
+ * a script of its own. Every link must resolve (realpath) to a regular file under `trust.root`, owned by `trust.uid` and
+ * not writable by group or others; the only plain file allowed is Codex's own `.lock`, never executable.
+ */
+export function codexArg0Problem(
+  codexHome: string,
+  trust: CodexArg0Trust = { root: AGENT_BINARY_ROOT, uid: 0 }
+): string | null {
+  const tmp = join(codexHome, 'tmp');
+  let tops: string[];
+  try {
+    tops = readdirSync(tmp).filter((n) => n.startsWith('arg0'));
+  } catch {
+    return null;
+  }
+  let trustRoot = trust.root;
+  try {
+    trustRoot = realpathSync(trust.root); // a link is judged by where it resolves, so is the folder it must lead into
+  } catch {
+    /* absent: nothing can lead into it */
+  }
+  const root = trustRoot.endsWith(sep) ? trustRoot : trustRoot + sep;
+  const walk = (dir: string, depth: number): string | null => {
+    if (depth > 6) return `${dir} is nested too deep`;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const e of entries) {
+      const abs = join(dir, e.name);
+      if (e.isDirectory()) {
+        const sub = walk(abs, depth + 1);
+        if (sub) return sub;
+      } else if (e.isSymbolicLink()) {
+        try {
+          const real = realpathSync(abs);
+          const st = statSync(real);
+          if (!`${real}`.startsWith(root)) return `${abs} leads outside ${trust.root}`;
+          if (!st.isFile() || st.uid !== trust.uid || (st.mode & 0o022) !== 0)
+            return `${abs} does not lead to a file of the image`;
+        } catch {
+          return `${abs} does not resolve`;
+        }
+      } else if (e.name === '.lock') {
+        try {
+          if ((lstatSync(abs).mode & 0o111) !== 0) return `${abs} is executable`;
+        } catch {
+          /* gone */
+        }
+      } else return `${abs} is not a link to the image's codex`;
+    }
+    return null;
+  };
+  for (const top of tops) {
+    const abs = join(tmp, top);
+    if (kindOf(abs) !== 'dir') return `${abs} is not a folder`;
+    const problem = walk(abs, 0);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+function removeCodexArg0(codexHome: string): void {
+  try {
+    const tmp = join(codexHome, 'tmp');
+    for (const n of readdirSync(tmp))
+      if (n.startsWith('arg0')) rmSync(join(tmp, n), { recursive: true, force: true });
+  } catch {
+    /* no tmp folder: nothing to remove */
+  }
+}
+
+/**
+ * Put Codex's home back to what Maude wrote. Returns TRUE when the helper folder was not what Codex made: it was removed
+ * and the running adapter must be replaced (its helper paths are gone), which the session does before the next prompt.
+ * At a spawn nothing of Codex runs, so `tmp/arg0*` is simply removed (Codex makes it again) and the answer is false.
+ */
+export function resetCodexHomeStartup(
+  codexHome: string,
+  opts: { when?: 'spawn' | 'turn'; trust?: CodexArg0Trust } = {}
+): boolean {
   try {
     // `$CODEX_HOME` itself replaced by a link to a folder of the agent's (S2 run 5 D5-2): a real folder again, so
     // `config.toml` is written here and not there, and Codex never reads its config through the link.
     ensureRealDir(dirname(codexHome), basename(codexHome));
   } catch {
-    return;
+    return false;
   }
   removeAll(codexHome, CODEX_HOME_STARTUP);
+  let restart = false;
+  if (opts.when === 'turn') {
+    if (codexArg0Problem(codexHome, opts.trust)) {
+      removeCodexArg0(codexHome);
+      restart = true;
+    }
+  } else removeCodexArg0(codexHome);
   try {
     const tmp = join(codexHome, `.config.toml.${process.pid}.${Date.now()}.tmp`);
     writeFileSync(tmp, MAUDE_CODEX_CONFIG_TOML, { mode: 0o600 });
@@ -601,6 +704,7 @@ export function resetCodexHomeStartup(codexHome: string): void {
   } catch {
     /* the managed layers outrank this file; the next spawn writes it again */
   }
+  return restart;
 }
 
 /**

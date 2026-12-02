@@ -811,6 +811,64 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     expect((state.bridgeOpts as { neverResume?: boolean }).neverResume).toBe(true);
   });
 
+  test('a repair that says the adapter cannot be trusted replaces it before the next prompt, never under a turn (R6-S3)', async () => {
+    const made: Array<{ stopped: number; prompts: number }> = [];
+    const makeBridge = () => {
+      const rec = { stopped: 0, prompts: 0 };
+      made.push(rec);
+      return {
+        sessionId: 'sess',
+        agentInfo: null,
+        agentAttribution: null,
+        backgroundTasks: [],
+        adapterPid: null,
+        setTranscriptPath() {},
+        setSessionStorePath() {},
+        setMay() {},
+        setConfig() {},
+        prompt: async () => {
+          rec.prompts += 1;
+          return { stopReason: 'end_turn', refusal: null };
+        },
+        cancel: async () => {},
+        stop: async () => void rec.stopped++,
+      } as unknown as AcpBridge;
+    };
+    const asked: string[] = [];
+    let swap = false;
+    const s = make(
+      async () => {},
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      {
+        makeBridge,
+        repairConfig: (when) => {
+          asked.push(when);
+          if (!swap || when !== 'turn') return false;
+          swap = false; // found once
+          return true;
+        },
+      }
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    await s.onFrame({ t: 'prompt', text: 'one' });
+    await settle();
+    expect(made.length).toBe(1);
+    expect(made[0].prompts).toBe(1);
+    swap = true; // the next repair finds the helper folder swapped
+    await s.onFrame({ t: 'prompt', text: 'two' });
+    await settle();
+    // the pre-turn repair of the second turn already saw it: the first adapter was stopped and a second one took the prompt
+    expect(made.length).toBe(2);
+    expect(made[0].stopped).toBe(1);
+    expect(made[0].prompts).toBe(1);
+    expect(made[1].prompts).toBe(1);
+    await s.onFrame({ t: 'prompt', text: 'three' });
+    await settle();
+    expect(made.length).toBe(2); // nothing more is asked of the new adapter
+    expect(made[1].prompts).toBe(2);
+  });
+
   test('a sweep that throws never breaks the turn', async () => {
     const frames: string[] = [];
     const s = make(

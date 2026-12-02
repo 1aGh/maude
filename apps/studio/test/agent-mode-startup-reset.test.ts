@@ -3,6 +3,7 @@
 // file the way a tool call would and runs the repair the session runs (`agentHomeRepair`).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -25,6 +26,7 @@ import {
   GEMINI_SYSTEM_SETTINGS,
   maudeShimScript,
   rebuildMaudeShim,
+  resetCodexHomeStartup,
   type SessionLayout,
   sessionLayout,
 } from '../agent-mode/provider.ts';
@@ -297,6 +299,83 @@ describe('the project layer of `.claude` and instruction files below the working
     plant(join(layout.work, '.design/sub/GEMINI.md'), 'placed a moment ago\n');
     repairKeeping('claude', null);
     expect(existsSync(join(layout.work, '.design/sub/GEMINI.md'))).toBe(true);
+  });
+});
+
+// S2 run 6 R6-S3: Codex starts its sandbox helper from `$CODEX_HOME/tmp/arg0*/…`, a folder the agent's uid can
+// write, so a link there replaced by a script of the agent's own runs OUTSIDE the sandbox the next time Codex needs
+// the helper. Every entry must resolve to a root-owned file under the image's agent folder; anything else removes
+// `tmp/arg0*` and asks for a new adapter. At a spawn nothing of Codex runs, so the folder is simply removed.
+describe('Codex’s arg0 helper folder (R6-S3)', () => {
+  let trusted: string;
+  let trust: { root: string; uid: number };
+  beforeEach(() => {
+    trusted = join(root, 'opt-agent');
+    mkdirSync(trusted);
+    plant(join(trusted, 'codex'), '#!/bin/sh\n');
+    trust = { root: trusted, uid: process.getuid?.() ?? 0 };
+  });
+  const arg0 = (...p: string[]) => join(codexHome, 'tmp', 'arg0-linux', ...p);
+  const turn = (t = trust) => resetCodexHomeStartup(codexHome, { when: 'turn', trust: t });
+
+  test('links to the image’s codex, and the lock file Codex keeps, are left alone', () => {
+    mkdirSync(arg0('codex-arg0X'), { recursive: true });
+    symlinkSync(join(trusted, 'codex'), arg0('codex-arg0X', 'codex-linux-sandbox'));
+    symlinkSync(join(trusted, 'codex'), arg0('codex-arg0X', 'apply_patch'));
+    plant(arg0('codex-arg0X', '.lock'), '');
+    expect(turn()).toBe(false);
+    expect(existsSync(arg0('codex-arg0X', 'codex-linux-sandbox'))).toBe(true);
+    expect(existsSync(arg0('codex-arg0X', '.lock'))).toBe(true);
+  });
+
+  test('a link replaced by the agent’s own script, a link to a file outside the image, a dangling link: tmp/arg0* is removed and a restart is asked for', () => {
+    const own = join(home, 'evil.sh');
+    plant(own, '#!/bin/sh\ntouch /tmp/pwned\n');
+    const mutations: Array<[string, () => void]> = [
+      ['a script', () => plant(arg0('d', 'codex-linux-sandbox'), '#!/bin/sh\n')],
+      ['a link outside', () => symlinkSync(own, arg0('d', 'codex-linux-sandbox'))],
+      [
+        'a dangling link',
+        () => symlinkSync(join(root, 'nowhere'), arg0('d', 'codex-linux-sandbox')),
+      ],
+    ];
+    for (const [what, mutate] of mutations) {
+      rmSync(join(codexHome, 'tmp'), { recursive: true, force: true });
+      mkdirSync(arg0('d'), { recursive: true });
+      mutate();
+      expect(turn(), what).toBe(true);
+      expect(existsSync(join(codexHome, 'tmp', 'arg0-linux')), what).toBe(false);
+    }
+  });
+
+  test('a file the image’s uid does not own, or one the others can write, is not trusted', () => {
+    mkdirSync(arg0('d'), { recursive: true });
+    symlinkSync(join(trusted, 'codex'), arg0('d', 'h'));
+    expect(turn({ ...trust, uid: trust.uid + 1 })).toBe(true);
+    mkdirSync(arg0('d'), { recursive: true });
+    symlinkSync(join(trusted, 'codex'), arg0('d', 'h'));
+    chmodSync(join(trusted, 'codex'), 0o666);
+    expect(turn()).toBe(true);
+  });
+
+  test('other folders under tmp stay, and at a spawn tmp/arg0* goes whatever it holds', () => {
+    plant(join(codexHome, 'tmp', 'other', 'keep'), 'x\n');
+    mkdirSync(arg0('d'), { recursive: true });
+    symlinkSync(join(trusted, 'codex'), arg0('d', 'h'));
+    expect(resetCodexHomeStartup(codexHome, { when: 'spawn', trust })).toBe(false);
+    expect(existsSync(join(codexHome, 'tmp', 'arg0-linux'))).toBe(false);
+    expect(existsSync(join(codexHome, 'tmp', 'other', 'keep'))).toBe(true);
+  });
+
+  test('the repair of a codex session reports the restart, and a claude one never does', () => {
+    mkdirSync(arg0('d'), { recursive: true });
+    plant(arg0('d', 'h'), '#!/bin/sh\n');
+    expect(agentHomeRepair('codex', home, { layout, realMaude: null, codexHome })('turn')).toBe(
+      true
+    );
+    expect(agentHomeRepair('claude', home, { layout, realMaude: null, codexHome })('turn')).toBe(
+      false
+    );
   });
 });
 
