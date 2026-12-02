@@ -13,6 +13,7 @@ import {
   describeCrossCopy,
   describeInstructionLoad,
   isOwnHand,
+  MAX_READS_PER_REPORT,
   openWriteProvenance,
   validProvenanceRel,
   WIDE_READ,
@@ -108,7 +109,7 @@ test('the write table is bounded', () => {
   p.close();
 });
 
-test('read records are per session and per turn; the audit sees all of them', () => {
+test('read records are per session; the cell numbers the reports; the audit sees all of them', () => {
   const p = openWriteProvenance({ dataDir: fresh() });
   assert.deepEqual(
     p.noteReads({ sid: SID, subject: 'b@x.co', turn: 1, rels: ['a.tsx', 'b.tsx'] }),
@@ -116,6 +117,7 @@ test('read records are per session and per turn; the audit sees all of them', ()
       ok: true,
       kept: 2,
       wide: false,
+      turn: 1,
     }
   );
   p.noteReads({ sid: SID, subject: 'b@x.co', turn: 2, rels: ['c.tsx', '../nope'] });
@@ -123,10 +125,14 @@ test('read records are per session and per turn; the audit sees all of them', ()
     p.readsOf(SID).map((r) => `${r.turn}:${r.rel}`),
     ['1:a.tsx', '1:b.tsx', '2:c.tsx']
   );
-  const t = p.turnReadsOf(SID);
+  const t = p.sessionReadsOf(SID);
   assert.equal(t.known, true);
   assert.equal(t.turn, 2);
-  assert.deepEqual([...t.rels], ['c.tsx']);
+  assert.deepEqual(
+    [...t.rels].sort(),
+    ['a.tsx', 'b.tsx', 'c.tsx'],
+    'the whole session, not the last report'
+  );
   assert.equal(t.wide, false);
   assert.equal(p.noteReads({ sid: 'x', subject: 'b', turn: 1 }).ok, false);
   p.close();
@@ -134,13 +140,16 @@ test('read records are per session and per turn; the audit sees all of them', ()
 
 test('a session that never reported, or reported a wide read, counts as having read everything', () => {
   const p = openWriteProvenance({ dataDir: fresh() });
-  assert.equal(p.turnReadsOf(SID).known, false);
-  assert.equal(p.turnReadsOf(SID).wide, true);
+  assert.equal(p.sessionReadsOf(SID).known, false);
+  assert.equal(p.sessionReadsOf(SID).wide, true);
   p.noteReads({ sid: SID, subject: 'b@x.co', turn: 1, rels: ['a.tsx'], wide: true });
-  const t = p.turnReadsOf(SID);
+  const t = p.sessionReadsOf(SID);
   assert.equal(t.known, true);
   assert.equal(t.wide, true);
   assert.deepEqual([...t.rels], ['a.tsx']);
+  // Wide stays: a later clean report does not take it back.
+  p.noteReads({ sid: SID, subject: 'b@x.co', rels: [] });
+  assert.equal(p.sessionReadsOf(SID).wide, true);
   assert.equal(
     p.readsOf(SID).some((r) => r.rel === WIDE_READ),
     true
@@ -177,6 +186,33 @@ test('crossCopyExposure: the audience that sees both is no exposure', () => {
     audiences: [aud('x.tsx', 'y.tsx')],
   });
   assert.equal(r.held, false);
+});
+
+test('B1: a report too big to keep is wide, never silently cut', () => {
+  const p = openWriteProvenance({ dataDir: fresh() });
+  const rels = Array.from({ length: MAX_READS_PER_REPORT + 5 }, (_, i) => `f/${i}.tsx`);
+  const r = p.noteReads({ sid: SID, subject: 'b@x.co', rels });
+  assert.equal(r.kept, MAX_READS_PER_REPORT);
+  assert.equal(r.wide, true);
+  assert.equal(p.sessionReadsOf(SID).wide, true);
+  p.close();
+});
+
+test('B1: retention pruning forgets reads, so the session it touches turns wide', () => {
+  let t = 1;
+  const p = openWriteProvenance({ dataDir: fresh(), maxReads: 20, now: () => t++ });
+  const OLD = 'ses-oldoldold';
+  p.noteReads({ sid: OLD, subject: 'b@x.co', rels: ['y.tsx'] });
+  // another session floods the table until the oldest rows are cut
+  for (let i = 0; i < 6; i += 1)
+    p.noteReads({
+      sid: SID,
+      subject: 'c@x.co',
+      rels: Array.from({ length: 6 }, (_, j) => `n/${i}-${j}.tsx`),
+    });
+  assert.equal(p.sessionReadsOf(OLD).wide, true, 'its Y read was pruned, so it counts as wide');
+  assert.equal(p.sessionReadsOf(OLD).known, true);
+  p.close();
 });
 
 test('crossCopyExposure: a wide or unreported turn counts every canvas the audience cannot see', () => {

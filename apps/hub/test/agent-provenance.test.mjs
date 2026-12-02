@@ -155,10 +155,6 @@ test('POST /api/agent/reads: the session and person come from the token, never t
     404
   );
   assert.equal(door(r, { path: '/api/agent/reads', method: 'GET', bearer: token }).status, 405);
-  assert.equal(
-    door(r, { path: '/api/agent/reads', method: 'POST', bearer: token, body: { turn: -1 } }).status,
-    400
-  );
 });
 
 test('the doors are on the agent allow-list and in the route table, and nothing wider', () => {
@@ -322,14 +318,41 @@ test('a session that never reported its reads is held like one that read everyth
   assert.deepEqual(refusal.held.sources, ['y.tsx', 'z.tsx']);
 });
 
-test('the latest turn decides: a later clean turn is not held for an earlier one', () => {
+test('B1(b): reads accumulate for the whole session — a later clean report does not lift the hold', () => {
   const r = rig();
   r.mint();
   grantedTo(r, 'petra@x.co', ['x.tsx']);
   r.provenance.noteReads({ sid, subject: person, turn: 1, rels: ['y.tsx'] });
   assert.equal(holdFor(r, { destinations: ['x.tsx'] }).code, 'confirm-required');
+  // Turn 2 reports nothing outside x (the agent writes Y from its context window): still held.
   r.provenance.noteReads({ sid, subject: person, turn: 2, rels: ['x.tsx'] });
-  assert.equal(holdFor(r, { destinations: ['x.tsx'] }), null);
+  const again = holdFor(r, { destinations: ['x.tsx'] });
+  assert.equal(again.code, 'confirm-required');
+  assert.deepEqual(again.held.sources, ['y.tsx']);
+  // An empty report (a deferred writeback's fresh turn) does not lift it either.
+  r.provenance.noteReads({ sid, subject: person, turn: 3, rels: [] });
+  assert.equal(holdFor(r, { destinations: ['x.tsx'] }).code, 'confirm-required');
+});
+
+test("B1(a): the turn is the cell's, not the agent's — a forged high turn freezes nothing", () => {
+  const r = rig();
+  const token = r.mint();
+  grantedTo(r, 'petra@x.co', ['x.tsx']);
+  const post = (body) => door(r, { path: '/api/agent/reads', method: 'POST', bearer: token, body });
+  // The attacker's one forged call: a huge turn and nothing read.
+  assert.equal(post({ turn: 999_999, rels: [] }).status, 200);
+  // The real report that follows, from the sidecar, under its own (lower) turn number.
+  assert.equal(post({ turn: 1, rels: ['y.tsx'] }).status, 200);
+  const refusal = holdFor(r, { destinations: ['x.tsx'] });
+  assert.equal(refusal?.code, 'confirm-required');
+  assert.deepEqual(refusal.held.sources, ['y.tsx']);
+  // Whatever the body says, the stored turns are the cell's own counter.
+  assert.deepEqual(
+    r.provenance.readsOf(sid).map((x) => x.turn),
+    [2]
+  );
+  // A garbage turn is not a reason to refuse a report (it is not read at all).
+  assert.equal(post({ turn: -1, rels: ['z.tsx'] }).status, 200);
 });
 
 test('an unreadable token store holds rather than guessing who can read the destination', () => {

@@ -220,8 +220,9 @@ export function createAgentSession(deps: AgentSessionDeps) {
 
   /**
    * Tell the cell what the agent opened this turn, BEFORE the writeback: the cell decides its cross-canvas
-   * copy hold from these (apps/hub write-provenance.mjs). A report that fails is silence, and silence is
-   * read as "read everything" — it only ever holds more.
+   * copy hold from these (apps/hub write-provenance.mjs). A session that never got a report in is read
+   * as "read everything"; one whose report fails is retried with the next (`requeue`) — until then the
+   * cell judges by the reads it has, which is the limit the hub's header names.
    */
   async function reportReads(st: CheckoutState) {
     const r = reads.take();
@@ -229,7 +230,8 @@ export function createAgentSession(deps: AgentSessionDeps) {
     for (const d of st.docs.values())
       for (const rel of Object.values(laneFiles(d.path))) laneOwner.set(rel, d.path);
     const rels = [...new Set(r.rels.map((rel) => laneOwner.get(rel) ?? rel))];
-    await client.reportReads({ turn: r.turn, rels, wide: r.wide });
+    // A report the cell did not take is not lost: the next one carries it (the cell's record only grows).
+    if (!(await client.reportReads({ rels, wide: r.wide }))) reads.requeue(r);
   }
 
   /** Send what the agent changed back through the cell's doors. */
