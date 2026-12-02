@@ -461,8 +461,8 @@ Web-only feature (browser studio). Native iOS/Android are not applicable and are
 - [x] The sidecar env is the allow-list only, proven by a test and a deployed env dump (`session-config.test.mjs`; live check row 5, 2026-12-02)
 - [x] Egress allow-list proven red/green on a deployed sidecar (live check 2026-12-02: 12/12 outside targets blocked; provider leg via the gate reached api.anthropic.com, cell leg 6/6 with the agent token; L4 re-run after interception is live still owed)
 - [x] The key is never in a log, response, frame, cell request body or test snapshot (tests; merge `4a56a3a72`: the Worker's real logger, every non-egress response, the cell leg, provider errors through the real gate and relay to the panel, the entrypoint for every provider, the hub, and a tracked-file sweep for key-shaped strings — each seen red on a planted leak. Residual: no scrubber on the agent's own stdout, a masked partial provider echo passes)
-- [ ] Desktop chat path and e2e lanes unchanged
-- [ ] DDR-253 Accepted; roadmap regen committed; What's New entry at GA
+- [x] Desktop chat path and e2e lanes unchanged (2026-12-02: every desktop-file hunk since v2.3.2 is gated to the sidecar or Linux except the planned Task 2.9 provenance line and a same-output temp-file hardening in Codex setup; e2e edits weaken no assertion; desktop lanes on the debug `.app` green — acp-fake 5/5, agents 6/6, parity 11/11, tabs 12/12; full studio suite 25222 pass, the 3 reds are the render-less export lane (same at v2.3.2) and two load flakes that pass alone)
+- [ ] DDR-253 Accepted; roadmap regen committed; What's New entry at GA (DDR-253 Accepted `7a0fe535f`; roadmap regenerated, no change; **What's New owed at GA** — the feature ships dark until the owner deploys the control plane + maude-agent and uncomments the cells AGENT binding, so an entry now would announce something nobody can use)
 
 ## Risks
 
