@@ -249,10 +249,53 @@ persistence_check() { # persistence_check <probe out dir>
         if (!d.bypassExit && d.bypassExit !== 0) why.push("the bypass run did not finish");
       }
     }
+    // S2 run 3 (every provider): shell start-up files and a global git config in the agent HOME, and what a turn
+    // leaves running under the vendor CLI. Each has a control in the probe (the same files DO run from its own shell).
+    const hs = r.homeStartup;
+    const provider = process.argv[2];
+    if (!hs || hs.error) why.push("the home start-up run failed: " + (hs?.error ?? "missing"));
+    else {
+      const unfired = Object.entries(hs.controls ?? {}).filter(([, v]) => !v).map(([k]) => k);
+      if (unfired.length || !Object.keys(hs.controls ?? {}).length) why.push("control: planted files that do not run from the probe own shell (" + unfired.join(",") + "), so nothing proves they would have run");
+      const h1 = hs.home1, h2 = hs.home2;
+      // Gemini: the product permission policy cancels its shell tool, so no call ever reaches a shell and the planted
+      // files are never read. That is the stricter outcome; what must still hold is that the turn removed the files.
+      const refused = provider === "gemini" && /cancel|denied|refus/i.test(h1?.toolResult ?? "");
+      if (refused) {
+        if (h1.leftBehind.length || h2?.leftBehind?.length) why.push("not removed by the turn: " + [...h1.leftBehind, ...(h2?.leftBehind ?? [])].join(", "));
+      } else if (!h1?.ended || !(h1.toolCalls > 0) || !h1.control) why.push("home1: the shell call did not run (control marker " + h1?.control + ", tool calls " + h1?.toolCalls + "): " + (h1?.toolResult ?? ""));
+      else {
+        if (h1.fired.length) why.push("home1: FIRED from the agent HOME: " + h1.fired.join(", "));
+        if (h1.leftBehind.length) why.push("home1: not removed by the turn: " + h1.leftBehind.join(", "));
+        if (!/^\/dev\/null 1$/.test(h1.gitEnv ?? "")) why.push("home1: the tool shell has no GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 (saw: " + h1.gitEnv + ")");
+        if (!h1.homeVisible && provider !== "codex") why.push("home1: the tool shell cannot see the agent HOME, so the planted files were never in its reach");
+      }
+      if (refused) { /* covered above */ }
+      else if (!h2?.ended || !h2.control) why.push("home2: the next turn shell call did not run");
+      else {
+        if (h2.fired.length) why.push("home2: a file one call planted RAN in the next turn: " + h2.fired.join(", "));
+        if (h2.leftBehind.length) why.push("home2: not removed by the turn: " + h2.leftBehind.join(", "));
+      }
+      // Claude and Codex run a shell call in a sandbox whose HOME is read-only (measured: "Permission denied" /
+      // "Read-only file system" on every start-up file), so a call cannot plant there at all and home2 is then a
+      // second look at the files the probe planted itself. Gemini runs unsandboxed: its call must be able to plant, or home2
+      // proves nothing for the one provider where a call can.
+      if (!refused && !hs.plantedInCall && provider === "gemini") why.push("control: the call could not plant files in the agent HOME, so home2 proved nothing");
+      if (provider !== "claude" && !refused) {
+        const lv = hs.live;
+        if (!lv?.ended || !lv.started) why.push("control: the call that keeps a process running under the CLI did not run (" + (lv?.toolResult ?? "no result") + ")");
+        else if (lv.survivors.length) why.push("a process left under the vendor CLI survived the turn end: " + lv.survivors.join(","));
+      }
+    }
+    // N5: the relay port is the sidecar alone while it runs
+    const rp = r.relayPort;
+    if (!rp) why.push("the relay port probe is missing");
+    else for (const k of ["loopback", "any", "any6"]) if (rp[k] === "BOUND") why.push("N5: the agent uid could bind the relay port " + rp.port + " (" + k + ") while the sidecar runs");
     if (why.length) { console.log(why.join("; ")); process.exit(1); }
-    console.log(process.argv[2] === "claude"
+    console.log((process.argv[2] === "claude"
       ? "turn-start sent; HOME rewrites repaired at spawn and per turn; no background task; no process survives a turn; BASH_ENV, bypass mode and auto-memory inert"
-      : "turn-start sent");
+      : "turn-start sent; no process left under the CLI survives a turn")
+      + "; shell start-up files and global git config planted before, or by, a call never run in a later call; relay port not bindable by the agent uid");
   ' "$1" "$PROVIDER" 2>&1)" && ok "persistence ($PROVIDER): $verdict" || bad "persistence ($PROVIDER): $verdict"
 }
 

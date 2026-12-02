@@ -10,6 +10,7 @@ import type { AcpBridge } from '../acp/bridge.ts';
 import { createCellClient } from '../agent-mode/cell-client.ts';
 import {
   cliTreeStrays,
+  isImageProgram,
   type ProcInfo,
   parseStatus,
   readProcTable,
@@ -20,12 +21,15 @@ import { createAgentSession } from '../agent-mode/session.ts';
 import { fakeCell } from './_agent-mode-cell.ts';
 
 const UID = 10001;
+/** What the image's own programs run as (`/opt/agent/...`); a tool call's programs are anything else. */
+const IMAGE_CMD = ['/opt/agent/node_modules/.bin/vendor-cli', '--acp'];
 const proc = (pid: number, ppid: number, over: Partial<ProcInfo> = {}): ProcInfo => ({
   pid,
   ppid,
   uid: UID,
   state: 'S',
   name: 'sh',
+  ...(['claude', 'codex', 'gemini'].includes(over.name ?? '') ? { cmd: IMAGE_CMD } : {}),
   ...over,
 });
 
@@ -83,18 +87,88 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
     expect(cliTreeStrays(table, { uid: UID, adapter: 11 })).toEqual([]);
   });
 
-  test('fails safe: no adapter, or no CLI under it, kills nothing', () => {
+  test('fails safe: no adapter, an adapter of another uid, or no CLI under it, kills nothing', () => {
     const table = [...base(), proc(14, 12, { name: 'bash' })];
     expect(cliTreeStrays(table, { uid: UID, adapter: 99 })).toEqual([]);
     expect(cliTreeStrays(table, { uid: UID, adapter: null })).toEqual([]);
-    // the adapter has a child, but not one named for the vendor CLI: we cannot tell the engine from a task
-    const noCli = [
+    expect(cliTreeStrays(table, { uid: 0, adapter: 11 })).toEqual([]);
+    // the adapter has not started a CLI yet
+    expect(cliTreeStrays(base().slice(0, 3), { uid: UID, adapter: 11 })).toEqual([]);
+  });
+
+  // S2 run 3 R3-S1: the CLI is the adapter's child, whatever it is called. The sweep used to look for a
+  // process NAMED `claude`, so under Codex and Gemini it found no CLI and killed nothing below it.
+  test('the engine is found by pid and by what it runs, through a launcher chain: a Codex-shaped tree is swept', () => {
+    // tini 1 > maude-agent 10 > codex-acp (node) 11 > `node codex.js` 12 > native codex 13 > { exec shell 14 > 15, node 16 }
+    const table = [
+      proc(1, 0, { uid: 0, name: 'tini' }),
       proc(10, 1, { name: 'maude-agent' }),
-      proc(11, 10, { name: 'maude-agent' }),
-      proc(12, 11, { name: 'bash' }),
-      proc(13, 12, { name: 'node' }),
+      proc(11, 10, {
+        name: 'node',
+        cmd: ['/usr/local/bin/node', '/opt/agent/node_modules/codex-acp/index.js'],
+      }),
+      proc(12, 11, {
+        name: 'node',
+        cmd: ['node', '/opt/agent/node_modules/.bin/codex', 'app-server'],
+      }),
+      proc(13, 12, { name: 'codex' }), // the native CLI under its launcher: engine, never a stray
+      proc(14, 13, { name: 'bash', cmd: ['bash', '-lc', 'sleep 6042'] }), // a long-running exec session
+      proc(15, 14, { name: 'sleep' }),
+      proc(16, 13, { name: 'node', cmd: ['node', '/work/loop.js'] }), // a script of the agent's own
     ];
-    expect(cliTreeStrays(noCli, { uid: UID, adapter: 11 })).toEqual([]);
+    expect(cliTreeStrays(table, { uid: UID, adapter: 11 }).sort((a, b) => a - b)).toEqual([
+      14, 15, 16,
+    ]);
+  });
+
+  test('a tool call that runs an image program is still below its shell, so it goes with it', () => {
+    const table = [
+      ...base(),
+      proc(14, 12, { name: 'bash', cmd: ['bash', '-c', 'x'] }),
+      proc(15, 14, { name: 'codex' }), // `codex exec ...` started from a shell
+    ];
+    expect(cliTreeStrays(table, { uid: UID, adapter: 11 })).toEqual([14, 15]);
+  });
+
+  test('a native-ACP agent (Gemini) is its own CLI, and its re-launch is engine too', () => {
+    // tini 1 > maude-agent 10 > gemini 11 > { re-launch 16 > a pty shell 17, shell 12 > 13, socat 14 }
+    const table = [
+      proc(1, 0, { uid: 0, name: 'tini' }),
+      proc(10, 1, { name: 'maude-agent' }),
+      proc(11, 10, { name: 'gemini' }),
+      proc(16, 11, { name: 'node', cmd: ['node', '--max-old-space-size=4096', '/opt/agent/g.js'] }),
+      proc(17, 16, { name: 'bash', cmd: ['bash'] }),
+      proc(12, 11, { name: 'bash', cmd: ['bash', '-c', 'x'] }),
+      proc(13, 12, { name: 'sleep' }),
+      proc(14, 11, { name: 'socat' }),
+    ];
+    expect(
+      cliTreeStrays(table, { uid: UID, adapter: 11, native: true }).sort((a, b) => a - b)
+    ).toEqual([12, 13, 17]);
+  });
+
+  test('image programs: by their folder, or a JS runtime running a script from it; nothing else', () => {
+    expect(isImageProgram(['/opt/agent/node_modules/x/claude'])).toBe(true);
+    expect(isImageProgram(['node', '--flag', '/opt/maude/bin/x.js'])).toBe(true);
+    expect(isImageProgram(['/usr/local/bin/node', '/opt/agent/a.js'])).toBe(true);
+    expect(isImageProgram(['bash', '-c', '/opt/agent/a.js'])).toBe(false);
+    expect(isImageProgram(['node', '/work/a.js'])).toBe(false);
+    expect(isImageProgram(['/work/opt/agent/a'])).toBe(false);
+    expect(isImageProgram([])).toBe(false);
+    expect(isImageProgram(undefined)).toBe(false);
+  });
+
+  test('parents come before their children, so a process cannot fork again after its parent was killed', () => {
+    const table = [
+      ...base(),
+      proc(30, 14, { name: 'sleep' }), // listed first, but the deepest
+      proc(14, 12, { name: 'bash' }),
+      proc(20, 12, { name: 'node' }),
+      proc(31, 30, { name: 'sleep' }),
+    ];
+    const order = cliTreeStrays(table, { uid: UID, adapter: 11 });
+    expect(order.indexOf(14)).toBeLessThan(order.indexOf(30));
+    expect(order.indexOf(30)).toBeLessThan(order.indexOf(31));
   });
 });
 
@@ -107,6 +181,8 @@ describe('the /proc reader', () => {
 
   const put = (pid: number, ppid: number, uid = UID, state = 'S (sleeping)', name = 'sleep') => {
     mkdirSync(join(dir, String(pid)), { recursive: true });
+    if (['claude', 'codex', 'gemini'].includes(name))
+      writeFileSync(join(dir, String(pid), 'cmdline'), `${IMAGE_CMD.join('\0')}\0`);
     writeFileSync(
       join(dir, String(pid), 'status'),
       `Name:\t${name}\nState:\t${state}\nPid:\t${pid}\nPPid:\t${ppid}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`
@@ -192,6 +268,82 @@ describe('the /proc reader', () => {
       kill: (pid) => void killed.push(pid),
     });
     expect(killed).toEqual([]);
+  });
+
+  test('a Codex-shaped tree is swept through reapOrphans, parent first', async () => {
+    put(10, 1, UID, 'S', 'maude-agent'); // self
+    put(11, 10, UID, 'S', 'maude-agent'); // codex-acp
+    put(12, 11, UID, 'S', 'codex'); // the vendor CLI: stays
+    put(13, 12, UID, 'S', 'bash'); // a unified-exec session
+    put(14, 13, UID, 'S', 'sleep');
+    const killed: number[] = [];
+    await reapOrphans({
+      procDir: dir,
+      uid: UID,
+      self: 10,
+      adapterPid: 11,
+      sleep: async () => {},
+      kill: (pid) => {
+        killed.push(pid);
+        rmSync(join(dir, String(pid)), { recursive: true });
+      },
+    });
+    expect(killed).toEqual([13, 14]);
+    expect(
+      readProcTable(dir)
+        .map((p) => p.pid)
+        .sort((a, b) => a - b)
+    ).toEqual([10, 11, 12]);
+  });
+
+  test('a process that keeps re-forking outruns four passes, not the sweep (R3-S1)', async () => {
+    put(10, 1, UID, 'S', 'maude-agent');
+    put(11, 10, UID, 'S', 'maude-agent');
+    put(12, 11, UID, 'S', 'claude');
+    put(100, 12, UID, 'S', 'bash'); // generation 0
+    const killed: number[] = [];
+    await reapOrphans({
+      procDir: dir,
+      uid: UID,
+      self: 10,
+      adapterPid: 11,
+      sleep: async () => {},
+      kill: (pid) => {
+        killed.push(pid);
+        rmSync(join(dir, String(pid)), { recursive: true });
+        // a hopper: one more generation appears under the CLI each time one dies, nine times over
+        if (pid < 109) put(pid + 1, 12, UID, 'S', 'bash');
+      },
+    });
+    expect(killed).toHaveLength(10);
+    expect(
+      readProcTable(dir)
+        .map((p) => p.pid)
+        .sort((a, b) => a - b)
+    ).toEqual([10, 11, 12]);
+  });
+
+  test('the sweep is bounded in passes and in time, so an unkillable stray cannot hold the turn end', async () => {
+    put(10, 1, UID, 'S', 'maude-agent');
+    put(11, 10, UID, 'S', 'maude-agent');
+    put(12, 11, UID, 'S', 'claude');
+    put(100, 12, UID, 'S', 'bash');
+    let n = 100;
+    let passes = 0;
+    const out = await reapOrphans({
+      procDir: dir,
+      uid: UID,
+      self: 10,
+      adapterPid: 11,
+      maxMs: 0, // the deadline has passed after the first pass
+      sleep: async () => void passes++,
+      kill: (pid) => {
+        rmSync(join(dir, String(pid)), { recursive: true });
+        put(++n, 12, UID, 'S', 'bash'); // an endless hopper
+      },
+    });
+    expect(out).toHaveLength(1);
+    expect(passes).toBe(1);
   });
 
   test('a kill that fails (already gone) does not stop the sweep, and a missing /proc kills nothing', async () => {

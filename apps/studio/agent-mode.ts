@@ -37,6 +37,7 @@ import {
   sanitizedProcessEnv,
 } from './agent-mode/env.ts';
 import {
+  AGENT_GIT_ENV,
   agentCodexHome,
   claudeUserEnv,
   ensureLayout,
@@ -46,6 +47,7 @@ import {
   PROVIDER_INTERNAL_HOST,
   ProviderNotWiredError,
   pointProviderAtGate,
+  resetAgentHomeStartup,
   resetClaudeUserConfig,
   sessionLayout,
   WIRED_PROVIDERS,
@@ -103,6 +105,25 @@ export interface AgentHandle {
   stop(): Promise<void>;
 }
 
+/**
+ * What puts the agent's HOME back to what Maude wrote, for EVERY provider (S2 run 3 R3-S2): the shell start-up
+ * files and global tool config a shell call could plant (`resetAgentHomeStartup`), and, for Claude, its user
+ * layer on top (S2 run 2 R-S2: `resetClaudeUserConfig`, which keeps the CLI's live state file between turns).
+ * Run before every adapter spawn and around every turn (`session.ts`).
+ */
+export function agentHomeRepair(
+  provider: AgentProvider,
+  home: string
+): (when: 'spawn' | 'turn') => void {
+  return (when) => {
+    resetAgentHomeStartup(home);
+    if (provider === 'claude')
+      resetClaudeUserConfig(home, claudeUserEnv(PROVIDER_INTERNAL_HOST.claude), {
+        live: when === 'turn',
+      });
+  };
+}
+
 /** A scratch HOME: the one the supervisor gave us if it is a real directory, else a private one. */
 function homeFor(env: Record<string, string>, session: string): string {
   const given = env.HOME;
@@ -131,6 +152,8 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
   const home = homeFor(kept, config.session);
   kept.HOME = home;
   kept.XDG_CONFIG_HOME = join(home, '.config');
+  // No global or system git config for the agent or anything it starts (S2 run 3 R3-S2).
+  Object.assign(kept, AGENT_GIT_ENV);
 
   const layout = sessionLayout(home, config.session);
   ensureLayout(layout);
@@ -210,15 +233,9 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     plugins,
     makeBridge: opts.makeBridge,
     reportAckMs: opts.reportAckMs,
-    // S2 run 2 R-S2: the user layer of Claude's config is put back before every adapter spawn and around
-    // every turn, not once at boot (the agent can write it, and the CLI applies a change live).
-    repairConfig:
-      config.provider === 'claude'
-        ? (when) =>
-            resetClaudeUserConfig(home, claudeUserEnv(PROVIDER_INTERNAL_HOST.claude), {
-              live: when === 'turn',
-            })
-        : undefined,
+    // S2 run 2 R-S2 / run 3 R3-S2: the agent's HOME is put back before every adapter spawn and around every
+    // turn, not once at boot (the agent can write it, and the CLI applies a change live). Every provider.
+    repairConfig: agentHomeRepair(config.provider, home),
   });
   const relay = startRelayChannel({
     port: opts.port ?? config.port,
