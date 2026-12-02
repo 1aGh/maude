@@ -498,8 +498,14 @@ export class AgentSessionCore {
     this.#tap = tapSockets({
       client: server,
       upstream,
-      onClientFrame: (t) => {
-        if (t === 'prompt') this.#onPrompt();
+      onClientFrame: (t, frame) => {
+        // S2 S3: only a prompt with text is the person at work. The sidecar ignores a prompt
+        // without text (`if (!text) return`, agent-mode/session.ts), so counting one would let a
+        // script in the person's own tab hold a container for 4 h at zero token cost. The test is
+        // the sidecar's own (a non-empty string), so every turn the sidecar runs has a turn clock.
+        if (t === 'prompt' && typeof frame?.text === 'string' && frame.text.length > 0) {
+          this.#onPrompt();
+        }
       },
       onUpstreamFrame: (t, frame) => {
         if (t === 'turn-end' || (t === 'attached' && frame?.running === false)) this.#turnEnded();

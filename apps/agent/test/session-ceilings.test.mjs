@@ -124,6 +124,30 @@ test('idle: frames the CONTAINER sends, or that are not a prompt, are not the pe
   assert.equal(await reason(t), 'idle');
 });
 
+test('idle: a prompt frame with no text is not the person at work, and starts no turn (S2 S3)', async () => {
+  const t = await live();
+  await t.timers.advance(9 * MIN);
+  // a script in the person's own tab can send these at zero token cost; the sidecar ignores them
+  for (const f of [
+    { t: 'prompt' },
+    { t: 'prompt', text: '' },
+    { t: 'prompt', text: null },
+    { t: 'prompt', text: 42 },
+    { t: 'prompt', text: ['hi'] },
+  ]) {
+    t.relay.emit('message', frame(f));
+  }
+  await t.timers.advance(MIN);
+  assert.equal(await reason(t), 'idle');
+});
+
+test('idle: an empty prompt cannot start a turn clock either, so it cannot hold a session past its turn', async () => {
+  const t = await live();
+  t.relay.emit('message', frame({ t: 'prompt', text: '' }));
+  await t.timers.advance(IDLE_AFTER_MS + MIN);
+  assert.equal(await reason(t), 'idle', 'an empty prompt must not be mistaken for a running turn');
+});
+
 test("idle: the person's prompt restarts it, and so does the end of the turn it started", async () => {
   const t = await live();
   await t.timers.advance(9 * MIN);
