@@ -7,15 +7,18 @@
 // steered this write", and they decide the cross-canvas copy hold at the proposals door
 // (apps/hub/src/write-provenance.mjs, the heuristic and its limits are written there).
 //
-// EVIDENCE, NOT A BOUNDARY. This sees what the sidecar can name. A shell command that reads files in a
-// way a regex cannot resolve (`find … | xargs`, a script, a glob) is reported as a WIDE read, which the
-// cell counts as every canvas; a session that reported nothing is wide too. An agent that hides a read
-// from this tracker only widens what the cell holds.
+// EVIDENCE, NOT A BOUNDARY, AND FAIL CLOSED (S2 B1 c). This sees what the sidecar can name. A shell
+// command is resolved to files only when it is CONFIDENTLY classifiable: one plain command word out of a
+// short list of file readers, whose arguments are bare paths (`cat .design/ui/a.tsx`). Every other shape
+// — an argv array, a quote, a variable, a pipe, a redirect, a glob, `cd`, a script, a command word not on
+// the list — "may have read any canvas" and is reported as a WIDE read, which the cell counts as every
+// canvas (and, the cell's record being the whole session, keeps counting). A session that reported
+// nothing is wide too. An agent that hides a read from this tracker only widens what the cell holds.
 
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { readPathsOf } from '../acp/audience.ts';
+import { readPathsOf, shellPathWords } from '../acp/audience.ts';
 
 /** ACP `kind` → the Claude tool name `readPathsOf` knows (for an agent that sends no tool name). */
 const KIND_AS_TOOL: Readonly<Record<string, string>> = Object.freeze({
@@ -28,6 +31,34 @@ const KIND_AS_TOOL: Readonly<Record<string, string>> = Object.freeze({
 const UNRESOLVABLE_SHELL_RE =
   /(?:^|[\s;&|(])(?:find|xargs|rg|ag|ack|python3?|node|bun|deno|perl|ruby|php)\b|\bgrep\s+(?:-[A-Za-z]*[rR]|--recursive)|\$\(|`|[*?]/;
 
+/**
+ * A command is resolved to files ONLY when its first word is one of `READ_WORDS` (whose arguments are
+ * the files they open) and the rest is plain: `SHELL_META_RE` finds nothing and every argument is a bare
+ * path, a flag or a number. `NO_READ_WORDS` open nothing at all.
+ */
+const READ_WORDS = new Set([
+  'cat',
+  'head',
+  'tail',
+  'less',
+  'more',
+  'wc',
+  'nl',
+  'tac',
+  'ls',
+  'stat',
+  'file',
+]);
+const NO_READ_WORDS = new Set(['pwd', 'date', 'whoami', 'true', 'false']);
+/** Anything that lets a shell build, redirect, expand or chain a path the tracker did not see spelled out. */
+const SHELL_META_RE = /['"\\$`|;&<>(){}[\]*?~!#=\n\r]/;
+/** Shell tools by name (a kind is mapped to `Bash` above): whatever carries a `command`. */
+const SHELL_TOOL_RE = /^(?:bash|shell|sh|exec|execute|terminal|run_?command|local_shell)$/i;
+/** Tools whose own paths `readPathsOf` resolves: a `command` key on them is not a shell. */
+const PATH_TOOLS = new Set(['Read', 'Grep', 'NotebookRead']);
+/** Tools that run other tools out of the tracker's sight: a sub-agent's reads are not streamed here. */
+const DELEGATING_TOOLS = new Set(['Task', 'Agent']);
+
 const MAX_FILES = 2_000;
 const MAX_TOOLS = 512;
 
@@ -36,11 +67,28 @@ export interface ReadReport {
   wide: boolean;
 }
 
+/**
+ * Can the tracker name EVERY file this shell call opens? `false` = it may have read any canvas. An argv
+ * array, a missing command and every shape the list above does not vouch for are `false`.
+ */
+export function shellReadsAreNamed(command: unknown): boolean {
+  if (typeof command !== 'string') return false;
+  const text = command.trim();
+  if (!text || SHELL_META_RE.test(text) || UNRESOLVABLE_SHELL_RE.test(text)) return false;
+  const [word, ...args] = text.split(/\s+/);
+  if (NO_READ_WORDS.has(word as string)) return args.length === 0;
+  if (!READ_WORDS.has(word as string)) return false;
+  const paths = new Set(shellPathWords(text));
+  return args.every((a) => a.startsWith('-') || /^\d+$/.test(a) || paths.has(a));
+}
+
 export interface ReadTracker {
   /** Feed every streamed session update. */
   feed(update: unknown): void;
   /** The reads since the last call, and start a new turn. */
   take(): ReadReport & { turn: number };
+  /** Put a report the cell never received back, so the next one carries it. */
+  requeue(report: ReadReport): void;
   /** The turn the next `take()` reports. */
   turn(): number;
 }
@@ -113,8 +161,14 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
         }
         names.set(id, name);
       }
-      const tool = name ?? (id ? names.get(id) : undefined);
-      if (!tool || !u.rawInput) return;
+      const input = u.rawInput as Record<string, unknown> | null | undefined;
+      // An update that names no tool but carries a `command` is a shell call all the same.
+      const tool =
+        name ??
+        (id ? names.get(id) : undefined) ??
+        (input && typeof input === 'object' && 'command' in input ? 'Bash' : undefined);
+      if (!tool || !input) return;
+      if (DELEGATING_TOOLS.has(tool)) wide = true;
       let found: ReturnType<typeof readPathsOf> = [];
       try {
         found = readPathsOf(tool, u, work, [design], kindOf);
@@ -130,9 +184,18 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
         } else if (rels.size < MAX_FILES) rels.add(r.rel);
         else wide = true;
       }
-      const cmd = (u.rawInput as { command?: unknown }).command;
-      if (tool === 'Bash' && typeof cmd === 'string' && UNRESOLVABLE_SHELL_RE.test(cmd))
+      // A shell call is only as good as the tracker's reading of it. An empty `rawInput` is the call
+      // announcing itself before its arguments stream in: not a read yet.
+      const isShell = SHELL_TOOL_RE.test(tool) || (!PATH_TOOLS.has(tool) && 'command' in input);
+      if (isShell && Object.keys(input).length > 0 && !shellReadsAreNamed(input.command))
         wide = true;
+    },
+    requeue(report) {
+      for (const r of report.rels) {
+        if (rels.size < MAX_FILES) rels.add(r);
+        else wide = true;
+      }
+      if (report.wide) wide = true;
     },
     take() {
       const out = { rels: [...rels], wide, turn };

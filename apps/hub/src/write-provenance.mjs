@@ -18,12 +18,25 @@
 // as `browser-shell`. A hint is accepted only from the child's own token and only for the two channels a
 // child can speak for. A file with no record at all is "unknown", and unknown is untrusted.
 //
-// THE READ RECORDS. The sidecar reports which files the agent opened (per turn, with its agent token). The
-// record serves two ends: the audit ("what could have steered this write"), and the cross-canvas copy
-// hold at the proposals door (a write to canvas X in a turn that read canvas Y, while someone can read X
-// but not Y, needs the person's confirmation). It is a record of what the sidecar OBSERVED, not of
-// what the model saw: an agent whose shell reads files in a way the sidecar cannot name is reported
-// `wide`, and a session that reported nothing at all is treated the same way.
+// THE READ RECORDS. The sidecar reports which files the agent opened (with its agent token). The record
+// serves two ends: the audit ("what could have steered this write"), and the cross-canvas copy hold at
+// the proposals door (a write to canvas X by a session that has read canvas Y, while someone can read X
+// but not Y, needs the person's confirmation).
+//
+// WHAT THE HOLD GUARANTEES (B1, S2 attacker review). It is decided over the session's WHOLE read record,
+// kept by the cell, and it only ever grows:
+//   - the unit is the SESSION, not the turn: an agent carries what it read in its context window, so a
+//     write into X after reading Y ANYWHERE earlier in the session is held;
+//   - the report's turn number is the cell's own count (the request body cannot name it), and nothing
+//     decides on it; a report can only ADD reads, so a forged or empty report cannot narrow the record;
+//   - a read the sidecar cannot name (an unparsed shell shape, an argv-array command, a report too big
+//     to keep, rows lost to the retention bound) is recorded `wide`, and a session that reported
+//     nothing is treated the same: both count as "read every canvas".
+// WHAT IT DOES NOT GUARANTEE. It is evidence of what the sidecar OBSERVED, not of what the model saw:
+// content a person pastes, or a read the sidecar missed AND did not mark wide, is invisible; and a
+// proposal the agent posts straight to the cell in the middle of a turn is judged against the reads
+// reported so far (the sidecar reports at the end of a turn, before its own writeback) — the hold is
+// not a boundary against an agent that drives the cell's API itself, only against the unattended copy.
 //
 // STORAGE. One small SQLite file in the data dir. It is deliberately NOT in the backup set: losing it
 // turns every file into "unknown" and every session into "read everything", which only adds caution.
@@ -159,14 +172,20 @@ export function openWriteProvenance({
   );
   const putSession = db.prepare(
     `INSERT INTO read_sessions (sid, subject, turn, at_ms) VALUES (?, ?, ?, ?)
-     ON CONFLICT(sid) DO UPDATE SET turn = MAX(turn, excluded.turn), at_ms = excluded.at_ms`
+     ON CONFLICT(sid) DO UPDATE SET turn = excluded.turn, at_ms = excluded.at_ms`
   );
   const sessionOf = db.prepare('SELECT sid, subject, turn, at_ms FROM read_sessions WHERE sid = ?');
   const readsOf = db.prepare('SELECT turn, rel, at_ms FROM reads WHERE sid = ? ORDER BY turn, rel');
-  const readsOfTurn = db.prepare('SELECT rel FROM reads WHERE sid = ? AND turn = ?');
+  const readsOfSession = db.prepare('SELECT DISTINCT rel FROM reads WHERE sid = ?');
   const countReads = db.prepare('SELECT COUNT(*) AS n FROM reads');
+  const oldestReadSessions = db.prepare(
+    'SELECT DISTINCT sid FROM reads WHERE rowid IN (SELECT rowid FROM reads ORDER BY at_ms ASC LIMIT ?)'
+  );
   const pruneReads = db.prepare(
     'DELETE FROM reads WHERE rowid IN (SELECT rowid FROM reads ORDER BY at_ms ASC LIMIT ?)'
+  );
+  const putWideRead = db.prepare(
+    'INSERT OR REPLACE INTO reads (sid, turn, rel, at_ms) VALUES (?, 0, ?, ?)'
   );
 
   let writesSincePrune = 0;
@@ -208,30 +227,46 @@ export function openWriteProvenance({
     },
 
     /**
-     * What a session says it opened in `turn`. `wide` records a read the sidecar could not name
-     * (a shell glob over the design root); it counts as every canvas.
+     * What a session says it opened since its last report. `wide` records a read the sidecar could not
+     * name (a shell glob over the design root); it counts as every canvas.
+     *
+     * THE TURN IS THE CELL'S. A report's number is this session's own count of reports so far; the body
+     * of the request never names it (B1 a: the agent's shell can reach this door with its own token, so a
+     * client-supplied turn let one forged call freeze the record). Nothing decides on the number any
+     * more — the hold reads the whole session (`sessionReadsOf`) — it only orders the audit.
      */
-    noteReads({ sid, subject, turn, rels = [], wide = false }) {
+    noteReads({ sid, subject, rels = [], wide = false }) {
       if (typeof sid !== 'string' || !SID_RE.test(sid)) return { ok: false, reason: 'bad-session' };
       const who = clip(subject, 320);
-      const t = Number(turn);
-      if (!who || !Number.isSafeInteger(t) || t < 0 || t > 1_000_000)
-        return { ok: false, reason: 'bad-request' };
+      if (!who) return { ok: false, reason: 'bad-request' };
       const at = now();
+      // More names than one report may carry are NOT dropped quietly: what was cut is a read nobody
+      // will see, so the report is wide (fail closed).
+      const overflow = rels.length > MAX_READS_PER_REPORT;
+      const isWide = wide === true || overflow;
       let kept = 0;
+      let turn = 0;
       const tx = db.transaction(() => {
-        putSession.run(sid, who, t, at);
+        turn = (sessionOf.get(sid)?.turn ?? 0) + 1;
+        putSession.run(sid, who, turn, at);
         for (const rel of rels.slice(0, MAX_READS_PER_REPORT)) {
           if (!validProvenanceRel(rel)) continue;
-          putRead.run(sid, t, rel, at);
+          putRead.run(sid, turn, rel, at);
           kept += 1;
         }
-        if (wide === true) putRead.run(sid, t, WIDE_READ, at);
+        if (isWide) putRead.run(sid, turn, WIDE_READ, at);
         const n = countReads.get().n;
-        if (n > maxReads) pruneReads.run(n - maxReads + Math.ceil(maxReads / 10));
+        if (n > maxReads) {
+          // Pruning forgets reads; a session that loses any must not look like it read LESS, so each
+          // session the prune touches is marked wide before its old rows go (fail closed).
+          const cut = n - maxReads + Math.ceil(maxReads / 10);
+          const touched = oldestReadSessions.all(cut).map((r) => r.sid);
+          pruneReads.run(cut);
+          for (const s of touched) putWideRead.run(s, WIDE_READ, at);
+        }
       });
       tx();
-      return { ok: true, kept, wide: wide === true };
+      return { ok: true, kept, wide: isWide, turn };
     },
 
     /** Every read recorded for a session, for the audit: `[{ turn, rel, at }]`. */
@@ -241,13 +276,15 @@ export function openWriteProvenance({
     },
 
     /**
-     * What the session's LATEST turn read. `known: false` = the session never reported at all (treated as
-     * "read everything" by the hold); `wide` = a read the sidecar could not name.
+     * Everything the session has read since it started — the union over ALL its reports, not the latest
+     * (B1 b: an agent keeps what it read in its context window, so a later turn can write what an earlier
+     * one read). `known: false` = the session never reported at all (treated as "read everything" by the
+     * hold); `wide` = a read the sidecar could not name, in any report.
      */
-    turnReadsOf(sid) {
+    sessionReadsOf(sid) {
       const s = typeof sid === 'string' && SID_RE.test(sid) ? sessionOf.get(sid) : null;
       if (!s) return { known: false, turn: null, rels: new Set(), wide: true };
-      const rels = new Set(readsOfTurn.all(sid, s.turn).map((r) => r.rel));
+      const rels = new Set(readsOfSession.all(sid).map((r) => r.rel));
       const wide = rels.delete(WIDE_READ);
       return { known: true, turn: s.turn, rels, wide };
     },
@@ -267,8 +304,8 @@ export function openWriteProvenance({
 /**
  * THE HEURISTIC (documented, with its limits — DDR-253 § Residual risk).
  *
- * Writing to canvas X is held when some AUDIENCE can read X but not a canvas Y the session read in the
- * same turn: an audience is one live canvas-only session (a person granted a few canvases, V2-1.7). A
+ * Writing to canvas X is held when some AUDIENCE can read X but not a canvas Y the session read at any
+ * point since it started: an audience is one live canvas-only session (a person granted a few canvases, V2-1.7). A
  * project member reads the whole project, so a write that only members can read is never held.
  * `wide` or an unreported turn counts as having read every canvas outside the audience's grants.
  * Limits: it sees reads the sidecar OBSERVES (the agent's file tools and the paths it names in a shell
@@ -321,7 +358,7 @@ export function agentWriteHold({
   verifyConfirmNonce,
 }) {
   const lookup = audiences?.canvasOnlyAudiences?.() ?? { ok: false, audiences: [] };
-  const reads = provenance.turnReadsOf(agent.sid);
+  const reads = provenance.sessionReadsOf(agent.sid);
   const exposure = lookup.ok
     ? crossCopyExposure({ destinations, reads, audiences: lookup.audiences, allCanvases })
     : // Who can read these canvases is unknown: hold, naming nothing the person could judge.

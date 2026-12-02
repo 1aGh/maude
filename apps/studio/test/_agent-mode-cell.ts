@@ -66,7 +66,7 @@ export function fakeCell(init: FakeCellInit = {}) {
   const proposals: any[] = [];
   const puts: { rel: string; expect: string; bytes: Uint8Array }[] = [];
   const deletes: { rel: string; expect: string; confirm: string | undefined }[] = [];
-  const reads: { turn: number; rels: string[]; wide: boolean }[] = [];
+  const reads: { rels: string[]; wide: boolean }[] = [];
   let proposalReply: (env: any) => { status: number; body: unknown } = () => ({
     status: 200,
     body: { protocol: 1, status: 'accepted', revision: 4 },

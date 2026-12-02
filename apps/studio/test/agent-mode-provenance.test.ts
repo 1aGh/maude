@@ -333,6 +333,76 @@ describe('the read tracker', () => {
     expect(t.take().wide).toBe(true);
   });
 
+  // B1 (c): a shell command the tracker cannot confidently classify "may have read any canvas".
+  test('B1(c): a command sent as an argv array is WIDE, not skipped', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(call('1', 'Bash', { command: ['bash', '-lc', 'cat .design/ui/a.tsx'] }));
+    expect(t.take().wide).toBe(true);
+    // an ACP agent that names only the kind `execute`, with its argv
+    t.feed({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'k',
+      kind: 'execute',
+      rawInput: { command: ['cat', join(design(), 'ui/a.tsx')] },
+    });
+    expect(t.take().wide).toBe(true);
+    // a shell call that names no `command` at all
+    t.feed(call('2', 'Bash', { cmd: 'cat .design/ui/a.tsx' }));
+    expect(t.take().wide).toBe(true);
+  });
+
+  test('B1(c): quoting, variables, pipes and command words it does not know are WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    for (const command of [
+      "cat .design/ui/a''.tsx",
+      'cat .design/ui/"a".tsx',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell variable, not a template
+      'f=.design/ui/a.tsx; cat ${f}',
+      'cat .design/ui/a.tsx | head',
+      'cat .design/ui/a.tsx > /tmp/x',
+      'cd .design && cat ui/a.tsx',
+      'npm test',
+      'git show HEAD:.design/ui/a.tsx',
+      'head -n 5 notes',
+    ]) {
+      t.feed(call(`c-${command.length}`, 'Bash', { command }));
+      expect({ command, wide: t.take().wide }).toEqual({ command, wide: true });
+    }
+  });
+
+  test('B1(c): a plain read of named files is still resolved to those files, not WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(call('1', 'Bash', { command: 'cat .design/ui/a.tsx .design/ui/b.tsx' }));
+    t.feed(call('2', 'Bash', { command: 'head -n 5 .design/sub/deep/c.tsx' }));
+    t.feed(call('3', 'Bash', { command: 'pwd' }));
+    const r = t.take();
+    expect(r.rels.sort()).toEqual(['sub/deep/c.tsx', 'ui/a.tsx', 'ui/b.tsx']);
+    expect(r.wide).toBe(false);
+  });
+
+  test('B1(c): an empty placeholder rawInput (a tool call that has not streamed its arguments yet) is not a read', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(call('1', 'Bash', {}));
+    t.feed(call('1', 'Bash', { command: 'cat .design/ui/a.tsx' }));
+    expect(t.take()).toMatchObject({ rels: ['ui/a.tsx'], wide: false });
+  });
+
+  test('B1: reads a failed report did not deliver are kept for the next one', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(call('1', 'Read', { file_path: join(design(), 'ui/a.tsx') }));
+    const first = t.take();
+    t.requeue(first);
+    t.feed(call('2', 'Read', { file_path: join(design(), 'ui/b.tsx') }));
+    const second = t.take();
+    expect(second.rels.sort()).toEqual(['ui/a.tsx', 'ui/b.tsx']);
+    expect(second.wide).toBe(false);
+  });
+
   test('take() starts a new turn: reads do not carry over, the turn number rises', () => {
     seed();
     const t = createReadTracker({ work, design: design() });
@@ -477,7 +547,7 @@ describe('a session', () => {
       .filter((s) => s.path === '/api/agent/reads' || s.path.endsWith('/proposals'))
       .map((s) => s.path);
     expect(order).toEqual(['/api/agent/reads', '/api/projects/current/v1/proposals']);
-    expect(cell.reads).toEqual([{ turn: 1, rels: [], wide: false }]);
+    expect(cell.reads).toEqual([{ rels: [], wide: false }]);
     expect(cell.seen.every((s) => !('authorization' in s.headers))).toBe(true);
   });
 });

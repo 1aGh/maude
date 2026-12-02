@@ -3,7 +3,7 @@
 //   GET  /api/provenance    what the cell knows about who last wrote what, and through which channel
 //                           (write-provenance.mjs), plus who the session works for. Agent bearer only:
 //                           the answer names members, which no other reader of this door needs.
-//   POST /api/agent/reads   the sidecar reports what the agent opened in a turn: `{ turn, rels, wide }`.
+//   POST /api/agent/reads   the sidecar reports what the agent opened since its last report: `{ rels, wide }`.
 //                           Agent bearer only; the session and person come from the token, never the body.
 //
 // Both ride the agent route allow-list (agent-token.mjs AGENT_ROUTES) and the route table
@@ -11,6 +11,9 @@
 //
 // THE REPORT IS EVIDENCE, NOT A BOUNDARY. A sidecar that never reports leaves the session "unreported",
 // which the cross-canvas hold reads as having read everything (write-provenance.mjs crossCopyExposure).
+// The agent's shell can reach this door with its own token, so the body is untrusted: it is never
+// allowed to name the turn (the cell numbers its reports), and a report can only add reads to the
+// session's record, never remove or hide one.
 
 import { isChannel, MAX_READS_PER_REPORT } from './write-provenance.mjs';
 
@@ -61,13 +64,8 @@ export function handleAgentProvenanceRoutes({
     respondJson(413, { ok: false, reason: 'too-large' });
     return true;
   }
-  const r = provenance.noteReads({
-    sid,
-    subject: sub,
-    turn: body?.turn,
-    rels,
-    wide: body?.wide === true,
-  });
+  // `body.turn` is never read: the cell numbers its own reports (write-provenance.mjs noteReads).
+  const r = provenance.noteReads({ sid, subject: sub, rels, wide: body?.wide === true });
   if (!r.ok) {
     respondJson(400, { ok: false, reason: r.reason });
     return true;
@@ -76,7 +74,7 @@ export function handleAgentProvenanceRoutes({
     kind: 'agent-reads',
     sid,
     subject: sub,
-    detail: `turn ${Number(body.turn)} · ${r.kept} file(s)${r.wide ? ' · wide' : ''}`,
+    detail: `report ${r.turn} · ${r.kept} file(s)${r.wide ? ' · wide' : ''}`,
   });
   respondJson(200, { ok: true, kept: r.kept });
   return true;

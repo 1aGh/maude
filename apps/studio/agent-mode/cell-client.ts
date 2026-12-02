@@ -219,8 +219,11 @@ export function createCellClient(opts: CellClientOptions) {
         return null;
       }
     },
-    /** Report the design-root files the agent opened in `turn`. Never throws: the cell treats silence as "read everything". */
-    async reportReads(report: { turn: number; rels: string[]; wide: boolean }): Promise<boolean> {
+    /**
+     * Report the design-root files the agent opened since the last report. No turn number: the cell
+     * numbers its own reports (the agent's shell can reach this door too). Never throws.
+     */
+    async reportReads(report: { rels: string[]; wide: boolean }): Promise<boolean> {
       try {
         const res = await call('/api/agent/reads', {
           method: 'POST',
