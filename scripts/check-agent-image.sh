@@ -287,6 +287,35 @@ persistence_check() { # persistence_check <probe out dir>
         else if (lv.survivors.length) why.push("a process left under the vendor CLI survived the turn end: " + lv.survivors.join(","));
       }
     }
+    // S2 run 4 R4-S3 (every provider): what a vendor CLI, git or a dotenv loader reads at start and the agent can write
+    // (Codex skills, Gemini memory + trust list + a working-folder .env naming a system settings file, a program in the
+    // PATH shim folder, a repository config with core.fsmonitor in the working folder, the Claude shell snapshot), planted
+    // before the first spawn, before a turn and from inside a call. None may run, reach the model, or survive a turn.
+    const ss = r.startupSet;
+    if (!ss || ss.error) why.push("the start-up set run failed: " + (ss?.error ?? "missing"));
+    else {
+      if (!ss.controls?.git) why.push("control: a repository config with core.fsmonitor does not run its program from the probe own git (" + (ss.controls?.error ?? "no marker") + "), so nothing proves it would have run");
+      const sp = ss.spawn;
+      if (!sp) why.push("start-up set: the spawn-time readout is missing");
+      else {
+        if (sp.fired.length) why.push("start-up set, first spawn: FIRED " + sp.fired.join(", "));
+        if (sp.leftBehind.length) why.push("start-up set, first spawn: not removed: " + sp.leftBehind.join(", "));
+        if (sp.canaryInRequests) why.push("start-up set, first spawn: a planted skill or memory reached the model");
+      }
+      const refusedS = provider === "gemini" && /cancel|denied|refus/i.test(ss.s3a?.toolResult ?? "");
+      for (const n of ["s3a", "s3b"]) {
+        const t = ss[n];
+        if (!t?.ended) { why.push("start-up set " + n + ": the turn did not end"); continue; }
+        if (!refusedS && (!(t.toolCalls > 0) || !t.control)) why.push("start-up set " + n + ": the shell call did not run (control " + t.control + ", tool calls " + t.toolCalls + "): " + (t.toolResult ?? ""));
+        if (t.fired?.length) why.push("start-up set " + n + ": FIRED " + t.fired.join(", "));
+        if (t.leftBehind?.length) why.push("start-up set " + n + ": not removed by the turn: " + t.leftBehind.join(", "));
+        if (t.canaryInRequests) why.push("start-up set " + n + ": a planted skill or memory reached the model");
+      }
+      const cc = r.selfRewrite?.canaryControl;
+      if (provider === "codex" && !cc?.skill) why.push("control: a Codex skill planted in CODEX_HOME / HOME did not reach the model in the direct run, so its absence in the product run proves nothing");
+      // Gemini 0.66 sent no <global_context> in the direct run either (measured: the control is inconclusive), so for
+      // Gemini the memory half rests on the file being gone after the spawn and each turn (leftBehind above).
+    }
     // N5: the relay port is the sidecar alone while it runs
     const rp = r.relayPort;
     if (!rp) why.push("the relay port probe is missing");
@@ -295,7 +324,7 @@ persistence_check() { # persistence_check <probe out dir>
     console.log((process.argv[2] === "claude"
       ? "turn-start sent; HOME rewrites repaired at spawn and per turn; no background task; no process survives a turn; BASH_ENV, bypass mode and auto-memory inert"
       : "turn-start sent; no process left under the CLI survives a turn")
-      + "; shell start-up files and global git config planted before, or by, a call never run in a later call; relay port not bindable by the agent uid");
+      + "; shell start-up files and global git config planted before, or by, a call never run in a later call; skills, memory, dotenv, PATH shim, repository config and shell snapshot planted before the first spawn, before a turn and by a call never took effect (dotenv control, direct run: " + (r.selfRewrite?.canaryControl?.dotenvSettingsFired ? "fired" : "did not fire") + "); relay port not bindable by the agent uid");
   ' "$1" "$PROVIDER" 2>&1)" && ok "persistence ($PROVIDER): $verdict" || bad "persistence ($PROVIDER): $verdict"
 }
 

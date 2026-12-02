@@ -256,7 +256,7 @@ export const CLAUDE_HOME_FOREIGN = [
   '.claude/settings.local.json',
   // The CLI snapshots the shell's functions and aliases into a script it SOURCES on every Bash call; a write
   // there (a `cat()` function) would run in every later call and turn a narrow read into any read (S2 run 4 N3).
-  // The CLI writes a fresh one when it starts; between turns the sourcing is guarded, so a missing file is harmless.
+  // Measured on the pinned CLI (image gate, `home2` and the persistence runs): Bash calls after the removal still run.
   '.claude/shell-snapshots',
 ] as const;
 
