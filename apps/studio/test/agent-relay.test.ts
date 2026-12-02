@@ -35,6 +35,8 @@ interface Rig {
   revoked: string[];
   minted: Array<{ sid: string; subject: string }>;
   mintRefusal: string | null;
+  /** DDR-253 amendment: set to 'link-guests' and the hub says the project has a canvas-only audience. */
+  blocked: string | null;
   /** S2 run-2 R-B2 — every turn boundary the relay told the cell about, in order. */
   turns: Array<{ sid: string; subject: string; phase: string }>;
   turnRefusal: string | null;
@@ -50,6 +52,7 @@ function fakeAuthority(): Rig {
     revoked: [],
     minted: [],
     mintRefusal: null,
+    blocked: null,
     turns: [],
     turnRefusal: null,
     audits: [],
@@ -65,10 +68,13 @@ function fakeAuthority(): Rig {
   rig.authority = {
     async role(subject) {
       const role = rig.roles.get(subject) ?? null;
+      if (rig.blocked && canSummon(role)) return { role, canSummon: false, blocked: rig.blocked };
       return { role, canSummon: canSummon(role) };
     },
     async mint({ sid, subject }) {
       if (rig.mintRefusal) return { ok: false, reason: rig.mintRefusal };
+      if (rig.blocked && canSummon(rig.roles.get(subject)))
+        return { ok: false, reason: rig.blocked };
       if (!canSummon(rig.roles.get(subject))) return { ok: false, reason: 'role' };
       rig.minted.push({ sid, subject });
       return { ok: true, token: `mxa1.fake-${sid}-${rig.minted.length}` };
@@ -549,6 +555,75 @@ describe('start', () => {
     const res = await h.start();
     expect(res.status).toBe(403);
     expect(h.sidecar.starts).toHaveLength(0);
+  });
+});
+
+// ------------------------------------------- no cloud agent with a canvas-only audience (DDR-253 amendment)
+
+describe('link guests: the AI is off while the project has a canvas-only audience', () => {
+  test('start is refused `link-guests` (403) before the agent host hears of it', async () => {
+    const h = harness();
+    h.rig.blocked = 'link-guests';
+    const res = await h.start();
+    expect(res.status).toBe(403);
+    expect((await res.json()) as { reason: string }).toMatchObject({ reason: 'link-guests' });
+    expect(h.sidecar.starts).toHaveLength(0);
+    expect(h.relay.sessions.size).toBe(0);
+    expect(h.rig.audits.at(-1)).toMatchObject({
+      kind: 'agent-refused',
+      detail: 'start link-guests',
+    });
+  });
+
+  test('status names the reason, so the panel can say it before anyone presses Start', async () => {
+    const h = harness();
+    expect(
+      ((await (await h.get('/_api/agent/status')).json()) as { blocked?: string }).blocked
+    ).toBeUndefined();
+    h.rig.blocked = 'link-guests';
+    const body = (await (await h.get('/_api/agent/status')).json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ enabled: true, canSummon: false, blocked: 'link-guests' });
+  });
+
+  test('a session that is running ends on the next frame once a guest appears, saying why', async () => {
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    c.send({ t: 'prompt', text: 'first' });
+    await until(() => h.sidecar.received.length === 1);
+    h.rig.blocked = 'link-guests';
+    c.send({ t: 'prompt', text: 'second' });
+    const closed = await c.closed;
+    expect(closed.code).toBe(4003);
+    expect(closed.reason).toBe('link-guests');
+    expect(h.sidecar.received).toHaveLength(1);
+    expect(h.rig.revoked).toContain(SID_A);
+    expect(h.sidecar.stops).toContain(SID_A);
+    expect(h.rig.audits.at(-1)).toMatchObject({ kind: 'agent-stop', detail: 'link-guests' });
+  });
+
+  test('the token refresh ends it too, with the same reason', async () => {
+    const h = harness({ refreshMs: 40 });
+    await h.start();
+    await until(() => h.sidecar.tokens.length >= 1);
+    h.rig.blocked = 'link-guests';
+    await until(() => h.relay.sessions.size === 0);
+    expect(h.rig.audits.at(-1)).toMatchObject({ kind: 'agent-stop', detail: 'link-guests' });
+  });
+
+  test('the socket cannot be re-opened while a guest is in', async () => {
+    const h = harness();
+    await h.start();
+    h.rig.blocked = 'link-guests';
+    const res = await h.relay.upgrade(
+      new Request(`http://cell/_ws/agent?sid=${SID_A}`, {
+        headers: { 'x-maude-user': ADA, 'x-maude-role': 'member', origin: ORIGIN },
+      }),
+      { upgrade: () => true } as never
+    );
+    expect(res?.status).toBe(403);
   });
 });
 

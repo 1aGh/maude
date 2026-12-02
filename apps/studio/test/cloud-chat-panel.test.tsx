@@ -160,6 +160,17 @@ describe('the empty states', () => {
     expect(q('cloud-chat-start')).toBeNull();
   });
 
+  test('a project with link guests says why the AI is off, in plain words, and offers no Start', async () => {
+    const { q } = await mount({
+      status: { enabled: true, canSummon: false, blocked: 'link-guests', session: null },
+    });
+    expect(q('cloud-chat-empty-link-guests')?.textContent).toBe(
+      'The AI can’t run in this project while it’s shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app.'
+    );
+    expect(q('cloud-chat-empty-viewer')).toBeNull();
+    expect(q('cloud-chat-start')).toBeNull();
+  });
+
   test('a cell with the AI off shows a quiet note and nothing to press', async () => {
     const { q } = await mount({ status: { enabled: false, canSummon: false } });
     expect(q('cloud-chat-empty-off')?.textContent).toContain('not switched on');

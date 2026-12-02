@@ -1,0 +1,143 @@
+// No cloud agent in a project that has a canvas-only audience (DDR-253 amendment, 2026-12-02; owner
+// answer "Off with link guests"). The hub half: the control hop refuses to mint (so the relay never
+// starts one), the role op names the reason, and the gate ends a session that is already running the
+// moment a canvas-only session exists — every door, because the one resolver is the one that says no.
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+
+import { hubAccessRefusal } from '../src/access-gate.mjs';
+import { createAgentControl, createRoleLookup } from '../src/agent-control.mjs';
+import { openAgentRevocations } from '../src/agent-revocations.mjs';
+import { addToken, tokensDbPath } from '../src/tokens.mjs';
+import { createAudienceLookup } from '../src/write-provenance.mjs';
+
+const secret = 'hub-secret-for-link-guests';
+const project = 'proj-guests';
+const sid = 'ses-gggggggg';
+const person = 'ada@example.com';
+const guest = 'guest@example.com';
+
+const dirs = [];
+const closers = [];
+after(() => {
+  for (const c of closers) c();
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+function rig({ breakStore = false } = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-'));
+  dirs.push(dataDir);
+  const revocations = openAgentRevocations({ dataDir, now: () => Date.now() - 1000 });
+  const roles = createRoleLookup({ dataDir });
+  const garbage = join(dataDir, 'not-a-database.db');
+  if (breakStore) writeFileSync(garbage, 'this is not a database');
+  const audiences = createAudienceLookup({
+    dataDir,
+    tokensDbPath: breakStore ? () => garbage : tokensDbPath,
+  });
+  closers.push(
+    () => revocations.close(),
+    () => roles.close(),
+    () => audiences.close()
+  );
+  const control = createAgentControl({
+    secret,
+    project,
+    revocations,
+    roleFor: (s) => roles.roleFor(s),
+    audiences,
+  });
+  const signIn = (label, role, owner = person) =>
+    addToken(dataDir, { label, owner, role, expiresAt: Date.now() + 3_600_000 });
+  const admitGuest = (label = 'g', expiresAt = Date.now() + 3_600_000) =>
+    addToken(dataDir, {
+      label,
+      owner: guest,
+      expiresAt,
+      access: { v: 1, role: null, grants: [{ c: 'ui/Poster.tsx', r: 'viewer' }] },
+    });
+  return { dataDir, control, signIn, admitGuest, revocations };
+}
+
+const gate = (r, token) =>
+  hubAccessRefusal({
+    request: { method: 'GET', url: '/api/files', headers: { authorization: `Bearer ${token}` } },
+    capability: 'read',
+    scope: 'project',
+    verify: () => null,
+    agent: r.control.gate,
+    plan: null,
+  });
+
+test('mint: allowed with no canvas-only session, refused `link-guests` (403) with one', () => {
+  const r = rig();
+  r.signIn('m', 'member');
+  assert.equal(r.control.handle({ op: 'mint', sid, subject: person }).status, 200);
+  r.admitGuest();
+  const second = r.control.handle({ op: 'mint', sid: 'ses-hhhhhhhh', subject: person });
+  assert.deepEqual(second, { status: 403, body: { ok: false, reason: 'link-guests' } });
+});
+
+test('an expired canvas-only session is no audience; a project member session is not either', () => {
+  const r = rig();
+  r.signIn('m', 'member');
+  r.admitGuest('old', Date.now() - 1);
+  r.signIn('m2', 'viewer', 'bob@example.com');
+  assert.equal(r.control.handle({ op: 'mint', sid, subject: person }).status, 200);
+});
+
+test('role: the person can summon in principle, but the answer says why not while a guest is in', () => {
+  const r = rig();
+  r.signIn('m', 'member');
+  assert.equal(r.control.handle({ op: 'role', subject: person }).body.canSummon, true);
+  r.admitGuest();
+  const body = r.control.handle({ op: 'role', subject: person }).body;
+  assert.equal(body.canSummon, false);
+  assert.equal(body.blocked, 'link-guests');
+});
+
+test('a LIVE session ends on its next request when a guest appears, on every door, and stays dead', () => {
+  const r = rig();
+  r.signIn('m', 'member');
+  const { token } = r.control.handle({ op: 'mint', sid, subject: person }).body;
+  assert.equal(gate(r, token), null);
+  const g = r.admitGuest();
+  assert.ok(g);
+  const refused = gate(r, token);
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.reason, 'link-guests');
+  assert.equal(r.revocations.isRevoked(sid), true);
+  // the guest leaves: the dead session does not come back
+  addToken(r.dataDir, { label: 'g', owner: guest, expiresAt: Date.now() - 1 });
+  assert.equal(gate(r, token).body.reason, 'agent-revoked');
+  assert.equal(r.control.handle({ op: 'mint', sid, subject: person }).body.reason, 'revoked');
+});
+
+test('fail closed: a token store that cannot be read counts as an audience', () => {
+  const r = rig({ breakStore: true });
+  r.signIn('m', 'member');
+  assert.equal(r.control.handle({ op: 'mint', sid, subject: person }).body.reason, 'link-guests');
+});
+
+test('no lookup wired (a desktop-side hub, agents off) changes nothing', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-none-'));
+  dirs.push(dataDir);
+  const revocations = openAgentRevocations({ dataDir });
+  const roles = createRoleLookup({ dataDir });
+  closers.push(
+    () => revocations.close(),
+    () => roles.close()
+  );
+  const control = createAgentControl({
+    secret,
+    project,
+    revocations,
+    roleFor: (s) => roles.roleFor(s),
+  });
+  addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: Date.now() + 60_000 });
+  assert.equal(control.handle({ op: 'mint', sid, subject: person }).status, 200);
+});

@@ -7154,6 +7154,21 @@
     "v2": "stable"
   },
   {
+    "hook": "cloud-chat-empty-link-guests",
+    "kind": "testid",
+    "pattern": false,
+    "meaning": "Empty state while the project has a canvas-only audience (a link guest): the AI is off, why, and what to do.",
+    "producer": {
+      "file": "apps/studio/client/v2/ai/cloud-chat/CloudChatPanel.jsx",
+      "symbol": "CloudChatPanel"
+    },
+    "region": "other",
+    "consumers": [
+      "test:cloud-chat-panel"
+    ],
+    "v2": "stable"
+  },
+  {
     "hook": "cloud-chat-start-card",
     "kind": "testid",
     "pattern": false,

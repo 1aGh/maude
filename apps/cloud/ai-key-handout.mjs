@@ -51,6 +51,7 @@
 
 import { postAllowed } from './account-pages.mjs';
 import { normalizeEmail } from './accounts.mjs';
+import { hasCanvasAudience } from './agent-audience.mjs';
 import { agentsEnabledFor, openSession, startRefusal, trackRefusal } from './agent-usage.mjs';
 import { aiKeysAvailable, decryptKeyVersioned, keyVersionFor, PROVIDERS } from './ai-keys.mjs';
 import { audit } from './db.mjs';
@@ -330,6 +331,11 @@ export async function redeemTicket(env, ticket, { now = Date.now(), ctx = null }
       await auditRefusal(env, { accountId, projectId, provider, reason: 'no-access', now });
       return refuse('no-access');
     }
+    // DDR-253 amendment (2026-12-02): no AI in a project with a canvas-only audience. Before the key leaves.
+    if (await hasCanvasAudience(env, projectId, { now })) {
+      await auditRefusal(env, { accountId, projectId, provider, reason: 'link-guests', now });
+      return refuse('link-guests');
+    }
 
     const found = await decryptKeyVersioned(env, accountId, provider);
     if (!found) {
@@ -409,6 +415,10 @@ export async function keyStatus(
     if (!(await agentsEnabledFor(env, account))) return { status: 'disabled' };
     if (project !== undefined && !(await canEditProject(env, account, project, { now }))) {
       return { status: 'revoked' };
+    }
+    // A guest who appears while a session runs ends it at the gate's next re-check (DDR-253 amendment).
+    if (project !== undefined && (await hasCanvasAudience(env, project, { now }))) {
+      return { status: 'link-guests' };
     }
     const current = await keyVersionFor(env, account, provider);
     if (!current) return { status: 'removed' };
@@ -522,6 +532,8 @@ export async function handleSessionTicket(request, env, { account, now = Date.no
   if (!(await canEditProject(env, account.id, projectId, { now }))) {
     return refuse('no-access', 403);
   }
+  // DDR-253 amendment: a project with a canvas-only audience runs no AI. No ticket is minted.
+  if (await hasCanvasAudience(env, projectId, { now })) return refuse('link-guests', 409);
   if (!(await keyVersionFor(env, account.id, provider))) return refuse('no-key', 409);
   // Task 2.6: per-account switch, bad-key limiter (A-N1), hidden fair-use cap. After the access and
   // key checks, so none of it reveals anything to someone who is not a member with a key.
