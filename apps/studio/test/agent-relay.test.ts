@@ -14,8 +14,15 @@ const ORIGIN = 'https://cell.example.test';
 const CELL_ENV: NodeJS.ProcessEnv = { MAUDE_WORKSPACE_MODE: '1', HUB_PUBLIC_URL: ORIGIN };
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const ticketFor = (sid: string, provider = 'anthropic', x = Date.now() + 120_000) =>
-  `mat_${b64({ j: 't1', a: 'acct', p: 'proj', r: provider, s: sid, x })}.${'A'.repeat(43)}`;
+// `e` is the account e-mail the control plane signs into the ticket (B-1); the default is the harness's
+// signed-in person, so a test that does not care about the binding still starts.
+const ticketFor = (
+  sid: string,
+  provider = 'anthropic',
+  x = Date.now() + 120_000,
+  e: string | null = 'ada@example.com'
+) =>
+  `mat_${b64({ j: 't1', a: 'acct', ...(e === null ? {} : { e }), p: 'proj', r: provider, s: sid, x })}.${'A'.repeat(43)}`;
 
 const ADA = 'ada@example.com';
 const BOB = 'bob@example.com';
@@ -249,7 +256,11 @@ function harness(
       }),
     get: (path, who = ADA_MEMBER) => fetch(`${http}${path}`, { headers: headersFor(who, null) }),
     start: (who = ADA_MEMBER, sid = SID_A, provider = 'anthropic') =>
-      h.post('/_api/agent/start', { ticket: ticketFor(sid, provider), provider }, who),
+      h.post(
+        '/_api/agent/start',
+        { ticket: ticketFor(sid, provider, undefined, who.user), provider },
+        who
+      ),
     async connect(sid, who = ADA_MEMBER, origin) {
       const frames: string[] = [];
       const socket = new WebSocket(`${ws}/_ws/agent?sid=${sid}`, {
@@ -419,6 +430,37 @@ describe('start', () => {
     expect(status.session).toMatchObject({ sessionId: SID_A, provider: 'anthropic' });
     // …and only theirs
     expect((await (await h.get('/_api/agent/status', BOB_MEMBER)).json()).session).toBeNull();
+  });
+
+  test('B-1: a ticket minted for another person is refused, whoever hands it over', async () => {
+    const h = harness();
+    // Ada is signed in; the ticket is Bob's (e.g. a link Bob sent her). Same fixed shape as every refusal.
+    const res = await h.post('/_api/agent/start', {
+      ticket: ticketFor(SID_A, 'anthropic', Date.now() + 120_000, BOB),
+      provider: 'anthropic',
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ ok: false, reason: 'ticket-account' });
+    // nothing was minted, started, registered or audited as a start
+    expect(h.rig.minted).toEqual([]);
+    expect(h.sidecar.starts).toEqual([]);
+    expect(h.rig.audits.map((a) => a.kind)).not.toContain('agent-start');
+    expect(
+      ((await (await h.get('/_api/agent/status')).json()) as { session: unknown }).session
+    ).toBeNull();
+    // a ticket that names nobody is not a ticket for her either (fail closed)
+    const none = await h.post('/_api/agent/start', {
+      ticket: ticketFor(SID_A, 'anthropic', Date.now() + 120_000, null),
+      provider: 'anthropic',
+    });
+    expect(none.status).toBe(403);
+    expect((await none.json()).reason).toBe('ticket-account');
+    // …while the right person (any letter case) still starts
+    const ok = await h.post('/_api/agent/start', {
+      ticket: ticketFor(SID_A, 'anthropic', Date.now() + 120_000, 'Ada@Example.com'),
+      provider: 'anthropic',
+    });
+    expect(ok.status).toBe(200);
   });
 
   test('the ticket and the provider must agree, and the ticket must look like one and be live', async () => {
@@ -1050,6 +1092,8 @@ describe('pieces', () => {
       sid: SID_A,
       provider: 'openai',
     });
+    expect(decodeTicket(ticketFor(SID_A), now)?.email).toBe('ada@example.com');
+    expect(decodeTicket(ticketFor(SID_A, 'openai', now + 1000, null), now)?.email).toBeNull();
     expect(decodeTicket(undefined, now)).toBeNull();
     expect(decodeTicket('mat_x.y', now)).toBeNull();
     expect(

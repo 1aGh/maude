@@ -3,6 +3,7 @@
 // two rules the panel must never break: a deletion goes out only after confirmDelete (the Delete click), and
 // nothing but the composer sends a prompt (D-N3).
 import { describe, expect, test } from 'bun:test';
+import { viewOf } from '../client/v2/ai/cloud-chat/cloud-chat-model.js';
 import { createCloudChatStore } from '../client/v2/ai/cloud-chat/cloud-chat-store.js';
 
 const TICKET = `mat_${'a'.repeat(40)}.${'b'.repeat(43)}`;
@@ -155,12 +156,46 @@ function setup(
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe('boot and the Start hand-off', () => {
-  test('the fragment is cleared from the address bar BEFORE any request, then redeemed once', async () => {
+  test('B-1: a ticket in the fragment starts NOTHING by itself: it is cleared, held, and shown as a Start card', async () => {
     const t = setup({ hash: `#agent-ticket=${TICKET}&agent-provider=anthropic` });
     await t.store.boot();
     expect(t.events[0]).toBe('replaceState');
     expect(t.replaced).toEqual(['/c/board?x=1']); // nothing of the ticket is left
     expect(t.location.hash).toBe('');
+    // no request carries the ticket, no socket, no session until a person clicks
+    expect(t.calls.some((c) => c.path === '/_api/agent/start')).toBe(false);
+    expect(FakeSocket.all).toHaveLength(0);
+    const st = t.store.getState();
+    expect(st.handoff).toEqual({ provider: 'anthropic' });
+    expect(st.conn).toBe('none');
+    expect(viewOf(st)).toBe('start');
+    expect(JSON.stringify(st)).not.toContain(TICKET); // the credential is not in observable state
+    expect(st.landed).toBe(true); // the shell still opens the panel, on the card
+  });
+
+  test('B-1: the one click redeems the held ticket once; Not now drops it', async () => {
+    const t = setup({ hash: `#agent-ticket=${TICKET}&agent-provider=anthropic` });
+    await t.store.boot();
+    await t.store.startHandoff();
+    expect(t.store.getState().handoff).toBeNull();
+    expect(t.calls.filter((c) => c.path === '/_api/agent/start')).toHaveLength(1);
+    expect(await t.store.startHandoff()).toBe(false); // spent: a second click sends nothing
+    expect(t.calls.filter((c) => c.path === '/_api/agent/start')).toHaveLength(1);
+
+    const d = setup({ hash: `#agent-ticket=${TICKET}&agent-provider=anthropic` });
+    await d.store.boot();
+    d.store.dismissHandoff();
+    expect(d.store.getState().handoff).toBeNull();
+    expect(await d.store.startHandoff()).toBe(false);
+    expect(d.calls.some((c) => c.path === '/_api/agent/start')).toBe(false);
+  });
+
+  test('the fragment is cleared from the address bar BEFORE any request, then redeemed once on the click', async () => {
+    const t = setup({ hash: `#agent-ticket=${TICKET}&agent-provider=anthropic` });
+    await t.store.boot();
+    await t.store.startHandoff();
+    expect(t.events[0]).toBe('replaceState');
+    expect(t.replaced).toEqual(['/c/board?x=1']);
     const start = t.calls.find((c) => c.path === '/_api/agent/start');
     expect(start?.body).toEqual({ ticket: TICKET, provider: 'anthropic' });
     expect(start?.method).toBe('POST');
@@ -181,6 +216,7 @@ describe('boot and the Start hand-off', () => {
   test('the ticket never rides a query string or any URL the page requests', async () => {
     const t = setup({ hash: `#agent-ticket=${TICKET}&agent-provider=anthropic` });
     await t.store.boot();
+    await t.store.startHandoff();
     for (const c of t.calls) expect(c.path).not.toContain(TICKET);
     for (const s of FakeSocket.all) expect(s.url).not.toContain(TICKET);
     expect(t.replaced.join()).not.toContain('agent-ticket');
@@ -220,6 +256,7 @@ describe('boot and the Start hand-off', () => {
       },
     });
     await t.store.boot();
+    await t.store.startHandoff();
     expect(FakeSocket.all).toHaveLength(0);
     expect(t.store.getState().conn).toBe('none');
     expect(t.store.getState().startNote).toContain('AI keys');
@@ -236,6 +273,7 @@ describe('boot and the Start hand-off', () => {
       },
     });
     await t.store.boot();
+    await t.store.startHandoff();
     expect(FakeSocket.all[0].url).toContain('sid=ses_existing_1234');
   });
 
@@ -269,6 +307,7 @@ describe('boot and the Start hand-off', () => {
 async function live(over: Parameters<typeof setup>[0] = {}) {
   const t = setup({ hash: `#agent-ticket=${TICKET}`, ...over });
   await t.store.boot();
+  await t.store.startHandoff(); // the one click on the Start card
   const sock = FakeSocket.all[0];
   sock.open();
   return { ...t, sock };

@@ -147,6 +147,8 @@ export const INITIAL_CHAT = Object.freeze({
   failed: 0,
   /** The page was opened by the control plane's hand-off (a Start came back): the shell opens the panel for it. */
   landed: false,
+  /** `{ provider }` while a hand-off ticket from the URL waits for the person's click (B-1: never auto-start); else null. */
+  handoff: null,
   /** Prompts remembered for a reload, not yet placed among replayed updates: [{ afterSeq, text }]. */
   pendingPrompts: [],
   nextId: 1,

@@ -256,12 +256,15 @@ function HeldCard({ held, onConfirm, onKeep }) {
 
 // ───────────────────────────────────────────────────────────────── the faces
 
-function StartCard({ state, links, onStart }) {
+function StartCard({ state, links, onStart, onDismissHandoff }) {
   const provider = state.provider;
   const name = PROVIDER_LABEL[provider] ?? 'AI';
+  const handoff = state.handoff;
   return (
     <div className="cc-card" data-testid="cloud-chat-start-card">
-      <p className="cc-title">Ask the AI to work on this project</p>
+      <p className="cc-title">
+        {handoff ? `Start the AI on your ${name} key?` : 'Ask the AI to work on this project'}
+      </p>
       <p className="cc-p">
         It works on a copy of the project, and what it changes comes back as one edit in Version
         history that you can undo.
@@ -293,6 +296,17 @@ function StartCard({ state, links, onStart }) {
       >
         {state.conn === 'starting' ? 'Starting…' : 'Start the AI'}
       </button>
+      {handoff ? (
+        <button
+          type="button"
+          className="btn"
+          data-testid="cloud-chat-start-cancel"
+          disabled={state.conn === 'starting'}
+          onClick={onDismissHandoff}
+        >
+          Not now
+        </button>
+      ) : null}
       <p className="cc-fine" data-testid="cloud-chat-screenshots-note">
         {NOTES.screenshots}
       </p>
@@ -516,7 +530,10 @@ export function CloudChatPanel({
       <StartCard
         state={state}
         links={links}
-        onStart={() => cloudChat.beginHandoff(state.provider)}
+        onStart={() =>
+          state.handoff ? cloudChat.startHandoff() : cloudChat.beginHandoff(state.provider)
+        }
+        onDismissHandoff={() => cloudChat.dismissHandoff()}
       />
     );
   } else {

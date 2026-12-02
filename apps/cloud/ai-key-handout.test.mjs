@@ -556,6 +556,26 @@ describe('POST /agent/session', () => {
     assert.equal((await redeemTicket(env, out.ticket, { now: NOW + 2000 })).reason, 'used');
   });
 
+  test('B-1: the signed ticket names the account e-mail, so the cell can bind it to the person signed in', async () => {
+    const claimsOf = (t) =>
+      JSON.parse(Buffer.from(t.slice(4, t.indexOf('.')), 'base64url').toString());
+    const out = await (await start()).json();
+    assert.equal(claimsOf(out.ticket).e, eva.email.trim().toLowerCase());
+    // the e-mail is part of the SIGNED payload: swapping it breaks the signature
+    const [payload, sig] = out.ticket.slice(4).split('.');
+    const forged = Buffer.from(
+      JSON.stringify({ ...claimsOf(out.ticket), e: 'mallory@example.com' })
+    ).toString('base64url');
+    assert.notEqual(forged, payload);
+    const swapped = await redeemTicket(env, `mat_${forged}.${sig}`, { now: NOW + 1000 });
+    assert.equal(swapped.ok, false);
+    assert.equal(swapped.reason, 'bad-signature');
+    // an account with no usable address cannot get a ticket the cell could bind
+    const noMail = await start({ who: { ...eva, email: '' } });
+    assert.equal(noMail.status, 503);
+    assert.equal((await noMail.json()).ticket, undefined);
+  });
+
   test('A-S5: nothing but a top-level same-origin navigation can start a session', async () => {
     const refused = [
       // a canvas on ANY tenant's origin: same-site, never same-origin
