@@ -323,7 +323,12 @@ test('a session minted earlier is refused and revoked when the token store becom
     roleFor: (s) => roles.roleFor(s),
     audiences,
   });
-  addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: Date.now() + 3_600_000 });
+  addToken(dataDir, {
+    label: 'm',
+    owner: person,
+    role: 'member',
+    expiresAt: Date.now() + 3_600_000,
+  });
   const { token } = control.handle({ op: 'mint', sid, subject: person }).body;
   const r = { control, revocations };
   assert.equal(gate(r, token), null);
