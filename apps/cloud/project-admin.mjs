@@ -364,6 +364,8 @@ export const AUDIT_COPY = {
   'operator.projects.viewed': 'Maude looked at the platform-wide project list',
   'operator.accounts.viewed': 'Maude looked at the platform-wide account list',
   'operator.events.viewed': 'Maude looked at platform-wide usage figures',
+  'operator.agents.viewed': 'Maude looked at platform-wide AI agent usage',
+  'operator.agents.switched': 'Maude turned the AI agent on or off for an account',
   'operator.project.viewed': 'Maude opened this project’s record',
   'operator.reconcile.nudged': 'Maude asked the platform to re-check this project',
   // What an operator can DO to a project or its owner's account (D1 v21,
@@ -413,6 +415,7 @@ export const FLEET_WIDE_READS = Object.freeze([
   'operator.projects.viewed',
   'operator.accounts.viewed',
   'operator.events.viewed',
+  'operator.agents.viewed',
 ]);
 
 /**
