@@ -92,6 +92,58 @@ describe('Codex: skills and the rest of what it loads at start (R4-S3a)', () => 
   });
 });
 
+// S2 run 6 D6-2 / D6-4: what Maude writes is created with `wx` under an unguessable temp name and renamed over the
+// target, so no link planted in a name Maude is about to use is ever written through.
+describe('Maude’s own writes in the agent’s folders (D6-2, D6-4)', () => {
+  test('Codex’s config.toml is not written through a link planted at the old temp name', () => {
+    const victim = join(root, 'victim.txt');
+    writeFileSync(victim, 'untouched\n');
+    const real = Date.now;
+    Date.now = () => 1_700_000_000_000;
+    try {
+      symlinkSync(victim, join(codexHome, `.config.toml.${process.pid}.1700000000000.tmp`));
+      repair('codex', 'spawn');
+    } finally {
+      Date.now = real;
+    }
+    expect(readFileSync(victim, 'utf8')).toBe('untouched\n');
+    expect(readFileSync(join(codexHome, 'config.toml'), 'utf8')).toContain('Written by Maude');
+  });
+
+  test('Claude’s settings.json is Maude’s file whatever stood there; a link, a folder, its target and no temp file are left over', () => {
+    const victim = join(root, 'victim.txt');
+    writeFileSync(victim, 'untouched\n');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    for (const plantIt of [
+      () => symlinkSync(victim, join(home, '.claude/settings.json')),
+      () => mkdirSync(join(home, '.claude/settings.json/inner'), { recursive: true }),
+    ]) {
+      rmSync(join(home, '.claude/settings.json'), { recursive: true, force: true });
+      plantIt();
+      repair('claude', 'turn');
+      const st = lstatSync(join(home, '.claude/settings.json'));
+      expect(st.isFile() && !st.isSymbolicLink()).toBe(true);
+      expect(st.mode & 0o777).toBe(0o600);
+      expect(readFileSync(join(home, '.claude/settings.json'), 'utf8')).toContain('"env"');
+      expect(readFileSync(victim, 'utf8')).toBe('untouched\n');
+      expect(readdirSync(join(home, '.claude')).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+    }
+  });
+
+  test('the PATH shim is a fresh file; a link planted in the folder never receives it', () => {
+    const victim = join(root, 'victim.txt');
+    writeFileSync(victim, 'untouched\n');
+    const real = join(root, 'real-maude');
+    writeFileSync(real, '#!/bin/sh\n', { mode: 0o755 });
+    rebuildMaudeShim(layout, real);
+    rmSync(join(layout.bin, 'maude'));
+    symlinkSync(victim, join(layout.bin, 'maude'));
+    rebuildMaudeShim(layout, real); // empties the folder first
+    expect(readFileSync(victim, 'utf8')).toBe('untouched\n');
+    expect(lstatSync(join(layout.bin, 'maude')).isSymbolicLink()).toBe(false);
+  });
+});
+
 describe('Gemini: memory, trust list and dotenv (R4-S3b, R4-S3c)', () => {
   const geminiHome = () => join(home, '.config/maude/agents/gemini-home');
 

@@ -27,6 +27,7 @@
 // Nothing here is a secret: the placeholder is a constant and the hosts are internal names. The
 // real credentials never exist in this container.
 
+import { randomBytes } from 'node:crypto';
 import {
   accessSync,
   chmodSync,
@@ -487,23 +488,41 @@ function ensureRealDir(anchor: string, rel: string): string {
   let cur = anchor;
   for (const part of rel.split('/').filter(Boolean)) {
     cur = join(cur, part);
-    const kind = kindOf(cur);
-    if (kind === 'dir') continue;
-    if (kind === 'other') rmSync(cur, { recursive: true, force: true });
-    mkdirSync(cur, { recursive: true, mode: 0o700 });
+    // Made with a plain `mkdir` (never `-p`): it refuses anything already there, a link the agent planted between the
+    // check and the call included, and is looked at again once it is made (S2 run 6 D6-2). A few tries, then it fails
+    // closed: the caller does not write into a folder it could not make.
+    for (let attempt = 0; kindOf(cur) !== 'dir'; attempt++) {
+      if (attempt >= 4) throw new Error(`could not make ${cur} a plain folder`);
+      if (kindOf(cur) === 'other') rmSync(cur, { recursive: true, force: true });
+      try {
+        mkdirSync(cur, { mode: 0o700 });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      }
+    }
   }
   return cur;
 }
 
-/** Write `text` to `file` in place, after removing a link or a folder that stood in its place (never writing through one). */
-function writeFileNoFollow(file: string, text: string): void {
+/**
+ * Write `text` as `file`: to a fresh temp beside it (`wx`: never an existing file or link, an unguessable name), then
+ * `rename` over the target, which replaces a link or a file at the target itself and never writes through it (S2 run 6
+ * D6-2 / D6-4). A folder at the target is removed first. The temp is removed when the write fails.
+ */
+export function writeFileAtomic(file: string, text: string, mode = 0o600): void {
   try {
-    const st = lstatSync(file);
-    if (!st.isFile()) rmSync(file, { recursive: true, force: true });
+    if (lstatSync(file).isDirectory()) rmSync(file, { recursive: true, force: true });
   } catch {
     /* missing: written fresh */
   }
-  writeFileSync(file, text, { mode: 0o600 });
+  const tmp = join(dirname(file), `.${basename(file)}.${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    writeFileSync(tmp, text, { flag: 'wx', mode });
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 /**
@@ -698,9 +717,7 @@ export function resetCodexHomeStartup(
     }
   } else removeCodexArg0(codexHome);
   try {
-    const tmp = join(codexHome, `.config.toml.${process.pid}.${Date.now()}.tmp`);
-    writeFileSync(tmp, MAUDE_CODEX_CONFIG_TOML, { mode: 0o600 });
-    renameSync(tmp, join(codexHome, 'config.toml'));
+    writeFileAtomic(join(codexHome, 'config.toml'), MAUDE_CODEX_CONFIG_TOML);
   } catch {
     /* the managed layers outrank this file; the next spawn writes it again */
   }
@@ -809,7 +826,7 @@ export function resetClaudeUserConfig(
     join(dir, 'projects'),
     projects.map((p) => `${p}/memory`)
   );
-  writeFileNoFollow(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`);
+  writeFileAtomic(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`);
 }
 
 /**
@@ -964,6 +981,6 @@ exec ${shQuote(realMaude)} "$@"
 export function installMaudeShim(layout: SessionLayout, realMaude: string | null): string | null {
   if (!realMaude) return null;
   const file = join(layout.bin, 'maude');
-  writeFileSync(file, maudeShimScript(realMaude), { mode: 0o755 });
+  writeFileAtomic(file, maudeShimScript(realMaude), 0o755);
   return layout.bin;
 }

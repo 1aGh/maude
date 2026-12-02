@@ -44,6 +44,7 @@
 // Fail closed: anything unexpected (the folder is a symlink, not ours, not a folder; auth.json is a
 // folder) throws, and the chat does not start.
 
+import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -240,8 +241,15 @@ export function ensureMaudeCodexHome(
   for (const name of CODEX_HOME_FOREIGN) rmSync(join(home, name), { recursive: true, force: true });
 
   const cfg = join(home, 'config.toml');
-  const tmp = join(home, `.config.toml.${process.pid}.${Date.now()}.tmp`);
-  writeFileSync(tmp, MAUDE_CODEX_CONFIG_TOML, { mode: 0o600 });
-  renameSync(tmp, cfg);
+  // `wx` under an unguessable name, then rename over the target: a link the agent planted where the next write
+  // would go is never written through (S2 run 6 D6-4).
+  const tmp = join(home, `.config.toml.${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    writeFileSync(tmp, MAUDE_CODEX_CONFIG_TOML, { flag: 'wx', mode: 0o600 });
+    renameSync(tmp, cfg);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
   return home;
 }

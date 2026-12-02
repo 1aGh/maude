@@ -79,7 +79,7 @@ export interface AgentSessionDeps {
    * A `true` answer means the running adapter cannot be trusted (Codex's helper folder was not what Codex made,
    * S2 run 6 R6-S3): it is replaced by a new one before the next prompt.
    */
-  repairConfig?: (when: 'spawn' | 'turn') => boolean | void;
+  repairConfig?: (when: 'spawn' | 'turn') => boolean | undefined;
   now?: () => number;
   /**
    * How long the sidecar waits, after its read report landed, for the relay's `reads-ack` before it writes
