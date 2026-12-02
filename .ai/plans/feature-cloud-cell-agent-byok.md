@@ -429,7 +429,7 @@ Execute in order. Each task is a self-contained slice.
 | Run 5 D5-1 / R5-S2 (**blocker**): a kept tool process (Codex unified exec, Gemini pty) that execs into an image program counts as the engine and survives the sweep; R5-S3 a survivor rewrites skills/shim after the repair | fixing |
 | Run 5 D5-2: the reset follows symlinked parent folders; N3 working-folder and ancestor `CLAUDE.md`/`GEMINI.md` | fixing |
 | Run 5 D5-3, D5-4, D5-5: an unparsable claim counts as no audience; design-library grants are not an audience; two fail-closed paths untested | fixing |
-| Run 5 R5-S1: the audience is judged at write time, not at share time (unshare → AI copies → reshare; a link made mid-turn is invisible to the cell until the guest signs in) | owner call |
+| Run 5 R5-S1: the audience is judged at write time, not at share time (unshare → AI copies → reshare; a link made mid-turn is invisible to the cell until the guest signs in) | **named residual by owner decision** ("Accepted risk, named", DDR-253 amendment): owed before canvas sharing ships — share-time check + link-created notice; panel text reworded now |
 | Criterion "byte-identical to v2.3.0": guards, REFUSED entries, `check-cloud-binary.sh`, `infra/cell/*` unchanged; the cell binary differs by the relay, by design | wording change needs the owner |
 
 ## Validation

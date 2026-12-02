@@ -188,6 +188,12 @@ The question for each provider: may a customer's own API key drive an agent on a
 
 **What the person reads.** "The AI can't run in this project while it's shared by link with people outside it. Remove the link access to use it, or use the AI in the desktop app."
 
+**Named residual: the audience is judged while the AI writes, not when the owner shares later (S2 run 5 R5-S1; owner, Michal, 2026-12-02, answer "Accepted risk, named").** The gate asks who can see the project *now*. Two paths go around it:
+- *Unshare, AI works, reshare.* A guest plants a comment on canvas X; the owner removes the link (as the panel advises), asks the AI to work on X, the AI follows the comment and copies text from an internal canvas into X; the owner shares X again and the guest reads it. Nothing checks at share time what the AI wrote earlier.
+- *A link created mid-turn.* Until the guest first signs in the cell has no row for them. The control plane's key-status answer ends the session only at the egress gate's next re-check, and only before a provider request; the turn-end writeback and the re-send of a held proposal make no provider request, so they can still land. (This corrects the "smallest sound option" bullet above: the egress re-check does not stop a write that needs no provider call.)
+
+Accepted for now because the gate is latent (cells store no canvas grants until `ROLES_V2_ADVERTISED` flips) and the first path needs the owner to reshare after an AI session. **Owed before canvas sharing ships:** a share-time check (when a link, invite or grant is created for a canvas an agent wrote after reading what the new audience cannot see, warn before the link goes live) and a link-created notice from the control plane to the cell so pending guests count. The panel's remedy text stops implying "turn the link off, use the AI, turn it on again".
+
 **Not changed.** Desktop AI; the hold; `CLOUD_ELIMINATED`; the egress allow-list.
 
 **Revisit when** each canvas has its own origin (the C4 named gap, contract `168-hardening.md`: a distinct origin per canvas would let the sidecar's writes to one canvas be unreadable from another's frame by construction). Then an audience the AI cannot reach could be allowed again, with the hold as the second line.
