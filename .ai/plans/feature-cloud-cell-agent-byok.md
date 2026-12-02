@@ -394,6 +394,24 @@ Execute in order. Each task is a self-contained slice.
 
 - **Do**: Run `/flow:validate --security` over Parts 1–2 (and 3 when shipped). Re-run threat cases (a)–(h) against the code, plus the egress red/green test and the env-dump test on a deployed sidecar in the throwaway Cloudflare app. A What's New entry via `whats-new-entry` lands only at GA. **GA gate:** a legal reading of the OpenAI and Google terms for a third party holding the customer's key (DDR-253 § Terms); until then Codex and Gemini stay behind the flag for invited accounts.
 - **Validate**: 0 open blockers. `scripts/check-cloud-binary.sh`, `scripts/check-containment.sh` and `scripts/check-agent-image.sh` are all green.
+- **Run 1 (2026-12-02).** Reports (gitignored, in the graph): `.ai/logs/security-reviews/2026-12-02-s2-cloud-cell-agent-{defender,attacker}.md`. The egress gate held against every smuggling, parser-differential and cross-project attempt; S1 chains C1 and C4 are broken, C3 mostly. Findings and where they land:
+
+| Finding | Status |
+| --- | --- |
+| Defender B-1 = attacker B2: a ticket is not bound to the person using it; a link starts a session with no click (another member's key, Gemini log feed, chain X2) | fixing: ticket account vs signed-in person at the relay, one-click start |
+| Defender B-2 + attacker S1: the agent can rewrite its own runtime config (hooks, MCP, Codex `notify`, Gemini system settings in the writable home, `~/.claude` merged at boot); background processes outlive a turn (chain X3) | fixing: root-owned config per provider, process-group kill at turn end |
+| Attacker B1: the cross-canvas copy hold trusts the agent's own read reports (forged `turn`, latest-turn only, unseen argv/quoted reads; chain X1) | fixing: server-side turn, session-wide reads, fail-closed read detection |
+| Defender S-1: kill switch and key removal reach only the provider leg | fixing (every leg rechecks `keyStatus`) |
+| Defender S-2, S-3: Workers invocation logs carry secret headers; `workers_dev = true` on maude-agent | fixing |
+| Attacker S3 (part): an empty prompt resets the idle clock | fixing |
+| Defender S-4 = attacker S2: `dir.delete`, bulk moves, `history.restore` need no confirm nonce (recoverable via history) | owed: nonce or a named residual in DDR-253 |
+| Defender S-5: images deploy by tag, actions by tag, agent dirs outside Dependabot | owed with the `maude-deploy` lane (digest) |
+| Defender S-6: runbook stale and unwalked | updated (switches); walk on a throwaway app owed |
+| Attacker S3 (rest): `max_instances = 2` per provider, no per-account session cap | owner decision (capacity) |
+| Attacker S4: provenance records only the last writer, so a teammate's `AGENTS.md` re-uploaded by the owner's Mac counts as the owner's | owed |
+| Attacker S5: the cross-canvas confirm names canvases, not content | owed |
+| Attacker S6: relay per-person state in one process; 256 leaked session ids make the hub answer `busy` | owed |
+| Criterion "byte-identical to v2.3.0": guards, REFUSED entries, `check-cloud-binary.sh`, `infra/cell/*` unchanged; the cell binary differs by the relay, by design | wording change needs the owner |
 
 ## Validation
 
