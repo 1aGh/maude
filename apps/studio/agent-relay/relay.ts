@@ -194,7 +194,7 @@ export function cellOriginOk(req: Request, env: NodeJS.ProcessEnv = process.env)
 export function decodeTicket(
   ticket: unknown,
   now: number
-): { sid: string; provider: string; exp: number } | null {
+): { sid: string; provider: string; exp: number; email: string | null } | null {
   if (typeof ticket !== 'string') return null;
   const m = TICKET_RE.exec(ticket);
   if (!m) return null;
@@ -210,7 +210,13 @@ export function decodeTicket(
   if (typeof sid !== 'string' || !SID_RE.test(sid)) return null;
   if (typeof provider !== 'string' || !PROVIDER_RE.test(provider)) return null;
   if (!Number.isFinite(exp) || exp <= now) return null;
-  return { sid, provider, exp };
+  // The account e-mail the control plane signed into the ticket (`e`), lower-cased, or null when absent.
+  // The cell cannot verify the signature (`apps/agent` does, and redeems exactly this payload), so a
+  // forged `e` buys nothing: the ticket then fails there.
+  const e = claims?.e;
+  const email =
+    typeof e === 'string' && e.length > 0 && e.length <= 320 ? e.trim().toLowerCase() : null;
+  return { sid, provider, exp, email };
 }
 
 const randomSecret = () =>
@@ -543,6 +549,12 @@ export function createAgentRelay(options: AgentRelayOptions) {
     const claims = decodeTicket(body.ticket, now());
     if (!claims) return refuse(400, 'bad-ticket');
     if (claims.provider !== provider) return refuse(400, 'ticket-provider');
+    // B-1: a ticket is one person's key. It starts a session only for the person it was minted for; a
+    // link carrying someone else's ticket (or an old ticket that names nobody) is refused, before any
+    // token is minted. One fixed reason: it says nothing about whose ticket it was.
+    if (claims.email === null || claims.email !== subject.trim().toLowerCase()) {
+      return refuse(403, 'ticket-account');
+    }
     const ticket = body.ticket as string;
 
     // one live session per person; a session id belongs to whoever first registered it

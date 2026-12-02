@@ -50,6 +50,7 @@
 // it without either.
 
 import { postAllowed } from './account-pages.mjs';
+import { normalizeEmail } from './accounts.mjs';
 import { agentsEnabledFor, openSession, startRefusal, trackRefusal } from './agent-usage.mjs';
 import { aiKeysAvailable, decryptKeyVersioned, keyVersionFor, PROVIDERS } from './ai-keys.mjs';
 import { audit } from './db.mjs';
@@ -198,7 +199,10 @@ export async function canEditProject(env, accountId, projectId, { now = Date.now
  * Mint and store a ticket. Caller has already decided the person may.
  * Returns `{ ticket, sessionId, expiresAt }`.
  */
-export async function issueTicket(env, { accountId, projectId, provider, now = Date.now() }) {
+export async function issueTicket(
+  env,
+  { accountId, projectId, provider, email = null, now = Date.now() }
+) {
   const secret = ticketSecret(env);
   if (!secret) throw new Error('ticket secret is not configured');
   const id = randomId('tk');
@@ -216,7 +220,18 @@ export async function issueTicket(env, { accountId, projectId, provider, now = D
     .run();
   const payload = b64url(
     enc.encode(
-      JSON.stringify({ j: id, a: accountId, p: projectId, r: provider, s: sessionId, x: expiresAt })
+      // `e` (B-1): the account's e-mail, the one name the cell also knows the person by. The cell's
+      // relay refuses a start unless it equals the person signed in there, so a ticket handed to
+      // another member starts nothing. Signed with the rest: it cannot be swapped.
+      JSON.stringify({
+        j: id,
+        a: accountId,
+        ...(email ? { e: email } : {}),
+        p: projectId,
+        r: provider,
+        s: sessionId,
+        x: expiresAt,
+      })
     )
   );
   const sig = b64url(await hmac(secret, payload));
@@ -521,9 +536,14 @@ export async function handleSessionTicket(request, env, { account, now = Date.no
     return refuse('rate-limited', 429);
   }
 
+  // B-1: the ticket names the person by the e-mail the cell knows them by. An account with no usable
+  // address cannot be bound to a cell identity, so it gets no ticket rather than an unbound one.
+  const email = normalizeEmail(account.email);
+  if (!email) return refuse('unavailable', 503);
+
   let issued;
   try {
-    issued = await issueTicket(env, { accountId: account.id, projectId, provider, now });
+    issued = await issueTicket(env, { accountId: account.id, projectId, provider, email, now });
     await audit(
       env.DB,
       {
