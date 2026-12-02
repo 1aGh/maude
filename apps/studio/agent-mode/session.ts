@@ -38,6 +38,7 @@ import {
 import type { AgentEnvConfig } from './env.ts';
 import type { SessionLayout } from './provider.ts';
 import { createReadTracker } from './reads.ts';
+import { reapOrphans } from './reaper.ts';
 
 export const PROTOCOL = 1;
 /** The panel's "web off" switch is not the person's here: a cloud session has no web (S1: web off). */
@@ -63,6 +64,8 @@ export interface AgentSessionDeps {
   plugins?: AcpBridgeOptions['plugins'];
   /** Test seam: a bridge over a mock adapter. */
   makeBridge?: (opts: AcpBridgeOptions) => AcpBridge;
+  /** What runs at a turn's end and on cancel: kills what the turn left running (reaper.ts). Test seam. */
+  reap?: () => Promise<unknown>;
   now?: () => number;
 }
 
@@ -74,6 +77,7 @@ type CheckoutStatus =
 export function createAgentSession(deps: AgentSessionDeps) {
   const { config, layout, client, descriptor } = deps;
   const now = deps.now ?? Date.now;
+  const reap = deps.reap ?? (() => reapOrphans());
   const chatId = config.session;
   const claude = descriptor.policy === 'claude-meta';
 
@@ -284,6 +288,20 @@ export function createAgentSession(deps: AgentSessionDeps) {
       emit({ t: 'turn-end', stopReason: 'error' });
     } finally {
       turnActive = false;
+      await reapQuietly();
+    }
+  }
+
+  /**
+   * End what the turn left running (S2 S-7): a `nohup` loop would otherwise keep calling the gate, and keep
+   * the container awake, until the session's lifetime ran out. Never throws and never delays the turn's frames
+   * (they are sent before this runs).
+   */
+  async function reapQuietly() {
+    try {
+      await reap();
+    } catch {
+      /* a sweep that failed is a sweep that did not happen */
     }
   }
 
@@ -364,7 +382,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
               .catch(() => {});
           return;
         case 'cancel':
-          return void bridge?.cancel();
+          return void Promise.resolve(bridge?.cancel()).finally(reapQuietly);
         case 'set-mode':
           if (typeof frame.modeId === 'string' && frame.modeId)
             await bridge
@@ -431,6 +449,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
     },
     async stop() {
       await bridge?.stop().catch(() => {});
+      await reapQuietly();
     },
   };
 }
