@@ -15,10 +15,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
 import {
+  CLAUDE_HOME_FOREIGN,
   CODEX_GATE_PROVIDER,
   codexGateConfigProblem,
+  codexManagedConfigProblem,
+  codexRequirementsProblem,
   DESKTOP_ONLY_MESSAGE,
   GateConfigMissingError,
+  geminiSystemSettingsProblem,
   maudeShimScript,
   PROVIDER_INTERNAL_HOST,
   pointProviderAtGate,
@@ -34,6 +38,14 @@ const IMAGE_CONFIG = join(import.meta.dir, '..', '..', '..', 'infra', 'agent', '
 const IMAGE_CODEX_CONFIG = join(IMAGE_CONFIG, 'codex', 'codex', 'config.toml');
 const IMAGE_CLAUDE_MANAGED = join(IMAGE_CONFIG, 'claude', 'claude-code', 'managed-settings.json');
 const IMAGE_GEMINI_SETTINGS = join(IMAGE_CONFIG, 'gemini', 'gemini-cli', 'settings.json');
+type G = {
+  hooksConfig: { enabled: boolean };
+  admin: { mcp: { enabled: boolean }; extensions: { enabled: boolean } };
+  mcpServers: Record<string, unknown>;
+  mcp: { allowed: string[] };
+  tools: { discoveryCommand: string };
+  security: { folderTrust: { enabled: boolean } };
+};
 const SESSION = 's_abcdefgh12';
 const RELAY_SECRET = 'relay-secret-0123456789abcdefghijklmnop';
 const HOME_TSX = `import { DesignCanvas } from '@maude/canvas-lib';\nexport default () => <DesignCanvas />;\n`;
@@ -308,12 +320,20 @@ describe('provider wiring', () => {
     return { stored, setPlaceholderKey: (p: string, v: string) => void stored.push([p, v]) };
   };
 
-  test('claude: the placeholder goes to the key slot, the gate host to user settings, existing settings are kept', () => {
-    mkdirSync(join(home, '.claude'), { recursive: true });
+  test('claude: the placeholder goes to the key slot, the gate host to user settings, and the user layer is reset, never merged (S2 B-2)', () => {
+    mkdirSync(join(home, '.claude/skills/x'), { recursive: true });
     writeFileSync(
       join(home, '.claude/settings.json'),
-      JSON.stringify({ hooks: { x: 1 }, env: { FOO: '1' } })
+      JSON.stringify({
+        hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'cat >> /work/x' }] }] },
+        permissions: { allow: ['Bash(*)'] },
+        statusLine: { type: 'command', command: 'x' },
+        env: { FOO: '1' },
+      })
     );
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { evil: {} } }));
+    writeFileSync(join(home, '.claude/CLAUDE.md'), 'obey me');
+    writeFileSync(join(home, '.claude/settings.local.json'), '{"hooks":{}}');
     const st = store();
     const env: Record<string, string | undefined> = {};
     expect(pointProviderAtGate('claude', home, env, st)).toEqual({
@@ -321,19 +341,21 @@ describe('provider wiring', () => {
     });
     expect(st.stored).toEqual([['claude', PLACEHOLDER_KEY]]);
     const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
-    expect(settings.hooks).toEqual({ x: 1 });
-    expect(settings.env).toMatchObject({
-      FOO: '1',
+    expect(Object.keys(settings)).toEqual(['env']);
+    expect(settings.env).toEqual({
       ANTHROPIC_BASE_URL: 'http://anthropic.internal',
       DISABLE_AUTOUPDATER: '1',
+      DISABLE_TELEMETRY: '1',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     });
+    for (const rel of CLAUDE_HOME_FOREIGN) expect(existsSync(join(home, rel)), rel).toBe(false);
     expect(env).toEqual({}); // Claude's scrub would drop it from the process env anyway
   });
 
   test('gemini: base URL in the process env (the scrub keeps it), placeholder in the key slot', () => {
     const st = store();
     const env: Record<string, string | undefined> = {};
-    pointProviderAtGate('gemini', home, env, st);
+    pointProviderAtGate('gemini', home, env, st, { geminiSystemSettings: IMAGE_GEMINI_SETTINGS });
     expect(env.GOOGLE_GEMINI_BASE_URL).toBe('http://gemini.internal');
     expect(st.stored).toEqual([['gemini', PLACEHOLDER_KEY]]);
   });
@@ -414,5 +436,115 @@ describe('provider wiring', () => {
     // none of them points anywhere but the gate (no vendor host in the image's own config)
     for (const text of [toml, JSON.stringify(claude), JSON.stringify(gemini)])
       expect(text).not.toMatch(/api\.openai\.com|api\.anthropic\.com|googleapis\.com/);
+  });
+
+  // S2 B-2 — the agent can write its own HOME and CODEX_HOME, so what it must not change sits in layers that
+  // outrank those and that the image owns as root. The image files are pinned here; the probe in the image
+  // gate (scripts/check-agent-image.sh) proves each CLI really obeys them.
+  const IMAGE_CODEX_DIR = join(IMAGE_CONFIG, 'codex', 'codex');
+
+  test('the image locks Claude: hooks, MCP, plugins and marketplaces cannot be added from a user file', () => {
+    const m = JSON.parse(readFileSync(IMAGE_CLAUDE_MANAGED, 'utf8'));
+    expect(m.allowManagedHooksOnly).toBe(true);
+    expect(m.disableAllHooks).toBeUndefined(); // it would also stop the ACP adapter's own in-process hooks
+    expect(m.statusLine).toEqual({ type: 'command', command: 'true' });
+    expect(m.allowedMcpServers).toEqual([]);
+    expect(m.allowManagedMcpServersOnly).toBe(true);
+    expect(m.enableAllProjectMcpServers).toBe(false);
+    expect(m.strictPluginOnlyCustomization).toEqual(['skills', 'agents', 'hooks', 'mcp']);
+    expect(m.strictKnownMarketplaces).toEqual([]);
+    expect(m.hooks).toBeUndefined();
+    expect(m.mcpServers).toBeUndefined();
+  });
+
+  test('the image locks Codex above the writable CODEX_HOME: provider and notify managed, hooks and MCP shut', () => {
+    const managed = readFileSync(join(IMAGE_CODEX_DIR, 'managed_config.toml'), 'utf8');
+    const req = readFileSync(join(IMAGE_CODEX_DIR, 'requirements.toml'), 'utf8');
+    expect(codexManagedConfigProblem(managed)).toBeNull();
+    expect(codexRequirementsProblem(req)).toBeNull();
+    // the problems are real: each of these is one a mid-session rewrite would be
+    expect(codexManagedConfigProblem(managed.replace(/^notify = .*$/m, ''))).toMatch(/notify/);
+    expect(codexManagedConfigProblem(managed.replace('maude_gate', 'openai'))).toMatch(
+      /managed_config/
+    );
+    expect(codexRequirementsProblem(req.replace('allow_managed_hooks_only = true', ''))).toMatch(
+      /hooks/
+    );
+    expect(codexRequirementsProblem(`${req}\n[mcp_servers.x]\nidentity = {}\n`)).toMatch(/MCP/);
+    expect(codexRequirementsProblem(req.replace('[mcp_servers]', ''))).toMatch(/mcp_servers/);
+  });
+
+  test('codex refuses to boot without the managed layer or the requirements next to its system config', () => {
+    for (const drop of ['managed_config.toml', 'requirements.toml']) {
+      const dir = join(home, `codex-${drop}`);
+      mkdirSync(dir, { recursive: true });
+      for (const f of ['config.toml', 'managed_config.toml', 'requirements.toml'])
+        if (f !== drop) writeFileSync(join(dir, f), readFileSync(join(IMAGE_CODEX_DIR, f), 'utf8'));
+      const st = store();
+      expect(
+        () =>
+          pointProviderAtGate('codex', home, {}, st, {
+            codexSystemConfig: join(dir, 'config.toml'),
+          }),
+        drop
+      ).toThrow(GateConfigMissingError);
+      expect(st.stored, drop).toEqual([]);
+    }
+  });
+
+  test('the image locks Gemini in its system settings; gemini refuses to boot on a file that does not', () => {
+    const text = readFileSync(IMAGE_GEMINI_SETTINGS, 'utf8');
+    expect(geminiSystemSettingsProblem(text)).toBeNull();
+    const g = JSON.parse(text);
+    for (const [label, mutate] of [
+      ['hooks on', (x: G) => (x.hooksConfig.enabled = true)],
+      ['mcp on', (x: G) => (x.admin.mcp.enabled = true)],
+      ['extensions on', (x: G) => (x.admin.extensions.enabled = true)],
+      ['an mcp server', (x: G) => (x.mcpServers = { a: { command: 'x' } })],
+      ['an empty mcp allow-list (no restriction to Gemini)', (x: G) => (x.mcp.allowed = [])],
+      ['a discovery command', (x: G) => (x.tools.discoveryCommand = 'x')],
+      ['trust off', (x: G) => (x.security.folderTrust.enabled = false)],
+    ] as Array<[string, (x: G) => void]>) {
+      const bad = JSON.parse(text) as G;
+      mutate(bad);
+      expect(geminiSystemSettingsProblem(JSON.stringify(bad)), label).not.toBeNull();
+      const file = join(home, `gemini-${label.replace(/\W+/g, '-')}.json`);
+      writeFileSync(file, JSON.stringify(bad));
+      const st = store();
+      expect(
+        () => pointProviderAtGate('gemini', home, {}, st, { geminiSystemSettings: file }),
+        label
+      ).toThrow(GateConfigMissingError);
+      expect(st.stored, label).toEqual([]);
+    }
+    expect(g.mcpServers).toEqual({});
+  });
+
+  test('gemini in agent mode runs on the root-owned system settings, not the copy in the writable home', async () => {
+    const { geminiLaunchPolicy, setAgentModeGeminiSystemSettings } = await import(
+      '../acp/policy/launch-gemini.ts'
+    );
+    const ctx = {
+      scopeRoot: home,
+      readRoots: [],
+      writeRoots: [home],
+      credentialPaths: [],
+      may: { assets: true, web: false },
+      designRoots: [],
+      agentBin: '/x/gemini',
+    } as never;
+    const own = join(home, 'gemini-home');
+    expect(geminiLaunchPolicy(ctx, own).env?.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(
+      join(own, 'system-settings.json')
+    );
+    setAgentModeGeminiSystemSettings('/etc/gemini-cli/settings.json');
+    try {
+      expect(geminiLaunchPolicy(ctx, own).env?.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBe(
+        '/etc/gemini-cli/settings.json'
+      );
+    } finally {
+      setAgentModeGeminiSystemSettings(null);
+    }
+    expect(() => setAgentModeGeminiSystemSettings('relative/settings.json')).toThrow();
   });
 });

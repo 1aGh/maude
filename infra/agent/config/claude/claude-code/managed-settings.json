@@ -6,5 +6,15 @@
     "DISABLE_ERROR_REPORTING": "1",
     "DISABLE_BUG_COMMAND": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
-  }
+  },
+  "allowManagedHooksOnly": true,
+  "statusLine": { "type": "command", "command": "true" },
+  "allowedMcpServers": [],
+  "allowManagedMcpServersOnly": true,
+  "enableAllProjectMcpServers": false,
+  "enabledMcpjsonServers": [],
+  "disableClaudeAiConnectors": true,
+  "disableAgentView": true,
+  "strictPluginOnlyCustomization": ["skills", "agents", "hooks", "mcp"],
+  "strictKnownMarketplaces": []
 }

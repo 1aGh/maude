@@ -28,6 +28,7 @@ import { agentById } from './acp/agents/catalog.ts';
 import { resolveAgentBin } from './acp/agents/discover.ts';
 import { resolveSessionPlugins } from './acp/plugin-bootstrap.ts';
 import { setAgentModeCodexHome } from './acp/policy/codex-home.ts';
+import { setAgentModeGeminiSystemSettings } from './acp/policy/launch-gemini.ts';
 import { createCellClient, type FetchLike } from './agent-mode/cell-client.ts';
 import {
   type AgentEnvConfig,
@@ -39,6 +40,7 @@ import {
   agentCodexHome,
   ensureLayout,
   GateConfigMissingError,
+  GEMINI_SYSTEM_SETTINGS,
   installMaudeShim,
   ProviderNotWiredError,
   pointProviderAtGate,
@@ -83,6 +85,8 @@ export interface StartAgentOptions {
   agentStateRoot?: string;
   /** Test seam: Codex's system config (default `/etc/codex/config.toml`, the image's read-only layer). */
   codexSystemConfig?: string;
+  /** Test seam: Gemini's system settings (default `/etc/gemini-cli/settings.json`, the image's read-only layer). */
+  geminiSystemSettings?: string;
 }
 
 export interface AgentHandle {
@@ -153,7 +157,10 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
           else setChatKey(provider, value);
         },
       },
-      { codexSystemConfig: opts.codexSystemConfig }
+      {
+        codexSystemConfig: opts.codexSystemConfig,
+        geminiSystemSettings: opts.geminiSystemSettings,
+      }
     );
   } catch (err) {
     if (err instanceof GateConfigMissingError)
@@ -182,6 +189,10 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
   // `setAgentModeCodexHome`). Claude and Gemini keep theirs in HOME.
   if (config.provider === 'codex')
     setAgentModeCodexHome(agentCodexHome(layout, opts.agentStateRoot));
+  // Gemini's SYSTEM settings are the root-owned image file, not the copy in HOME the agent's uid can
+  // rewrite (S2 B-2; pointProviderAtGate has just checked it holds the locks).
+  if (config.provider === 'gemini')
+    setAgentModeGeminiSystemSettings(opts.geminiSystemSettings ?? GEMINI_SYSTEM_SETTINGS);
 
   const client = createCellClient({ baseUrl: config.cellUrl, fetch: opts.fetch });
   const session = createAgentSession({
@@ -212,6 +223,7 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
       relay.stop();
       await session.stop();
       if (config.provider === 'codex') setAgentModeCodexHome(null);
+      if (config.provider === 'gemini') setAgentModeGeminiSystemSettings(null);
     },
   };
 }
