@@ -372,9 +372,26 @@ export const CODEX_SHELL_ENV_POLICY = Object.freeze({
   ],
 });
 
+/**
+ * Linux only — Codex loads no AGENTS.md. Codex reads the project's AGENTS.md while it creates the
+ * thread, through the same sandbox as everything else, and on Linux the profile's `none` on that name
+ * (the root entry, an existing file under the `**` glob) leaves it unreadable: the open fails with
+ * EACCES, not "not found", and the session is never created ("failed to load AGENTS.md instructions for
+ * environment `local`: Permission denied"; flaky, because the masked placeholder is made while Codex
+ * reads — measured 2026-12-02 in the sidecar image, 8 of 16 starts failed, 0 of 10 with the setting).
+ * `project_doc_max_bytes = 0` is Codex's own switch for "no project doc": nothing is opened, every
+ * `none` stays. It is also what a cloud session wants: an instruction file is not obeyed unless the
+ * person confirmed it (agent-mode/provenance.ts), and the checkout holds none at the root anyway.
+ * macOS keeps the config it always had, byte for byte.
+ */
+export const CODEX_LINUX_EXTRAS: Readonly<Record<string, unknown>> = Object.freeze({
+  project_doc_max_bytes: 0,
+});
+
 /** The CODEX_CONFIG object (serialised by the launch policy). */
 export function codexConfig(ctx: PolicyCtx, host: LaunchHost = currentHost()) {
   return {
+    ...(host.platform === 'linux' ? CODEX_LINUX_EXTRAS : {}),
     web_search: 'disabled',
     default_permissions: 'maude',
     permissions: {
