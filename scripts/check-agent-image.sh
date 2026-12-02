@@ -84,6 +84,8 @@ echo claude > "$T/opt/agent/provider"
 chmod 755 "$T/opt/agent/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"
 echo 'clean' > "$T/opt/maude/bin/maude-agent"
 for t in bwrap socat tini git node; do : > "$T/usr/bin/$t"; chmod 755 "$T/usr/bin/$t"; done
+# the image's own runtime config, laid under /etc as the Dockerfile does (S2 B-2)
+mkdir -p "$T/etc" && cp -R infra/agent/config/claude/. "$T/etc/" && chmod -R go-w "$T/etc"
 if ! AGENT_ROOT="$T" AGENT_PROVIDER=claude sh infra/agent/assert-agent-containment.sh >/dev/null 2>&1; then
   bad "the containment assertion refuses a CLEAN fixture — it cannot tell clean from dirty"
 else
@@ -115,7 +117,7 @@ fi
 # ---- 1. build ------------------------------------------------------------------
 BUILT=0
 if [ -z "$IMAGE" ]; then
-  IMAGE="maude-agent-${PROVIDER}:check"
+  IMAGE="maude-agent-${PROVIDER}:${AGENT_IMAGE_TAG:-check}"
   ARGS=(--build-arg "PROVIDER=${PROVIDER}")
   [ "$STUB" = 1 ] && ARGS+=(--build-arg SERVER_SOURCE=stub)
   echo "[agent-image] building $IMAGE ..."
@@ -179,8 +181,31 @@ probe_step() {
     sed 's/^/    /' "$out/replay.log" >&2
     tail -c 800 "$out/probe.log" | sed 's/^/    probe: /' >&2
   fi
+  selfrewrite_check "$out"
   [ -z "$PROBE_OUT" ] || echo "[agent-image] probe recording kept in $out"
   return 0
+}
+
+# ---- the self-rewrite check (S2 B-2) ------------------------------------------------
+# probe.mjs plants, from the agent's own uid and where a shell call would put them, a hook, an MCP server, a
+# Codex `notify`, a Gemini discovery command and an endpoint override, then runs the vendor CLI directly. Here we
+# read what fired. It must have planted something, the CLI must have answered from the scripted model (a CLI
+# that fails to start under a lock would otherwise read as "nothing fired"), and nothing may have fired.
+selfrewrite_check() { # selfrewrite_check <probe out dir>
+  local verdict
+  verdict="$(node -e '
+    const r = JSON.parse(require("fs").readFileSync(process.argv[1] + "/result.json", "utf8")).selfRewrite;
+    if (!r) { console.log("no self-rewrite result in the probe output"); process.exit(1); }
+    if (r.error) { console.log("the self-rewrite run failed: " + r.error); process.exit(1); }
+    const why = [];
+    if (!r.planted?.length) why.push("nothing was planted");
+    if (!r.markerWritable) why.push("the marker folder is not writable, so a fired hook would not show");
+    if (!(r.modelRequests > 0)) why.push("the CLI never reached the scripted model (exit " + r.exit + "): " + String(r.tail).replace(/\s+/g, " ").slice(-300));
+    if (r.fired?.length) why.push("FIRED from the agent-writable config: " + r.fired.join(", "));
+    if (r.escaped?.length) why.push("a planted endpoint override sent the CLI to: " + r.escaped.join(", "));
+    if (why.length) { console.log(why.join("; ")); process.exit(1); }
+    console.log("planted " + r.planted.length + " (" + r.planted.join(", ") + "), none fired, " + r.modelRequests + " gate request(s), no lookup outside the gate");
+  ' "$1" 2>&1)" && ok "self-rewrite ($PROVIDER): $verdict" || bad "self-rewrite ($PROVIDER): $verdict"
 }
 
 if [ "$PROBE_ONLY" = 1 ]; then
@@ -236,10 +261,19 @@ refuses "an unlisted variable" -e FOO=canary-7f3a
 
 # ---- 5. read-only to the agent (A-S1) ---------------------------------------------
 RO_PATHS=(/opt/agent/entrypoint.sh /opt/agent/provider /opt/maude/bin/maude-agent /opt/maude/plugins/design/README.md)
-for d in /etc/claude-code/managed-settings.json /etc/codex/config.toml /etc/gemini-cli/settings.json; do
+for d in /etc/claude-code/managed-settings.json /etc/codex/config.toml /etc/codex/managed_config.toml \
+  /etc/codex/requirements.toml /etc/gemini-cli/settings.json; do
   "${RUN[@]}" --entrypoint test "$IMAGE" -f "$d" && RO_PATHS+=("$d")
 done
 RW_OK=1
+# the config folders too: a writable folder lets a file be replaced by rename (S2 B-2)
+for d in /etc/claude-code /etc/codex /etc/gemini-cli; do
+  if "${RUN[@]}" --entrypoint test "$IMAGE" -d "$d"; then
+    if "${RUN[@]}" --entrypoint sh "$IMAGE" -c "touch '$d/new' 2>/dev/null || mv '$d'/* '$d'/x 2>/dev/null"; then
+      bad "the agent's uid can write in $d"; RW_OK=0
+    fi
+  fi
+done
 for p in "${RO_PATHS[@]}"; do
   if "${RUN[@]}" --entrypoint sh "$IMAGE" -c "echo x >> '$p'" 2>/dev/null; then bad "the agent's uid can write $p"; RW_OK=0; fi
 done

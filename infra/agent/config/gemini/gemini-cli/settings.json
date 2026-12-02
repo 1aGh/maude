@@ -8,5 +8,30 @@
   },
   "telemetry": {
     "enabled": false
+  },
+  "tools": {
+    "exclude": ["web_fetch", "google_web_search"],
+    "sandbox": false,
+    "discoveryCommand": "",
+    "callCommand": ""
+  },
+  "mcpServers": {},
+  "mcp": {
+    "allowed": ["maude-no-mcp-server"],
+    "serverCommand": ""
+  },
+  "hooks": {},
+  "hooksConfig": {
+    "enabled": false
+  },
+  "security": {
+    "folderTrust": { "enabled": true },
+    "disableYoloMode": true,
+    "disableAlwaysAllow": true
+  },
+  "admin": {
+    "mcp": { "enabled": false },
+    "extensions": { "enabled": false },
+    "skills": { "enabled": false }
   }
 }

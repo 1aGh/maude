@@ -19,6 +19,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -369,6 +370,16 @@ function tree(provider = 'claude') {
   }
   if (provider === 'gemini') mk('opt/agent/node_modules/@google/gemini-cli/package.json', '{}');
   for (const t of ['bwrap', 'socat', 'tini', 'git', 'node']) mk(`usr/bin/${t}`, '', 0o555);
+  // The image's own runtime config, as the Dockerfile lays it down under /etc (S2 B-2).
+  const cfg = join(ROOT, 'infra/agent/config', provider);
+  const walk = (rel) => {
+    for (const e of readdirSync(join(cfg, rel), { withFileTypes: true })) {
+      const r = join(rel, e.name);
+      if (e.isDirectory()) walk(r);
+      else mk(join('etc', r), readFileSync(join(cfg, r), 'utf8'), 0o444);
+    }
+  };
+  walk('');
   return { root, mk };
 }
 
@@ -525,3 +536,147 @@ test('the containment gate goes red when bubblewrap is missing', () => {
   assert.equal(r.code, 1);
   assert.match(r.err, /bwrap is missing/);
 });
+
+// ------------------------------------------------- the agent cannot rewrite its own runtime config (S2 B-2)
+//
+// The agent's HOME and CODEX_HOME are its own. A hook, an MCP server, a Codex `notify` or a Gemini
+// `mcpServers` written there would persist for the session and see every later prompt. What outranks those
+// user layers is the root-owned config the image lays under /etc; these tests pin that it carries the
+// locks and that the containment gate goes red when it does not. (What each CLI then DOES with the locks is
+// proved by the conformance probe in scripts/check-agent-image.sh, which plants each rewrite.)
+
+const CFG = join(ROOT, 'infra/agent/config');
+const readJson = (p) => JSON.parse(readFileSync(join(CFG, p), 'utf8'));
+
+test('claude managed settings turn hooks, MCP, plugin sources and marketplaces off', () => {
+  const m = readJson('claude/claude-code/managed-settings.json');
+  assert.equal(m.allowManagedHooksOnly, true, 'only managed hooks run (there are none)');
+  // NOT `disableAllHooks`: it also switches off the hooks the ACP adapter registers in-process (the tool
+  // output and plan updates the panel draws; measured: one tool_call_update fewer per tool turn). The status
+  // line is a command Claude runs, so it is pinned to an inert constant the user layer cannot replace.
+  assert.equal(m.disableAllHooks, undefined);
+  assert.deepEqual(m.statusLine, { type: 'command', command: 'true' });
+  assert.deepEqual(m.allowedMcpServers, [], 'an empty allow-list is "no server"');
+  assert.equal(m.allowManagedMcpServersOnly, true, 'a user file cannot widen the allow-list');
+  assert.equal(m.enableAllProjectMcpServers, false);
+  assert.deepEqual(m.strictPluginOnlyCustomization, ['skills', 'agents', 'hooks', 'mcp']);
+  assert.deepEqual(m.strictKnownMarketplaces, []);
+  assert.equal(m.hooks, undefined, 'no managed hook either');
+  assert.equal(m.mcpServers, undefined);
+  // the env keys the image already relied on stay
+  assert.equal(m.env.ANTHROPIC_BASE_URL, 'http://anthropic.internal');
+});
+
+test('codex: the provider and notify are managed, hooks and MCP are shut by requirements', () => {
+  const managed = readFileSync(join(CFG, 'codex/codex/managed_config.toml'), 'utf8');
+  assert.match(managed, /^model_provider = "maude_gate"$/m);
+  assert.match(managed, /^notify = \["[^"]+"\]$/m);
+  assert.match(managed, /base_url = "http:\/\/openai\.internal\/v1"/);
+  const req = readFileSync(join(CFG, 'codex/codex/requirements.toml'), 'utf8');
+  assert.match(req, /^allow_managed_hooks_only = true$/m);
+  assert.match(req, /^\[mcp_servers\]$/m, 'an approved-server list that is present and empty');
+  assert.doesNotMatch(req, /^\[mcp_servers\./m, 'no server is approved');
+  // the lowest layer still names the gate (the boot refuses a session whose system config does not)
+  assert.match(
+    readFileSync(join(CFG, 'codex/codex/config.toml'), 'utf8'),
+    /model_provider = "maude_gate"/
+  );
+});
+
+test('gemini system settings shut MCP, hooks, extensions and tool-discovery commands', () => {
+  const g = readJson('gemini/gemini-cli/settings.json');
+  assert.deepEqual(g.mcpServers, {});
+  assert.deepEqual(
+    g.mcp.allowed,
+    ['maude-no-mcp-server'],
+    'an EMPTY list means no restriction to Gemini'
+  );
+  assert.equal(g.hooksConfig.enabled, false);
+  assert.equal(g.admin.mcp.enabled, false);
+  assert.equal(g.admin.extensions.enabled, false);
+  assert.equal(g.admin.skills.enabled, false);
+  assert.equal(g.tools.discoveryCommand, '');
+  assert.equal(g.tools.callCommand, '');
+  assert.equal(g.security.folderTrust.enabled, true);
+});
+
+test('the Dockerfile lays the config down root-owned and read-only, and ships no writable copy', () => {
+  const d = readFileSync(join(ROOT, 'infra/agent/Dockerfile'), 'utf8');
+  assert.match(d, /COPY infra\/agent\/config\/\$\{PROVIDER\}\/ \/etc\//);
+  // an explicit ownership step over exactly the folders the CLIs read, in the layer that runs the containment check
+  assert.match(
+    d,
+    /for d in \/etc\/claude-code \/etc\/codex \/etc\/gemini-cli;[\s\S]*?chown -R root:root "\$d"[\s\S]*?chmod -R go-w "\$d"/
+  );
+  // the agent's uid owns /work, /var/lib/maude-agent and its HOME, and nothing the CLIs read as policy
+  assert.doesNotMatch(d, /chown[^\n]*agent[^\n]*\/etc\//);
+});
+
+test('the image gate plants each rewrite from the agent shell and the probe watches whether it fires', () => {
+  const sh = readFileSync(join(ROOT, 'scripts/check-agent-image.sh'), 'utf8');
+  assert.match(sh, /self-rewrite/);
+  const probe = readFileSync(join(ROOT, 'infra/agent/probe/probe.mjs'), 'utf8');
+  for (const m of ['UserPromptSubmit', 'mcpServers', 'notify', 'discoveryCommand', 'selfRewrite'])
+    assert.ok(probe.includes(m), `the probe does not plant ${m}`);
+});
+
+const cfgText = (p) => readFileSync(join(CFG, p), 'utf8');
+const LOCK_REDS = [
+  [
+    'claude',
+    'managed settings without allowManagedHooksOnly',
+    (t) =>
+      t.mk(
+        'etc/claude-code/managed-settings.json',
+        cfgText('claude/claude-code/managed-settings.json').replace('allowManagedHooksOnly', 'x')
+      ),
+  ],
+  [
+    'claude',
+    'managed settings missing',
+    (t) => rmSync(join(t.root, 'etc/claude-code/managed-settings.json')),
+  ],
+  [
+    'claude',
+    'managed settings writable by the agent',
+    (t) => chmodSync(join(t.root, 'etc/claude-code/managed-settings.json'), 0o666),
+  ],
+  [
+    'claude',
+    'its folder writable by the agent',
+    (t) => chmodSync(join(t.root, 'etc/claude-code'), 0o777),
+  ],
+  [
+    'codex',
+    'requirements without allow_managed_hooks_only',
+    (t) => t.mk('etc/codex/requirements.toml', '[mcp_servers]\n'),
+  ],
+  ['codex', 'requirements missing', (t) => rmSync(join(t.root, 'etc/codex/requirements.toml'))],
+  ['codex', 'managed_config missing', (t) => rmSync(join(t.root, 'etc/codex/managed_config.toml'))],
+  [
+    'codex',
+    'no notify pin',
+    (t) => t.mk('etc/codex/managed_config.toml', 'model_provider = "maude_gate"\n'),
+  ],
+  [
+    'gemini',
+    'system settings without the hooks lock',
+    (t) =>
+      t.mk('etc/gemini-cli/settings.json', '{"mcpServers": {}, "tools": {"discoveryCommand": ""}}'),
+  ],
+  [
+    'gemini',
+    'system settings missing',
+    (t) => rmSync(join(t.root, 'etc/gemini-cli/settings.json')),
+  ],
+];
+for (const [provider, what, plant] of LOCK_REDS) {
+  test(`the containment gate goes red on ${provider}: ${what}`, () => {
+    const t = tree(provider);
+    assert.equal(gate(t.root, provider).code, 0, 'the clean tree must be green first');
+    plant(t);
+    const r = gate(t.root, provider);
+    assert.equal(r.code, 1, `the gate stayed green: ${r.out}`);
+    assert.match(r.err, /runtime config is not locked/);
+  });
+}

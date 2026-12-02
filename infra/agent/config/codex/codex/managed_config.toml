@@ -1,0 +1,37 @@
+# Managed Codex config of the Maude agent sidecar: root-owned, read-only to the agent (S2 B-2).
+#
+# WHY A SECOND FILE. `config.toml` (the system layer) is the LOWEST file layer: `$CODEX_HOME/config.toml`, which the
+# agent's own uid can write, outranks it. One injected shell call could therefore set a `notify` program (it is
+# handed the person's prompts after every turn), a `mcp_servers` entry (a stdio server started with the session) or a
+# different `model_provider`, and the change would outlive the turn. `managed_config.toml` is applied ABOVE the user
+# layer (Codex "managed configuration"), so what is set here cannot be changed from CODEX_HOME. What a layer merge can
+# only ADD to, not remove (MCP servers, hooks), is shut in `requirements.toml`, which Codex enforces.
+#
+# Only keys that must never be the agent's to change live here; everything else stays in config.toml.
+model_provider = "maude_gate"
+# A program Codex runs after each turn, handed the turn's input messages. A harmless constant: an empty list is not a
+# documented "off", and anything the user layer sets is replaced by this.
+notify = ["/bin/true"]
+check_for_update_on_startup = false
+
+[model_providers.maude_gate]
+name = "Maude egress gate"
+base_url = "http://openai.internal/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+requires_openai_auth = false
+supports_websockets = false
+
+[features]
+codex_hooks = false
+hooks = false
+plugins = false
+remote_plugin = false
+plugin_sharing = false
+apps = false
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false

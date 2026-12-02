@@ -33,9 +33,10 @@ import {
   constants as fsConstants,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { type AgentProvider, PLACEHOLDER_KEY } from './env.ts';
 
@@ -83,6 +84,80 @@ export function codexGateConfigProblem(toml: string): string | null {
   if (!table.includes(want)) return `its ${CODEX_GATE_PROVIDER} provider does not use ${want}`;
   if (!table.includes('supports_websockets = false'))
     return `its ${CODEX_GATE_PROVIDER} provider must set supports_websockets = false`;
+  return null;
+}
+
+/** The slice of Gemini's settings the locks are about (everything optional: the file is untrusted input to this check). */
+export interface GeminiSettings {
+  hooksConfig?: { enabled?: boolean };
+  admin?: Record<string, { enabled?: boolean } | undefined>;
+  mcpServers?: Record<string, unknown>;
+  mcp?: { allowed?: string[] };
+  tools?: { discoveryCommand?: string; callCommand?: string };
+  security?: { folderTrust?: { enabled?: boolean } };
+}
+
+/** The one MCP server name Gemini's system allow-list names: no server is called this, so none is allowed. */
+export const GEMINI_NO_MCP_SERVER = 'maude-no-mcp-server';
+
+/** Where the image keeps Gemini's system settings: the layer that outranks `$GEMINI_CLI_HOME/.gemini/settings.json`. */
+export const GEMINI_SYSTEM_SETTINGS = '/etc/gemini-cli/settings.json';
+
+/**
+ * What is wrong with a Gemini system settings file that is supposed to hold what the agent must not
+ * change (S2 B-2), or null. The user layer is the agent's to write; MCP servers merge across layers
+ * (a key is added, never removed), so the system layer shuts the feature, not the entries.
+ */
+export function geminiSystemSettingsProblem(json: string): string | null {
+  let s: GeminiSettings;
+  try {
+    s = JSON.parse(json);
+  } catch {
+    return 'it is not valid JSON';
+  }
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return 'it is not a settings object';
+  if (s.hooksConfig?.enabled !== false) return 'it does not turn hooks off (hooksConfig.enabled)';
+  if (s.admin?.mcp?.enabled !== false) return 'it does not turn MCP off (admin.mcp.enabled)';
+  if (s.admin?.extensions?.enabled !== false) return 'it does not turn extensions off';
+  if (s.admin?.skills?.enabled !== false) return 'it does not turn skills off';
+  if (!s.mcpServers || Object.keys(s.mcpServers).length) return 'it does not pin mcpServers to {}';
+  // an EMPTY allow-list means "no restriction" to Gemini; one name nobody uses is what shuts every server
+  // (measured on 0.66: user and extension MCP servers started under an empty one). The effective list is the
+  // intersection of every layer's, so a user layer cannot widen it.
+  if (JSON.stringify(s.mcp?.allowed) !== JSON.stringify([GEMINI_NO_MCP_SERVER]))
+    return `it does not restrict mcp.allowed to ["${GEMINI_NO_MCP_SERVER}"]`;
+  if (s.tools?.discoveryCommand !== '' || s.tools?.callCommand !== '')
+    return 'it does not pin the tool discovery and call commands to empty';
+  if (s.security?.folderTrust?.enabled !== true) return 'it does not keep folder trust on';
+  return null;
+}
+
+/** What is wrong with the managed Codex layer (it outranks the agent-writable user config), or null. */
+export function codexManagedConfigProblem(toml: string): string | null {
+  const gate = codexGateConfigProblem(toml);
+  if (gate) return `managed_config.toml: ${gate}`;
+  const lines = toml.split('\n').map((l) => l.replace(/\s+#.*$/, '').trim());
+  if (!lines.some((l) => /^notify\s*=\s*\[\s*"[^"]+"\s*\]$/.test(l)))
+    return 'managed_config.toml does not pin notify to a constant program';
+  return null;
+}
+
+/** What is wrong with the enforced Codex requirements (hooks and MCP shut), or null. */
+export function codexRequirementsProblem(toml: string): string | null {
+  const lines = toml.split('\n').map((l) => l.replace(/\s+#.*$/, '').trim());
+  if (!lines.includes('allow_managed_hooks_only = true'))
+    return 'requirements.toml does not set allow_managed_hooks_only = true';
+  // `[mcp_servers]` with no entry under it: an approved list that is present and empty.
+  if (lines.some((l) => l.startsWith('[mcp_servers.') || /^mcp_servers\./.test(l)))
+    return 'requirements.toml allows an MCP server; the list must be empty';
+  const at = lines.indexOf('[mcp_servers]');
+  if (at === -1)
+    return 'requirements.toml has no [mcp_servers] list (an empty one shuts every server)';
+  const next = lines.slice(at + 1).findIndex((l) => l.startsWith('['));
+  const body = (next === -1 ? lines.slice(at + 1) : lines.slice(at + 1, at + 1 + next)).filter(
+    (l) => l !== ''
+  );
+  if (body.length) return 'requirements.toml allows an MCP server; the list must be empty';
   return null;
 }
 
@@ -157,20 +232,36 @@ export function ensureLayout(l: SessionLayout): void {
   chmodSync(l.root, 0o700);
 }
 
-/** Merge `patch` into `<home>/.claude/settings.json` `env` (a missing or unreadable file is a fresh one). */
-function mergeClaudeSettingsEnv(home: string, patch: Record<string, string>): void {
+/**
+ * What Claude Code reads from the user's own folder besides `settings.json` and would run or obey: user
+ * hooks and MCP servers (`~/.claude.json`), skills, agents, commands, plugins and the memory file. None of it
+ * is Maude's, and all of it is writable by the agent's uid, so it is removed at every boot (S2 B-2).
+ */
+export const CLAUDE_HOME_FOREIGN = [
+  '.claude.json',
+  '.claude/CLAUDE.md',
+  '.claude/hooks',
+  '.claude/skills',
+  '.claude/agents',
+  '.claude/commands',
+  '.claude/plugins',
+  '.claude/settings.local.json',
+] as const;
+
+/**
+ * Write `<home>/.claude/settings.json` FRESH with only `env` (S2 B-2): a file already there is replaced, never
+ * merged into, so a hook, a permission rule or an MCP server left in it does not survive the boot. The
+ * authoritative copy of the locks is the root-owned managed settings (`/etc/claude-code`), which a user
+ * file cannot outrank; this keeps the user layer clean as well, so the managed one is not the only thing
+ * standing between the agent and a persisted instruction.
+ */
+function resetClaudeUserConfig(home: string, env: Record<string, string>): void {
   const dir = join(home, '.claude');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = join(dir, 'settings.json');
-  let cur: { env?: Record<string, string> } & Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cur = parsed;
-  } catch {
-    /* none yet */
-  }
-  const env = { ...(cur.env && typeof cur.env === 'object' ? cur.env : {}), ...patch };
-  writeFileSync(file, `${JSON.stringify({ ...cur, env }, null, 2)}\n`, { mode: 0o600 });
+  for (const rel of CLAUDE_HOME_FOREIGN) rmSync(join(home, rel), { recursive: true, force: true });
+  writeFileSync(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`, {
+    mode: 0o600,
+  });
 }
 
 /**
@@ -187,10 +278,21 @@ export function pointProviderAtGate(
   home: string,
   env: Record<string, string | undefined>,
   store: { setPlaceholderKey(provider: AgentProvider, value: string): void },
-  opts: { codexSystemConfig?: string } = {}
+  opts: { codexSystemConfig?: string; geminiSystemSettings?: string } = {}
 ): { baseUrl: string } {
   if (!WIRED_PROVIDERS.has(provider)) throw new ProviderNotWiredError(provider);
   const baseUrl = PROVIDER_INTERNAL_HOST[provider];
+  if (provider === 'gemini') {
+    const file = opts.geminiSystemSettings ?? GEMINI_SYSTEM_SETTINGS;
+    let text: string | null = null;
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch {
+      text = null;
+    }
+    const problem = text === null ? `${file} is missing` : geminiSystemSettingsProblem(text);
+    if (problem) throw new GateConfigMissingError('gemini', problem);
+  }
   if (provider === 'codex') {
     // Before the placeholder is stored or anything is set: a session that cannot reach the gate must
     // not start. The system config is the one place the agent's shell cannot rewrite.
@@ -203,11 +305,28 @@ export function pointProviderAtGate(
     }
     const problem = text === null ? `${file} is missing` : codexGateConfigProblem(text);
     if (problem) throw new GateConfigMissingError('codex', problem);
+    // S2 B-2 — the same root-owned folder holds the layers that OUTRANK `$CODEX_HOME/config.toml`, which the
+    // agent can write: the provider and `notify` in managed_config.toml, the empty MCP list and the
+    // managed-hooks-only switch in requirements.toml. A session without them could be rewired mid-turn.
+    const dir = dirname(file);
+    for (const [name, check] of [
+      ['managed_config.toml', codexManagedConfigProblem],
+      ['requirements.toml', codexRequirementsProblem],
+    ] as const) {
+      let body: string | null = null;
+      try {
+        body = readFileSync(join(dir, name), 'utf8');
+      } catch {
+        body = null;
+      }
+      const why = body === null ? `${join(dir, name)} is missing` : check(body);
+      if (why) throw new GateConfigMissingError('codex', why);
+    }
   }
   store.setPlaceholderKey(provider, PLACEHOLDER_KEY);
   if (provider === 'claude') {
     // Vendor auto-update and telemetry off (D-S10); the base URL is the gate's internal host.
-    mergeClaudeSettingsEnv(home, {
+    resetClaudeUserConfig(home, {
       ANTHROPIC_BASE_URL: baseUrl,
       DISABLE_AUTOUPDATER: '1',
       DISABLE_TELEMETRY: '1',

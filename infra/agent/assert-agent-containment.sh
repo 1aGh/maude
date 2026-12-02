@@ -164,6 +164,54 @@ if [ "$ROOT" = "" ]; then
   fi
 fi
 
+# ---- 7. the agent cannot rewrite its own runtime config (S2 B-2) ----------------
+# The agent's HOME and CODEX_HOME are its own, so a hook, an MCP server or a `notify` program written there
+# would persist for the session. What outranks those layers is root-owned config under /etc, and it must be
+# present, not writable by anyone but root, and carry the locks. The CLIs' own behaviour under those locks is
+# proved by the conformance probe (scripts/check-agent-image.sh), which plants each rewrite and watches.
+case "$PROVIDER" in
+  claude)
+    cfg_dirs="etc/claude-code"
+    cfg_files="etc/claude-code/managed-settings.json"
+    locks='"allowManagedHooksOnly": true|"allowedMcpServers": \[\]|"allowManagedMcpServersOnly": true|"strictPluginOnlyCustomization"' ;;
+  codex)
+    cfg_dirs="etc/codex"
+    cfg_files="etc/codex/config.toml etc/codex/managed_config.toml etc/codex/requirements.toml"
+    locks='^allow_managed_hooks_only = true$|^\[mcp_servers\]$|^notify = ' ;;
+  gemini)
+    cfg_dirs="etc/gemini-cli"
+    cfg_files="etc/gemini-cli/settings.json"
+    locks='"mcpServers": \{\}|"hooksConfig"|"discoveryCommand": ""|"allowed": \["maude-no-mcp-server"\]' ;;
+esac
+cfg_bad=""
+for f in $cfg_files; do
+  [ -f "$ROOT/$f" ] || { cfg_bad="$cfg_bad missing:$f"; continue; }
+  if [ -n "$(find "$ROOT/$f" ! -type l \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]; then cfg_bad="$cfg_bad writable:$f"; fi
+done
+for d in $cfg_dirs; do
+  if [ -n "$(find "$ROOT/$d" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]; then cfg_bad="$cfg_bad writable-dir:$d"; fi
+done
+if [ "$(id -u)" = 0 ]; then
+  for p in $cfg_dirs $cfg_files; do
+    [ -e "$ROOT/$p" ] && [ -n "$(find "$ROOT/$p" -maxdepth 0 ! -user root 2>/dev/null)" ] && cfg_bad="$cfg_bad not-root:$p"
+  done
+fi
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  hit=""
+  for f in $cfg_files; do
+    [ -f "$ROOT/$f" ] && grep -Eq -e "$p" "$ROOT/$f" 2>/dev/null && hit=1
+  done
+  [ -n "$hit" ] || cfg_bad="$cfg_bad lock-missing:$p"
+done <<EOF
+$(printf '%s' "$locks" | tr '|' '\n')
+EOF
+if [ -n "$cfg_bad" ]; then
+  bad "the agent's runtime config is not locked (S2 B-2):$cfg_bad"
+else
+  ok "the $PROVIDER runtime config is root-owned, read-only and carries the hook/MCP locks"
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "[agent-containment] REFUSED — the sidecar must hold no secret, no browser and no way around the egress gate." >&2
   exit 1

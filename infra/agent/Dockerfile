@@ -43,6 +43,13 @@
 # (the scratch checkout), the per-boot HOME under /tmp and /var/lib/maude-agent
 # (the agent entry's own state: Codex's CODEX_HOME, which must sit where the Linux
 # permission profile does not mask it; /tmp, /home and the credential folders are).
+#
+# WHAT THE AGENT CAN WRITE IS NOT WHERE THE LOCKS LIVE (S2 B-2). Its HOME and CODEX_HOME are its own, so a
+# hook, an MCP server, a Codex `notify` or a Gemini tool-discovery command written there would persist for
+# the session and see every later prompt. Each vendor has a layer that outranks the user's, and the image
+# owns it as root: Claude's managed settings, Codex's managed_config.toml + requirements.toml, Gemini's
+# system settings (the agent entry points Gemini at THAT file, not the copy in HOME). The conformance probe
+# plants each rewrite from the agent's uid and fails the gate if any of it fires.
 
 ARG NODE_IMAGE=node:24.13.0-bookworm-slim@sha256:4660b1ca8b28d6d1906fd644abe34b2ed81d15434d26d845ef0aced307cf4b6f
 ARG BUN_IMAGE=oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895
@@ -165,6 +172,12 @@ RUN ln -s /opt/agent/node_modules /opt/maude/node_modules
 # Vendor runtime config: auto-update and telemetry off, in the one place the
 # agent's shell cannot rewrite. Only this provider's tree is copied.
 COPY infra/agent/config/${PROVIDER}/ /etc/
+# S2 B-2: root-owned and read-only to the agent, folders included (a writable folder lets a file be replaced
+# by rename). These are the layers that outrank what the agent CAN write (its HOME, CODEX_HOME): hooks, MCP
+# servers, a Codex `notify`, Gemini discovery commands. Only this provider's folder exists in the image.
+RUN for d in /etc/claude-code /etc/codex /etc/gemini-cli; do \
+      if [ -e "$d" ]; then chown -R root:root "$d" && chmod -R go-w "$d"; fi; \
+    done
 COPY infra/agent/entrypoint.sh infra/agent/assert-agent-containment.sh /opt/agent/
 # The provider this image was built for. The entrypoint refuses any other, which
 # is what makes "one image per provider" a property rather than a convention.

@@ -74,6 +74,22 @@ export const GEMINI_HOME_FOREIGN = [
   '.env',
 ] as const;
 
+/**
+ * Agent mode only (the cloud sidecar, `agent-mode.ts`; S2 B-2): the SYSTEM settings file Gemini runs with when it
+ * is not the one in Maude's home. In the sidecar that home sits in a folder the agent's own uid writes, so the
+ * "highest-precedence layer" it holds is the agent's to rewrite (a `mcpServers` entry, a hook, a tool discovery
+ * command, all persisting for the session). The image ships the same settings at a root-owned path
+ * (`/etc/gemini-cli/settings.json`), and the agent entry points Gemini at THAT. Unset on desktop and in the
+ * Studio chat, whose path stays exactly the one in `geminiLaunchPolicy`.
+ */
+let agentModeSystemSettings: string | null = null;
+
+/** Point (or, with null, un-point) this process's Gemini system settings at a root-owned file. */
+export function setAgentModeGeminiSystemSettings(file: string | null): void {
+  if (file !== null) absPath(file, 'gemini system settings');
+  agentModeSystemSettings = file;
+}
+
 /** Pure: the policy for a session, given Maude's Gemini home (GEMINI_CLI_HOME). */
 export function geminiLaunchPolicy(ctx: PolicyCtx, geminiHome: string): LaunchPolicy {
   absPath(ctx.scopeRoot, 'scopeRoot');
@@ -82,7 +98,8 @@ export function geminiLaunchPolicy(ctx: PolicyCtx, geminiHome: string): LaunchPo
   return {
     env: {
       GEMINI_CLI_HOME: geminiHome,
-      GEMINI_CLI_SYSTEM_SETTINGS_PATH: join(geminiHome, 'system-settings.json'),
+      GEMINI_CLI_SYSTEM_SETTINGS_PATH:
+        agentModeSystemSettings ?? join(geminiHome, 'system-settings.json'),
     },
     args: ['--approval-mode', 'default'],
   };

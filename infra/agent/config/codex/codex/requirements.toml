@@ -1,0 +1,10 @@
+# Enforced Codex requirements of the Maude agent sidecar: root-owned, read-only to the agent (S2 B-2).
+#
+# `requirements.toml` is the admin layer: Codex falls back to a compatible value for anything a lower layer asks that
+# conflicts with it. It is what removes what a config merge could only add to.
+#
+# Only hooks from the managed layers run: a `hooks.json` or `[hooks]` the agent writes into CODEX_HOME is ignored.
+allow_managed_hooks_only = true
+
+# An approved-server list that is present and EMPTY: every MCP server is disabled, whatever a config layer defines.
+[mcp_servers]
