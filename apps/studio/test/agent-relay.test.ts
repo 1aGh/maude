@@ -6,6 +6,9 @@
 // answers, in memory), and a Bun.serve in front of it standing in for server.ts's `/_ws/agent` branch.
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Server, ServerWebSocket } from 'bun';
+// The gate the cloud agent's Worker runs: its rewrite of a provider's error is what the sidecar sees.
+// @ts-expect-error plain .mjs with no declaration file
+import { gate } from '../../agent/egress-gate.mjs';
 import type { AgentAuthority } from '../agent-relay/authority.ts';
 import { createAgentRelay, decodeTicket, withAgentSockets } from '../agent-relay/relay.ts';
 import { createAgentRelayRoutes } from '../routes/agent-relay.ts';
@@ -113,6 +116,8 @@ interface Sidecar {
   startReply: { status: number; body: unknown };
   /** push a frame to the (one) connected relay socket */
   push(frame: unknown): void;
+  /** close the (one) connected relay socket from the sidecar's side, with a close reason */
+  closeLive(code: number, reason: string): void;
   connected(): boolean;
   close(): void;
 }
@@ -127,6 +132,7 @@ function fakeSidecar(): Sidecar {
     received: [],
     startReply: { status: 200, body: { ok: true } },
     push: (f) => live?.send(typeof f === 'string' ? f : JSON.stringify(f)),
+    closeLive: (code, reason) => live?.close(code, reason),
     connected: () => live !== null,
     close: () => server.stop(true),
   };
@@ -1295,5 +1301,137 @@ describe('pieces', () => {
     h.message?.({ data: { kind: 'agent' } } as never, 'x');
     h.message?.({ data: { kind: 'collab' } } as never, 'x');
     expect(calls).toEqual(['agent-open', 'base-open', 'agent-msg', 'base-msg']);
+  });
+});
+
+// ------------------------------------------------- the key is never in a frame (DDR-253)
+//
+// The person's provider key lives in the agent Worker's session object and nowhere else; the sidecar holds
+// the placeholder. The relay forwards the sidecar's frames to the panel VERBATIM (it does not read an
+// `error` frame's text), so what keeps a key out of the panel is upstream: the egress gate rewrites a
+// provider's 401/403 (`providerRejected`) and any >= 400 body that echoes the key
+// (`apps/agent/egress-gate.mjs`, the `status === 401 || 403` and `errText.includes(key)` branches), and
+// the sidecar can only relay what the gate returned. These tests chain the real gate into the real relay,
+// then add what the relay itself holds (its pairing secret, the agent token, the ticket) to the sweep.
+
+describe('no key and no relay secret ever reaches the panel', () => {
+  const KEY = 'sk-ant-api03-CANARY-person-key-0123456789abcdefghij';
+  const GEMINI_KEY = 'AIzaCANARY-person-gemini-key-0123456789';
+  const gateSession = { project: 'proj', provider: 'anthropic', agentToken: () => 'mxa1.tok.sig' };
+
+  /** What a sidecar's Claude Code would read back for a provider reply, after the real gate. */
+  async function throughGate(reply: Response): Promise<{ status: number; text: string }> {
+    const res = await gate(
+      new Request('http://anthropic.internal/v1/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'claude-sonnet-4-5',
+          max_tokens: 16,
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      }),
+      {
+        session: gateSession,
+        keys: () => KEY,
+        fetch: async () => reply,
+        cellOrigin: 'https://cell.example.test',
+        log: () => {},
+      }
+    );
+    return { status: res.status, text: await res.text() };
+  }
+
+  test('a provider error echoing the key reaches the sidecar rewritten, and the panel sees only that', async () => {
+    const echoed = (status: number) =>
+      new Response(
+        JSON.stringify({ type: 'error', error: { message: `invalid x-api-key: ${KEY}` } }),
+        { status, headers: { 'content-type': 'application/json' } }
+      );
+    const seenBySidecar = [
+      await throughGate(echoed(401)),
+      await throughGate(echoed(403)),
+      await throughGate(echoed(400)),
+      await throughGate(echoed(500)),
+      await throughGate(new Response(`Incorrect API key provided: ${KEY}`, { status: 429 })),
+    ];
+    for (const r of seenBySidecar) expect(r.text).not.toContain(KEY.slice(0, 16));
+
+    const h = harness();
+    await h.start();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    // Claude Code in the container turns each reply into an error frame, and an ACP error payload
+    for (const r of seenBySidecar) {
+      h.sidecar.push({ t: 'error', chat: 'c1', message: `API Error: ${r.status} ${r.text}` });
+    }
+    h.sidecar.push({
+      t: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: `API Error: 401 ${seenBySidecar[0]?.text}` },
+      },
+      seq: 9,
+    });
+    await until(() => c.frames.filter((f) => f.includes('API Error')).length === 6);
+    expect(c.frames.join('\n')).not.toContain('sk-ant');
+    c.ws.close();
+  });
+
+  test('the sweep: nothing the relay or the sidecar closes with, sends or audits carries a key, the pairing secret or a token', async () => {
+    const h = harness();
+    const start = await h.start();
+    const startText = await start.text();
+    const c = await h.connect(SID_A);
+    await c.open;
+    await until(() => h.sidecar.connected());
+    const pairing = h.sidecar.relayHeaders[0] as string;
+    expect(pairing.length).toBeGreaterThanOrEqual(32);
+
+    // frames of every shape the sidecar emits on failure, none of them mentioning a secret
+    for (const frame of [
+      {
+        t: 'error',
+        code: 'checkout-failed',
+        chat: 'c1',
+        message: 'The project could not be copied.',
+      },
+      { t: 'error', chat: 'c1', message: 'Claude Code process exited with code 1' },
+      {
+        t: 'error',
+        code: 'agent-policy-violated',
+        reason: 'wrote outside the project',
+        message: 'x',
+      },
+      { t: 'turn-end', stopReason: 'error' },
+    ]) {
+      h.sidecar.push(frame);
+    }
+    await until(() => c.frames.filter((f) => f.includes('turn-end')).length === 1);
+
+    // a refusal frame of the relay's own
+    c.send({ t: 'rm-rf' });
+    await until(() => c.frames.some((f) => f.includes('unknown-frame')));
+
+    // the sidecar drops the socket with a close reason that names the key: the panel gets a fixed one
+    h.sidecar.closeLive(1011, `provider said invalid key ${KEY} ${GEMINI_KEY}`);
+    const closed = await c.closed;
+    expect(closed.code).toBe(4002);
+    expect(closed.reason).toBe('agent-disconnected');
+
+    const everything = [
+      startText,
+      ...c.frames,
+      closed.reason,
+      JSON.stringify(h.rig.audits),
+      JSON.stringify(h.rig.minted),
+    ].join('\n');
+    for (const secret of [pairing, 'sk-ant', 'AIza', KEY, GEMINI_KEY]) {
+      expect(everything).not.toContain(secret);
+    }
+    // the agent token went to the sidecar and nowhere the person's browser can read
+    expect(JSON.stringify(h.sidecar.starts)).toContain('mxa1.fake-');
+    expect([startText, ...c.frames].join('\n')).not.toContain('mxa1.');
   });
 });
