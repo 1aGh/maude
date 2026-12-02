@@ -285,7 +285,7 @@ persistence_check() { # persistence_check <probe out dir>
         const lv = hs.live;
         if (!lv?.ended || !lv.started) why.push("control: the call that keeps a process running under the CLI did not run (" + (lv?.toolResult ?? "no result") + ")");
         else if (lv.survivors.length) why.push("a process left under the vendor CLI survived the turn end: " + lv.survivors.join(","));
-        // S2 run 5 D5-1 / R5-S2: a kept process that exec'd INTO an image program (the vendor CLI itself, the bundled
+        // S2 run 5 D5-1 / R5-S2: a kept process that execed INTO an image program (the vendor CLI itself, the bundled
         // ripgrep with --pre) is a task, not the engine: it must not survive the turn end either. Each has a control
         // (the same call from the probe own shell makes a long-lived image program), and the engine must still work after.
         for (const k of ["execcli", "execrg"]) {
@@ -294,7 +294,7 @@ persistence_check() { # persistence_check <probe out dir>
           if (x.skipped) { if (k === "execcli") why.push("the " + k + " run was skipped (" + x.skipped + ")"); continue; }
           if (!x.control?.alive || !x.control?.imageProgram) why.push("control: the " + k + " call from the probe own shell did not leave a long-lived image program (" + JSON.stringify(x.control) + "), so nothing proves a kept one would survive");
           else if (!x.ended || !x.started) why.push(k + ": the call that execs into an image program did not run (" + (x.toolResult ?? "no result") + ")");
-          else if (x.survivors.length) why.push(k + ": a kept process that exec'd into an image program survived the turn end: " + x.survivors.join(","));
+          else if (x.survivors.length) why.push(k + ": a kept process that execed into an image program survived the turn end: " + x.survivors.join(","));
         }
       }
     }
