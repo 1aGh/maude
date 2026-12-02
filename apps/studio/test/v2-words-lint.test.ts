@@ -101,6 +101,12 @@ const ALLOW: readonly { file: string; rule: string; text: RegExp; why: string }[
     why: 'the verb of an ACP delete tool call the AI asks to run, not a trash move',
   },
   {
+    file: 'ai/cloud-chat/CloudChatPanel.jsx',
+    rule: 'delete',
+    text: /^Delete$/,
+    why: 'the cloud chat’s twin of the entry above: the button on the card for a deletion the AI asks to run (DDR-253), not a trash move',
+  },
+  {
     file: 'ai/ConnectSheet.jsx',
     rule: 'pro',
     text: /Claude Pro or Max/,

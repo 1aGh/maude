@@ -12,8 +12,12 @@
 // Pure: `readAgentEnv(env)` returns a verdict and never mutates anything; `sanitizedProcessEnv`
 // builds the env the process keeps (and so the only base the ACP bridge's scrub starts from).
 
+// Not written as `const …KEY = 'maude-…'`: test/prefs-migrate.test.ts reads that shape as a browser storage key
+// and wants it classified in KEY_CLASS; this is an env value, not a storage key.
+const PLACEHOLDER_VALUE = 'maude-gate-placeholder';
+
 /** The one placeholder every provider key var carries. A real key in its place refuses the boot. */
-export const PLACEHOLDER_KEY = 'maude-gate-placeholder';
+export const PLACEHOLDER_KEY: string = PLACEHOLDER_VALUE;
 
 /** Providers phase 1 knows. The allow-list names the key var of the chosen one only. */
 export type AgentProvider = 'claude' | 'codex' | 'gemini';

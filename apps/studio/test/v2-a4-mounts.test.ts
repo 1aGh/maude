@@ -45,7 +45,8 @@ describe('A4 host mounts', () => {
 
   test('S5.12 — the AI chat gets the role (read-only) and the project name', async () => {
     const app = await read('client/app.jsx');
-    const assistant = app.slice(app.indexOf('const renderAssistant = () => ('));
+    // the desktop's chat island (a browser tab on a Cloud project mounts the cell's CloudChatPanel instead, Task 2.5)
+    const assistant = app.slice(app.indexOf('const renderDesktopAssistant = () => ('));
     const panel = assistant.slice(0, assistant.indexOf('/>'));
     expect(panel).toContain('<ChatPanel');
     expect(panel).toContain('readOnly={viewerMode}');

@@ -173,6 +173,15 @@ const CANVAS_ONLY_REFUSED = new Set([
   '/_api/shell/clip-export',
   '/_api/shell/clip-asset',
   '/_api/shell/clip-import',
+  // Task 2.4 (DDR-253) — the cloud cell's agent relay (routes/agent-relay.ts): the one `project`-class door that
+  // lives in a CELL, not only on a desktop. `status` is a read with no scope check (it answered 200 `{enabled}` to a
+  // canvas-only session); start/stop/confirm carry a role check of their own, and are listed so the whole door
+  // refuses a canvas-only session alike — an agent edits the whole project, never one canvas (the socket
+  // `/_ws/agent` already refuses a session with no summoning role)
+  '/_api/agent/status',
+  '/_api/agent/start',
+  '/_api/agent/stop',
+  '/_api/agent/confirm',
 ]);
 
 /** Is `pathname` a project-level route a canvas-only session is refused outright (p8-c4)? */

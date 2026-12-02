@@ -21,6 +21,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StIcon } from '../../../shell/icons.jsx';
+import { reasonProps } from '../../access/disabled-reason.js';
 import { FOCUS_AI_EVENT, focusComposer } from '../panel-focus.js';
 import PermissionCard from '../PermissionCard.jsx';
 import { aiAuthorLabel, NOTES, PROVIDER_LABEL, parseMarkdown, viewOf } from './cloud-chat-model.js';
@@ -199,6 +200,12 @@ function HeldCard({ held, onConfirm, onKeep }) {
     );
   }
   const isHold = kind !== 'delete';
+  // the line the card shows under its title — and what the go button says while it is off (it is off until the
+  // project has said what the action would do)
+  const waiting =
+    step === 'failed'
+      ? copy.failed(rel)
+      : (held.description ?? 'Asking the project what this would do…');
   const from = isHold ? sourcesLine(held.sources) : null;
   return (
     // biome-ignore lint/a11y/useSemanticElements: an inline card of answer buttons in the chat, not a form fieldset
@@ -222,9 +229,7 @@ function HeldCard({ held, onConfirm, onKeep }) {
         </p>
       ) : null}
       <p className="ai-nc-d" data-testid={isHold ? 'cloud-chat-hold-text' : 'cloud-chat-held-text'}>
-        {step === 'failed'
-          ? copy.failed(rel)
-          : (held.description ?? 'Asking the project what this would do…')}
+        {waiting}
       </p>
       {from ? (
         <p className="ai-nc-d" data-testid="cloud-chat-hold-sources">
@@ -245,6 +250,7 @@ function HeldCard({ held, onConfirm, onKeep }) {
           className={copy.goClass}
           data-testid={isHold ? 'cloud-chat-hold-go' : 'cloud-chat-held-delete'}
           disabled={step !== 'ready'}
+          {...reasonProps(step !== 'ready', waiting)}
           onClick={() => onConfirm(held.key)}
         >
           {copy.go}
@@ -352,6 +358,7 @@ function Composer({ open, running, onSend, onStop }) {
           className="btn btn--sm btn--primary"
           data-testid="cloud-chat-send"
           disabled={!open || !text.trim()}
+          {...reasonProps(!open, 'The AI is not connected')}
           onClick={submit}
         >
           Send
