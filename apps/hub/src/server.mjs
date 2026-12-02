@@ -1031,6 +1031,10 @@ export function createHub(config = {}) {
         audit,
         provenance: writeProvenance,
         audiences: audienceLookup,
+        // S2 run 5, D5-4: a live design-library grant (a non-member reading one design system, dark unless
+        // MAUDE_DS_LIBRARY_GRANTS=1) is an audience narrower than the project. `dsGrants` is built further
+        // down; the thunk runs per request, long after. Only this cell holds these grants.
+        dsGrantAudience: () => dsGrants.enabled() && dsGrants.list().length > 0,
       })
     : null;
   const agentControlToken = agentControl ? randomBytes(32).toString('hex') : null;

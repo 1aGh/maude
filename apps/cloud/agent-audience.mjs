@@ -10,6 +10,10 @@
 //     the project, a share link that is still on and names a canvas, and a canvas invitation still open.
 //     A guest who has not opened the link yet is exactly the person the cell cannot see.
 //
+// Not known here, by design: a design-library grant (`mdsg_…`, MAUDE_DS_LIBRARY_GRANTS=1) lets a non-member read
+// one design system. Those live only in the cell's own `ds-grants.db` — the control plane never sees them — so the
+// CELL gate counts them (`agent-control.mjs` `dsGrantAudience`, S2 run 5 D5-4).
+//
 // Fail closed: a database that cannot answer — a missing table included — counts as an audience.
 
 const PROJECT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
