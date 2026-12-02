@@ -379,7 +379,7 @@ Execute in order. Each task is a self-contained slice.
 #### Task L: LIVE check on isolated Workers (2026-12-02)
 
 - **Done (2026-12-02, note § "Live check").** Real `apps/agent` + real `agent-outbound.mjs` on isolated `maude-e2e-spike-*` Workers on the production account (approved: "Yes, isolated"), all deleted after and verified by the lead (`containers list` / `images list`: 0 spike entries). WebSocket through `agent.internal` PASS; F8 62.5 min with no cut on any hop; idle stop at 10.03 min; dummy-key chat ends `key-rejected`, the cell leg carries the current agent token (6/6); container env = allow-list only; 12/12 outside targets blocked; cold start p50 7.0 s / p95 7.65 s. Task 2.4's live gate is met.
-- **Found:** the checkout races the session going `active` (9 of 18 starts): L1 (`egress()` waits for a pending start) and L2 (sidecar retries the first read, resends checkout state on attach) — in progress.
+- **Found:** the checkout races the session going `active` (9 of 18 starts): L1 (`egress()` waits, bounded ~2 min, for a pending start) and L2 (sidecar retries `bootstrap()` 4× over ~9.5 s on a gate refusal or connect error; `attach` resends the checkout state) — **fixed, merge `d28fc3fd4`**, fail-first tests in `apps/agent/test/session-core.test.mjs` and `apps/studio/test/agent-mode-checkout-start.test.ts` (agent 157/157, agent-mode + relay 141/141). Not yet re-run live.
 - **Owed:** L3 cleanup recipe (`wrangler delete` leaves container applications billing; delete them by id) goes into the S2 / deploy runbook; L4 re-run the egress matrix once interception is live, to separate "blocked" from "not ready yet".
 
 ### Part 3: render-backed verbs (after Part 2 soaks)
