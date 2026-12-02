@@ -129,6 +129,12 @@ export const MAX_START_BODY_BYTES = 8 * 1024;
  */
 export const START_BACKOFF_MS = Object.freeze([1_000, 2_000, 4_000, 8_000, 16_000, 30_000]);
 
+/**
+ * Slack past the backoff schedule for the egress wait only: a request that reaches the object while
+ * the session is still `starting` waits for the start for at most the backoff schedule plus this.
+ */
+export const START_ATTEMPT_MS = 60_000;
+
 /** The start errors that mean "not yet", as opposed to "no". */
 export const TRANSIENT_START_RE =
   /container is not running|not running|no container instance|provisioning|not ready/i;

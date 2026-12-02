@@ -326,10 +326,14 @@ export function createAgentSession(deps: AgentSessionDeps) {
         checkout: status,
       };
     },
-    /** The relay's socket. `null` = nobody attached (the bridge's detached timeout then denies cards). */
+    /**
+     * The relay's socket. `null` = nobody attached (the bridge's detached timeout then denies cards).
+     * A relay that attaches after the checkout settled was not there to hear it, so it is told now.
+     */
     attach(send: ((frame: Frame) => void) | null) {
       sink = send;
       if (!send) detachedSince = now();
+      else if (status.state !== 'filling') emit({ t: 'checkout', ...status });
     },
     async onFrame(frame: Frame) {
       switch (frame.t) {

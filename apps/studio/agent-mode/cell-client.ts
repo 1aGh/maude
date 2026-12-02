@@ -31,11 +31,16 @@ export const MAX_JSON_BYTES = 32 * 1024 * 1024;
 export const MAX_FILE_BYTES = 256 * 1024 * 1024;
 export const MAX_BLOB_BYTES = 16 * 1024 * 1024;
 
+/** The egress gate's own refusal (apps/agent session-core `refused()`), as opposed to the cell's answer. */
+export const GATE_HEADER = 'x-maude-gate';
+
 export class CellError extends Error {
   constructor(
     readonly status: number,
     readonly what: string,
-    readonly body: unknown = null
+    readonly body: unknown = null,
+    /** True when the gate refused the request itself (`x-maude-gate: refused`): the cell never saw it. */
+    readonly gateRefused = false
   ) {
     super(`cell ${what}: HTTP ${status}`);
     this.name = 'CellError';
@@ -109,12 +114,37 @@ export interface CellClientOptions {
   fetch?: FetchLike;
   /** Per-request timeout; the container hops cut one HTTP stream at ~5 minutes (B0), so stay far under. */
   timeoutMs?: number;
+  /**
+   * Waits between the tries of the FIRST read (`bootstrap`), which retries on a gate refusal or a
+   * connect error: the sidecar boots before the session object has seen the container come up, and
+   * its gate refuses until then. Default: four tries over ~10 s. `[]` = one try.
+   */
+  retryDelaysMs?: number[];
+  /** Test seam for the wait between tries. */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+const FIRST_READ_RETRY_MS = [1_000, 2_500, 6_000];
 
 export function createCellClient(opts: CellClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const doFetch: FetchLike = opts.fetch ?? ((u, i) => fetch(u, i));
   const timeoutMs = opts.timeoutMs ?? 60_000;
+  const retryDelays = opts.retryDelaysMs ?? FIRST_READ_RETRY_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+
+  /** Run a read; retry it (bounded) only when the gate refused it or the connection never happened. */
+  async function retrying<T>(read: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await read();
+      } catch (err) {
+        const notReady = err instanceof CellError ? err.gateRefused : true;
+        if (!notReady || attempt >= retryDelays.length) throw err;
+        await sleep(retryDelays[attempt] as number);
+      }
+    }
+  }
 
   async function call(
     path: string,
@@ -140,7 +170,8 @@ export function createCellClient(opts: CellClientOptions) {
   async function json<T>(path: string, what: string, max = MAX_JSON_BYTES): Promise<T> {
     const res = await call(path, { headers: { accept: 'application/json' } });
     const bytes = await readCapped(res, max, what);
-    if (!res.ok) throw new CellError(res.status, what);
+    if (!res.ok)
+      throw new CellError(res.status, what, null, res.headers.get(GATE_HEADER) === 'refused');
     try {
       return JSON.parse(new TextDecoder().decode(bytes)) as T;
     } catch {
@@ -202,7 +233,8 @@ export function createCellClient(opts: CellClientOptions) {
         return false;
       }
     },
-    bootstrap: () => json<Bootstrap>(`/api/projects/${PROJECT}/v1/bootstrap`, 'bootstrap'),
+    bootstrap: () =>
+      retrying(() => json<Bootstrap>(`/api/projects/${PROJECT}/v1/bootstrap`, 'bootstrap')),
     async blob(hash: string): Promise<string | null> {
       if (!/^[0-9a-f]{64}$/.test(hash)) return null;
       const res = await call(`/api/projects/${PROJECT}/v1/blobs/${hash}`, {
