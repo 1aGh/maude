@@ -460,7 +460,7 @@ Web-only feature (browser studio). Native iOS/Android are not applicable and are
 - [ ] The cell binary, `CLOUD_ELIMINATED`, `CLOUD_FORBIDDEN_STRINGS`, the REFUSED `/_api/acp/*` + `/_api/agents` entries and the browser-free cell guards are byte-identical to v2.3.0
 - [x] The sidecar env is the allow-list only, proven by a test and a deployed env dump (`session-config.test.mjs`; live check row 5, 2026-12-02)
 - [x] Egress allow-list proven red/green on a deployed sidecar (live check 2026-12-02: 12/12 outside targets blocked; provider leg via the gate reached api.anthropic.com, cell leg 6/6 with the agent token; L4 re-run after interception is live still owed)
-- [ ] The key is never in a log, response, frame, cell request body or test snapshot (tests)
+- [x] The key is never in a log, response, frame, cell request body or test snapshot (tests; merge `4a56a3a72`: the Worker's real logger, every non-egress response, the cell leg, provider errors through the real gate and relay to the panel, the entrypoint for every provider, the hub, and a tracked-file sweep for key-shaped strings — each seen red on a planted leak. Residual: no scrubber on the agent's own stdout, a masked partial provider echo passes)
 - [ ] Desktop chat path and e2e lanes unchanged
 - [ ] DDR-253 Accepted; roadmap regen committed; What's New entry at GA
 
