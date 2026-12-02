@@ -131,6 +131,13 @@ CELL_ZONE = "cloud.maude.sh"
 #                          over and a new one needs a new ticket). Pair it with the control plane's
 #                          AI_AGENT_KILL (runbook: .ai/runbooks/cloud-agent-key-leak.md).
 
+# Workers Logs stay on for the Worker's own `console` lines (paths, statuses, refusal reasons; never a
+# key). The per-request INVOCATION record is off (S2 S-2): the binding secret (`x-maude-agent-binding`)
+# and the relay secret (`x-maude-relay`) travel as request headers whose names dodge Cloudflare's
+# auth/key/token redaction, and a header must never land in a log we do not control.
 [observability]
 enabled = true
 head_sampling_rate = 1
+
+[observability.logs]
+invocation_logs = false

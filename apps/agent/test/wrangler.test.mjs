@@ -30,6 +30,16 @@ test('no route, no custom domain, no preview URL: the Worker has no way in but t
   assert.match(live, /^workers_dev = true$/m);
 });
 
+test('Workers Logs keep no invocation record: the binding and relay secrets travel as request headers (S2 S-2)', () => {
+  // `invocation_logs = false` drops the per-request record (URL, headers) but keeps the Worker's
+  // own console lines, which carry only paths, statuses and refusal reasons.
+  const section = live.match(/^\[observability\.logs\]\n([\s\S]*?)(?=\n\[|$)/m);
+  assert.ok(section, 'no [observability.logs] table');
+  assert.match(section[1], /^invocation_logs = false$/m);
+  assert.match(live, /^\[observability\]\nenabled = true$/m, "the Worker's own log lines stay on");
+  assert.doesNotMatch(live, /^invocation_logs = true$/m);
+});
+
 test('one container class per provider image, each capped at 2 and standard-1', () => {
   assert.equal(containers.length, Object.keys(PROVIDERS).length);
   for (const cfg of Object.values(PROVIDERS)) {
