@@ -737,3 +737,92 @@ for (const [provider, what, plant] of LOCK_REDS) {
     assert.match(r.err, /runtime config is not locked/);
   });
 }
+
+// ------------------------------------------------------------ the key is never printed (DDR-253)
+//
+// What this covers: the ENTRYPOINT itself never writes a value it was handed. It names variables and fixed
+// phrases only, on every refusal path (one case per allow-listed variable, with a key-shaped canary as its
+// value) and on a clean boot (silence, then the agent's own output). What it does not cover: the agent's
+// stdout/stderr. The entrypoint `exec`s the agent, so there is no scrubber in between; the guarantee for
+// that output is upstream, in the env (the agent holds only the placeholder, asserted above) and in the
+// gate's rewrite of provider errors (apps/agent/test/egress-gate.test.mjs, the console canary).
+
+const CANARY_KEY = 'sk-ant-api03-CANARY-person-key-0123456789abcdefghij';
+const CANARY_GEMINI = 'AIzaCANARY-person-gemini-key-0123456789';
+const FRAGMENTS = [
+  CANARY_KEY,
+  CANARY_KEY.slice(0, 16),
+  CANARY_GEMINI,
+  'CANARY-person',
+  'CANARY-short',
+];
+
+function assertSilentAbout(r, label) {
+  const text = `${r.out}\n${r.err}`;
+  for (const f of FRAGMENTS) assert.ok(!text.includes(f), `${label}: the entrypoint printed ${f}`);
+}
+
+test('no refusal path prints the value it refused, for every variable the starter may pass', () => {
+  const variants = [
+    ['MAUDE_AGENT_PROVIDER', CANARY_KEY],
+    ['MAUDE_AGENT_CELL_URL', `https://cell.example/?k=${CANARY_KEY}`],
+    ['MAUDE_AGENT_CELL_URL', `https://${CANARY_KEY}@cell.example`],
+    ['MAUDE_AGENT_SESSION', CANARY_KEY],
+    ['MAUDE_AGENT_SESSION', `bad!${CANARY_KEY}`],
+    ['MAUDE_AGENT_PORT', CANARY_KEY],
+    ['MAUDE_NO_EGRESS', CANARY_KEY],
+    ['CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', CANARY_KEY],
+    // the key variable: the real-looking shape, an off-shape value, and a value with a second line
+    ['ANTHROPIC_API_KEY', CANARY_KEY],
+    ['ANTHROPIC_API_KEY', `plain-${CANARY_KEY.slice(7)}`],
+    ['ANTHROPIC_API_KEY', 'CANARY-short-key-1'], // too short to look real: the "not the placeholder" branch
+    ['ANTHROPIC_API_KEY', `${PLACEHOLDER}\nFOO=${CANARY_KEY}`],
+  ];
+  for (const [name, value] of variants) {
+    const r = run(image('claude'), goodEnv('claude', { [name]: value }));
+    assert.equal(r.code, 78, `${name} did not refuse: ${r.out}${r.err}`);
+    assert.equal(r.out, '', `${name}: the agent started anyway`);
+    assertSilentAbout(r, name);
+  }
+  // the other two images, with their own key variable and shape
+  for (const [provider, keyvar, key] of [
+    ['codex', 'OPENAI_API_KEY', 'sk-proj-CANARY-person-key-0123456789abcdefghij'],
+    ['gemini', 'GEMINI_API_KEY', CANARY_GEMINI],
+  ]) {
+    const r = run(image(provider), goodEnv(provider, { [keyvar]: key }));
+    assert.equal(r.code, 78, provider);
+    assert.ok(
+      !`${r.out}${r.err}`.includes('CANARY'),
+      `${provider}: the entrypoint printed the value`
+    );
+  }
+});
+
+test('a variable whose NAME is not allowed is named and its value (a key) is not', () => {
+  for (const name of [
+    'MY_PROVIDER_THING',
+    'LLM_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'GEMINI_API_KEY',
+  ]) {
+    const r = run(image('claude'), goodEnv('claude', { [name]: CANARY_KEY }));
+    assert.equal(r.code, 78, name);
+    assert.match(r.err, new RegExp(name));
+    assertSilentAbout(r, name);
+  }
+});
+
+test('a clean boot prints nothing of its own, and the agent sees the placeholder, never a key', () => {
+  const d = image('claude');
+  // `env` is the agent command: its output is the agent's own, the entrypoint adds nothing to it
+  const withEnv = run(d, goodEnv('claude', { ANTHROPIC_API_KEY: PLACEHOLDER }));
+  assert.equal(withEnv.code, 0, withEnv.err);
+  assert.equal(withEnv.err, '', 'the entrypoint wrote to stderr on a clean boot');
+  assertSilentAbout(withEnv, 'env');
+  assert.equal(parseEnv(withEnv.out).get('ANTHROPIC_API_KEY'), PLACEHOLDER);
+  // a command that prints nothing leaves nothing: no banner, no echo of the allow-list's values
+  const quiet = run(d, goodEnv('claude'), ['true']);
+  assert.equal(quiet.code, 0);
+  assert.equal(quiet.out, '');
+  assert.equal(quiet.err, '');
+});
