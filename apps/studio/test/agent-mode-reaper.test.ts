@@ -257,6 +257,8 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
       layout: { root, work, chat, bin: join(root, 'bin') },
       client: createCellClient({ baseUrl: 'http://cell.internal', fetch: cell.fetch }),
       descriptor,
+      // No relay here to answer `reads-reported` (S2 run 2 R-B2): don't wait for its ack.
+      reportAckMs: 0,
       makeBridge: (o) => {
         state.bridgeOpts = o;
         return bridge;
