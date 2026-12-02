@@ -21,6 +21,8 @@ describe('every Maude-minted credential is redacted', () => {
     ['personal-token', `mpt_${'a'.repeat(48)}`],
     ['handoff-code', `mhc_${'b'.repeat(64)}`],
     ['device-code', `mdc_${'c'.repeat(48)}`],
+    ['agent-ticket', `mat_${'e'.repeat(40)}.${'S'.repeat(43)}`],
+    ['agent-token', 'mxa1.AGENT-TOKEN-for-tests-0123456789'],
     // The one the JWT rule structurally cannot see: TWO parts, not three,
     // because the project token deliberately is not a JWT (DDR-204).
     ['project-token', 'eyJlbWFpbCI6ImFAYi5jbyJ9.c2lnbmF0dXJlLXRoYXQtaXMtbG9uZy1lbm91Z2g'],

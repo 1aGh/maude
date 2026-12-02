@@ -63,6 +63,20 @@ export const CREDENTIAL_GRAMMARS: CredentialGrammar[] = [
     pattern: /\bmcg_[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
   },
   {
+    id: 'agent-ticket',
+    mintedBy:
+      'apps/cloud/ai-key-handout.mjs (mintTicket) — the single-use hand-off a cell relays to its agent sidecar (DDR-253)',
+    // `mat_<base64url payload>.<base64url mac>`, payload = the account's e-mail, project and session. Not a JWT
+    // either (two parts), so the JWT rule cannot see it.
+    pattern: /\bmat_[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+  },
+  {
+    id: 'agent-token',
+    mintedBy:
+      'apps/hub/src/agent-token.mjs (AGENT_TOKEN_PREFIX) — the bearer a cell holds to its own agent sidecar (DDR-253)',
+    pattern: /\bmxa1\.[A-Za-z0-9._~+/=-]{8,4000}/g,
+  },
+  {
     id: 'project-token',
     mintedBy: 'apps/cloud/cell-token.mjs (mintProjectToken) — base64url payload.mac',
     // TWO parts, not three. This is the one the JWT rule structurally cannot
