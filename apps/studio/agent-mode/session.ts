@@ -38,7 +38,7 @@ import {
 import type { AgentEnvConfig } from './env.ts';
 import type { SessionLayout } from './provider.ts';
 import { createReadTracker } from './reads.ts';
-import { reapOrphans } from './reaper.ts';
+import { type EngineRecord, readProcTable, reapOrphans, recordEngine } from './reaper.ts';
 
 export const PROTOCOL = 1;
 /** The panel's "web off" switch is not the person's here: a cloud session has no web (S1: web off). */
@@ -66,6 +66,9 @@ export interface AgentSessionDeps {
   makeBridge?: (opts: AcpBridgeOptions) => AcpBridge;
   /** What runs at a turn's end and on cancel: kills what the turn left running (reaper.ts). Test seam. */
   reap?: () => Promise<unknown>;
+  /** Test seams of the default sweep: the sweep itself, and the recording of the engine (reaper.ts). */
+  reapOrphans?: typeof reapOrphans;
+  recordEngine?: (adapter: number | null, native: boolean) => EngineRecord | null;
   /**
    * Puts the vendor CLI's user-level config folder back to what Maude wrote (provider.ts
    * `resetClaudeUserConfig`; Claude only). Runs before every adapter spawn, before every turn and at every
@@ -91,13 +94,29 @@ export function createAgentSession(deps: AgentSessionDeps) {
   const { config, layout, client, descriptor } = deps;
   const now = deps.now ?? Date.now;
   const reportAckMs = deps.reportAckMs ?? 5_000;
+  const native = descriptor.launch.kind === 'native-acp';
+  // S2 run 5 D5-1 / R5-S2: which processes ARE the engine, recorded when the adapter's handshake is done and no tool
+  // call can exist (the bridge's `onEngineReady`); the sweep spares those and kills every other process below the
+  // CLI, even one that has `exec`ed into an image program. Null until recorded, then the sweep kills nothing below
+  // the CLI (it cannot tell the engine from a task, so it does not guess).
+  let engine: EngineRecord | null = null;
+  const record =
+    deps.recordEngine ??
+    ((adapter: number | null, isNative: boolean) =>
+      recordEngine(readProcTable(), {
+        uid: process.getuid?.() ?? -1,
+        adapter,
+        native: isNative,
+      }));
+  const sweep = deps.reapOrphans ?? reapOrphans;
   const reap =
     deps.reap ??
     (() =>
-      reapOrphans({
+      sweep({
         adapterPid: bridge?.adapterPid ?? null,
         // a native-ACP agent (Gemini) is its own CLI: its tool calls are children of the pid we spawned
-        native: descriptor.launch.kind === 'native-acp',
+        native,
+        engine,
       }));
   const repair = (when: 'spawn' | 'turn' = 'turn') => {
     try {
@@ -209,7 +228,19 @@ export function createAgentSession(deps: AgentSessionDeps) {
         ...(claude ? {} : { agentCli: true }),
       })}\n\n${CLOUD_BRIEF_ADDENDUM}${status.state === 'ready' ? `\n\n${status.report.provenanceBrief}` : ''}`,
       plugins: claude ? deps.plugins : undefined,
-      beforeSpawn: () => repair('spawn'),
+      // Before EVERY adapter spawn: end what the last adapter left (its children are orphans now), THEN put the
+      // config back, so nothing that outlived it can write between the two (S2 run 5 R5-S3).
+      beforeSpawn: async () => {
+        await sweepQuietly();
+        repair('spawn');
+      },
+      onEngineReady: () => {
+        try {
+          engine = record(b.adapterPid, native);
+        } catch {
+          engine = null; // nothing recorded: the sweep then kills nothing below the CLI
+        }
+      },
       // No folder grants in a cloud session: the agent reads the checkout and the bundled plugin only.
       readOnlyRoots: () => [],
       readRoots: () => [],
@@ -330,7 +361,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
       // The sidecar took this prompt: the Worker counts the person as active from this frame, not from the
       // prompt it saw pass (a prompt answered `busy` or `checkout-failed` spends nothing; S2 run 2 R-S3).
       emit({ t: 'turn-start' });
-      repair();
+      await reapQuietly(); // sweep, then repair: a survivor cannot write back between the two (R5-S3)
       const { stopReason, refusal } = await b.prompt(text, chatId);
       emit({ t: 'connected', sessionId: b.sessionId });
       if (stopReason === 'end_turn') await writeBack();
@@ -360,7 +391,16 @@ export function createAgentSession(deps: AgentSessionDeps) {
    * (they are sent before this runs).
    */
   async function reapQuietly() {
+    await sweepQuietly();
     repair();
+  }
+
+  /**
+   * The sweep alone. Always BEFORE the repair that follows it (S2 run 5 R5-S3): a process the sweep ends cannot
+   * rewrite the repaired files afterwards, whereas one that is still running when the repair finishes could
+   * write skills, the shim or a start-up file back before the sweep got to it.
+   */
+  async function sweepQuietly() {
     try {
       await reap();
     } catch {

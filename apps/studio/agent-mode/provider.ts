@@ -31,6 +31,7 @@ import {
   accessSync,
   chmodSync,
   constants as fsConstants,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -38,7 +39,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 
 import { maudeAgentHomePath } from '../acp/policy/agent-home.ts';
 import { CODEX_HOME_FOREIGN, MAUDE_CODEX_CONFIG_TOML } from '../acp/policy/codex-home.ts';
@@ -325,8 +326,39 @@ export const AGENT_HOME_STARTUP = [
  *               the vendor CLI (outside the bash sandbox) runs `git status` for its context, or Codex snapshots;
  *   `.env`, `.gemini`  Gemini's dotenv is read from the working folder before HOME's, with `.gemini/.env`;
  *   `.agents`   Codex's repository skills; `.codex`: its project config layer (a session folder it trusts).
+ * `<work>/.claude` is NOT here: the ACP session reads Claude's user layer only (`settingSources: ['user']`, so a project
+ * `.claude` is inert), and Claude's own bash sandbox bind-mounts `.claude/commands` (and its siblings) read-only, which
+ * fails with "Can't create file ... Read-only file system" when the folder is gone (measured, S2 run 5 image gate).
  */
 export const AGENT_WORK_STARTUP = ['.git', '.env', '.gemini', '.agents', '.codex'] as const;
+
+/**
+ * Instruction files a vendor CLI loads from the working folder AND every folder above it (S2 run 5 N3), written
+ * by an agent that was told to by a canvas it read: they would steer the NEXT turns as the person's own project
+ * instructions. Claude reads `CLAUDE.md` / `CLAUDE.local.md` on the way up from its working folder whatever
+ * `settingSources` says (acp/write-scope.ts), Codex `AGENTS.md` (and its override), Gemini `GEMINI.md` from its
+ * working folder up to the root, which it no longer stops short of now that the working folder has no `.git`
+ * (the removal above), and Claude's `.mcp.json` declares project MCP servers.
+ *
+ * REMOVED, not switched off: no CLI has a setting that turns off just these for the working folder and its
+ * parents and still loads the project's own, which are INSIDE the design root (`<work>/.design/`, placed by the
+ * checkout, never touched here) and must keep loading. The checkout puts nothing above the design root, so a file
+ * of this name in any folder the agent can write above it is the agent's own. Every ancestor the agent's uid can
+ * write is cleared (`agentInstructionFolders`); the rest of the way up to `/` is root-owned.
+ */
+export const AGENT_INSTRUCTION_FILES = [
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'GEMINI.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
+  '.mcp.json',
+] as const;
+
+/** The working folder and every folder above it that the agent's uid can write: the session folder, `.maude-agent`, HOME, HOME's parent. */
+export function agentInstructionFolders(layout: SessionLayout, home: string): string[] {
+  return [...new Set([layout.work, layout.root, dirname(layout.root), home, dirname(home)])];
+}
 
 /**
  * Process env that stops git reading ANY global or system config in the agent's tree, whatever a shell call
@@ -370,26 +402,84 @@ export function agentGitEnv(ceiling: string): Record<string, string> {
   return env;
 }
 
-/** Remove `AGENT_HOME_STARTUP` from `home`. Never throws; a missing entry is the normal case. */
-export function resetAgentHomeStartup(home: string): void {
-  for (const rel of AGENT_HOME_STARTUP) {
+/** What `p` is, without following it: a real folder, a link or a file (`other`), or nothing. */
+function kindOf(p: string): 'dir' | 'other' | 'missing' {
+  try {
+    const st = lstatSync(p);
+    return st.isDirectory() && !st.isSymbolicLink() ? 'dir' : 'other';
+  } catch {
+    return 'missing';
+  }
+}
+
+/**
+ * Remove each of `rels` (slash-separated, below `anchor`) WITHOUT ever going through a link (S2 run 5 D5-2). The
+ * agent's uid owns every folder of its HOME, so `ln -s <dir> ~/.gemini` made `rmSync(~/.gemini/GEMINI.md)` delete
+ * inside a folder of the agent's choosing, and left the CLI reading `~/.gemini/GEMINI.md` through the link where
+ * the agent can rewrite it after the repair. Each folder on the way is checked with `lstat`: a link (or a file) in
+ * the place of a folder is removed ITSELF and the path is left alone (nothing is below it), what a link points
+ * at is never touched. `anchor` is the one folder the caller trusts. Never throws; the others still go.
+ */
+export function removeUnder(anchor: string, rels: readonly string[]): void {
+  for (const rel of rels) {
     try {
-      rmSync(join(home, rel), { recursive: true, force: true });
+      const parts = rel.split('/').filter(Boolean);
+      const leaf = parts.pop();
+      if (!leaf) continue;
+      let cur = anchor;
+      let through = true;
+      for (const part of parts) {
+        cur = join(cur, part);
+        const kind = kindOf(cur);
+        if (kind === 'dir') continue;
+        if (kind === 'other') rmSync(cur, { recursive: true, force: true }); // the link itself, never its target
+        through = false;
+        break;
+      }
+      if (through) rmSync(join(cur, leaf), { recursive: true, force: true });
     } catch {
       /* a path that could not be removed is retried at the next moment; the others still go */
     }
   }
 }
 
-/** Remove each of `rels` under `dir`. Never throws; the others still go. */
-function removeAll(dir: string, rels: readonly string[]): void {
-  for (const rel of rels) {
-    try {
-      rmSync(join(dir, rel), { recursive: true, force: true });
-    } catch {
-      /* retried at the next moment */
-    }
+/**
+ * `<anchor>/<rel>` as a REAL folder, whatever the agent left there (S2 run 5 D5-2): every folder on the way that is
+ * a link or a file is removed itself (never followed) and made again, a missing one is made (owner-only). Returns
+ * the folder. Used where Maude WRITES (Claude's user settings, Codex's `config.toml`, the PATH shim), so a write
+ * never lands in a folder the agent chose, and the CLI never reads its config through a link.
+ */
+function ensureRealDir(anchor: string, rel: string): string {
+  let cur = anchor;
+  for (const part of rel.split('/').filter(Boolean)) {
+    cur = join(cur, part);
+    const kind = kindOf(cur);
+    if (kind === 'dir') continue;
+    if (kind === 'other') rmSync(cur, { recursive: true, force: true });
+    mkdirSync(cur, { recursive: true, mode: 0o700 });
   }
+  return cur;
+}
+
+/** Write `text` to `file` in place, after removing a link or a folder that stood in its place (never writing through one). */
+function writeFileNoFollow(file: string, text: string): void {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile()) rmSync(file, { recursive: true, force: true });
+  } catch {
+    /* missing: written fresh */
+  }
+  writeFileSync(file, text, { mode: 0o600 });
+}
+
+/** Remove `AGENT_HOME_STARTUP` from `home`. Never throws; a missing entry is the normal case. */
+export function resetAgentHomeStartup(home: string): void {
+  removeUnder(home, AGENT_HOME_STARTUP);
+}
+
+/** Remove each of `rels` under `dir`, through no link. Never throws; the others still go. */
+function removeAll(dir: string, rels: readonly string[]): void {
+  removeUnder(dir, rels);
 }
 
 /**
@@ -399,6 +489,7 @@ function removeAll(dir: string, rels: readonly string[]): void {
  */
 export function resetAgentWorkStartup(layout: SessionLayout, home: string): void {
   removeAll(layout.work, AGENT_WORK_STARTUP);
+  for (const dir of agentInstructionFolders(layout, home)) removeAll(dir, AGENT_INSTRUCTION_FILES);
   for (const dir of new Set([layout.root, dirname(layout.root), dirname(home)]))
     removeAll(dir, ['.env', '.gemini/.env']);
 }
@@ -419,6 +510,13 @@ export const CODEX_HOME_STARTUP: readonly string[] = [
   'instructions.md',
 ];
 export function resetCodexHomeStartup(codexHome: string): void {
+  try {
+    // `$CODEX_HOME` itself replaced by a link to a folder of the agent's (S2 run 5 D5-2): a real folder again, so
+    // `config.toml` is written here and not there, and Codex never reads its config through the link.
+    ensureRealDir(dirname(codexHome), basename(codexHome));
+  } catch {
+    return;
+  }
   removeAll(codexHome, CODEX_HOME_STARTUP);
   try {
     const tmp = join(codexHome, `.config.toml.${process.pid}.${Date.now()}.tmp`);
@@ -437,7 +535,14 @@ export function resetCodexHomeStartup(codexHome: string): void {
  */
 export function resetGeminiStartup(home: string): void {
   removeAll(home, GEMINI_HOME_FOREIGN);
-  removeAll(maudeAgentHomePath(GEMINI_HOME_NAME, { HOME: home }), GEMINI_HOME_FOREIGN);
+  // Maude's Gemini home sits under `~/.config/maude/agents`: every folder down to it is the agent's to replace with
+  // a link (S2 run 5 D5-2), so the whole path is walked from HOME, not just the home itself.
+  const rel = relative(home, maudeAgentHomePath(GEMINI_HOME_NAME, { HOME: home }));
+  if (rel && !rel.startsWith('..') && !isAbsolute(rel))
+    removeAll(
+      home,
+      GEMINI_HOME_FOREIGN.map((f) => `${rel}/${f}`)
+    );
 }
 
 /**
@@ -447,6 +552,12 @@ export function resetGeminiStartup(home: string): void {
  */
 export function rebuildMaudeShim(layout: SessionLayout, realMaude: string | null): string | null {
   try {
+    // `~/.maude-agent` or the session folder replaced by a link would put the first folder of the agent's PATH
+    // in a place the agent chose (S2 run 5 D5-2): the way down to `bin` is made real first. `sessionLayout` puts
+    // the session folder two levels under HOME.
+    const anchor = dirname(dirname(layout.root));
+    const rel = relative(anchor, layout.root);
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) ensureRealDir(anchor, rel);
     rmSync(layout.bin, { recursive: true, force: true });
     mkdirSync(layout.bin, { recursive: true, mode: 0o700 });
   } catch {
@@ -499,23 +610,26 @@ export function resetClaudeUserConfig(
   env: Record<string, string>,
   opts: { live?: boolean } = {}
 ): void {
-  const dir = join(home, '.claude');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const rel of CLAUDE_HOME_FOREIGN) {
-    if (opts.live && rel === '.claude.json') continue;
-    rmSync(join(home, rel), { recursive: true, force: true });
-  }
+  // `~/.claude` is a real folder, whatever the agent put in its place (S2 run 5 D5-2): the CLI reads its user
+  // settings from here, so through a link they would be the agent's file, rewritable after every repair.
+  const dir = ensureRealDir(home, '.claude');
+  removeUnder(
+    home,
+    CLAUDE_HOME_FOREIGN.filter((rel) => !(opts.live && rel === '.claude.json'))
+  );
   let projects: string[] = [];
-  try {
-    projects = readdirSync(join(dir, 'projects'));
-  } catch {
-    projects = [];
-  }
-  for (const p of projects)
-    rmSync(join(dir, 'projects', p, 'memory'), { recursive: true, force: true });
-  writeFileSync(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  if (kindOf(join(dir, 'projects')) === 'dir') {
+    try {
+      projects = readdirSync(join(dir, 'projects'));
+    } catch {
+      projects = [];
+    }
+  } else removeUnder(dir, ['projects']); // a link or a file where the folder is: it goes, nothing is read through it
+  removeUnder(
+    join(dir, 'projects'),
+    projects.map((p) => `${p}/memory`)
+  );
+  writeFileNoFollow(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`);
 }
 
 /**

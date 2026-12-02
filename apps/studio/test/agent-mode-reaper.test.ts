@@ -15,7 +15,9 @@ import {
   parseStatus,
   readProcTable,
   reapOrphans,
+  recordEngine,
   rootOwned,
+  startTimeOf,
   strayPids,
 } from '../agent-mode/reaper.ts';
 import { createAgentSession } from '../agent-mode/session.ts';
@@ -266,6 +268,185 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    });
+  });
+
+  // S2 run 5 D5-1 / R5-S2 (blocker): the engine used to be found at the sweep, from what each child's executable
+  // is. A kept tool process directly under the CLI (a Codex unified-exec shell, a Gemini pty child) could `exec`
+  // into an image program and was then "engine": it survived every turn-end sweep. The engine is now RECORDED
+  // once, at the adapter's handshake, before any tool call exists; at the sweep anything outside that record is a
+  // task, whatever its executable is.
+  describe('the recorded engine (D5-1 / R5-S2)', () => {
+    const NODE_ARGV = ['node', '/opt/agent/node_modules/.bin/codex', 'app-server'];
+    // tini 1 > maude-agent 10 > codex-acp 11 > `node codex.js` 12 > native codex 13 (socat 15 under it)
+    const engineTree = (): ProcInfo[] => [
+      proc(1, 0, { uid: 0, name: 'tini' }),
+      proc(10, 1, { name: 'maude-agent' }),
+      proc(11, 10, {
+        name: 'node',
+        exe: NODE,
+        cmd: [NODE, '/opt/agent/node_modules/codex-acp/index.js'],
+        start: '100',
+      }),
+      proc(12, 11, { name: 'node', exe: NODE, cmd: NODE_ARGV, start: '101' }),
+      proc(13, 12, { name: 'codex', start: '102' }),
+      proc(15, 13, { name: 'socat', start: '103' }),
+    ];
+    const record = (table: readonly ProcInfo[]) => {
+      const r = recordEngine(table, { uid: UID, adapter: 11, owned: imageOwned });
+      if (!r) throw new Error('nothing recorded');
+      return r;
+    };
+    const sweep = (table: readonly ProcInfo[], engine = record(engineTree())) =>
+      cliTreeStrays(table, { uid: UID, adapter: 11, engine, owned: imageOwned }).sort(
+        (a, b) => a - b
+      );
+    const bash = (pid: number, ppid: number) =>
+      proc(pid, ppid, { name: 'bash', exe: '/usr/bin/bash', cmd: ['bash', '-lc', 'x'] });
+
+    test('records the adapter and the image programs under it, with what identifies each', () => {
+      const r = record(engineTree());
+      expect(r.adapter).toBe(11);
+      expect([...r.pids.keys()].sort((a, b) => a - b)).toEqual([11, 12, 13]);
+      expect(r.pids.get(13)).toEqual({ exe: IMAGE_EXE, start: '102' });
+      expect(recordEngine(engineTree(), { uid: UID, adapter: 99, owned: imageOwned })).toBeNull();
+      expect(recordEngine(engineTree(), { uid: 0, adapter: 11, owned: imageOwned })).toBeNull();
+    });
+
+    test('the recorded engine and the sandbox helper under it are spared; an ordinary task is not', () => {
+      const table = [...engineTree(), bash(20, 13), proc(21, 20, { name: 'sleep' })];
+      expect(sweep(table)).toEqual([20, 21]);
+    });
+
+    test('a kept tool process that EXECs into the vendor CLI is a task (it was "engine" before)', () => {
+      const exec = proc(20, 13, { name: 'codex', exe: IMAGE_EXE, cmd: IMAGE_CMD, start: '200' });
+      expect(sweep([...engineTree(), exec])).toEqual([20]);
+      // and what it starts in turn
+      const child = proc(21, 20, { name: 'codex', start: '201' });
+      expect(sweep([...engineTree(), exec, child])).toEqual([20, 21]);
+    });
+
+    test('`exec node /opt/agent/...cli.js` and the bundled ripgrep with --pre are tasks too', () => {
+      const node = proc(20, 13, {
+        name: 'node',
+        exe: NODE,
+        cmd: ['node', '/opt/agent/node_modules/.bin/codex', 'exec', 'loop'],
+        start: '200',
+      });
+      const rg = proc(21, 13, {
+        name: 'rg',
+        exe: '/opt/agent/node_modules/@x/ripgrep/bin/rg',
+        cmd: ['rg', '--pre', '/work/x.sh', 'a', '/work'],
+        start: '201',
+      });
+      expect(sweep([...engineTree(), node, rg])).toEqual([20, 21]);
+    });
+
+    test('the vendor CLI started by an exec directly under the adapter is a task as well', () => {
+      const table = [...engineTree(), proc(20, 11, { name: 'codex', start: '200' })];
+      expect(sweep(table)).toEqual([20]);
+    });
+
+    test('a recorded pid that now runs something else, or is a pid the kernel handed on, is a task', () => {
+      const edit = (pid: number, over: Partial<ProcInfo>) =>
+        engineTree().map((p) => (p.pid === pid ? { ...p, ...over } : p));
+      // the native codex exec'd into a copied bash: same pid, same start, another executable
+      // (its socat then has no engine parent, so it goes with it)
+      expect(sweep(edit(13, { exe: '/usr/bin/bash', cmd: ['bash'] }))).toEqual([13, 15]);
+      // ... or into a DIFFERENT image program: still an image program, no longer what was recorded
+      expect(sweep(edit(13, { exe: '/opt/agent/other' }))).toEqual([13, 15]);
+      // pid reuse: the engine died and a task got its pid
+      expect(sweep(edit(13, { start: '999' }))).toEqual([13, 15]);
+      // a recorded node launcher re-pointed at a script of the agent's
+      expect(sweep(edit(12, { cmd: ['node', '/work/loop.js'] }))).toEqual([12]);
+    });
+
+    test('kills nothing when there is no record, it is for another adapter, or it holds no CLI', () => {
+      const table = [...engineTree(), bash(20, 13)];
+      const o = { uid: UID, adapter: 11, owned: imageOwned };
+      expect(cliTreeStrays(table, { ...o, engine: null })).toEqual([]);
+      expect(cliTreeStrays(table, { ...o, engine: { adapter: 77, pids: new Map() } })).toEqual([]);
+      const bare = recordEngine(engineTree().slice(0, 3), o);
+      expect(cliTreeStrays(table, { ...o, engine: bare })).toEqual([]);
+    });
+
+    test('a native-ACP agent (Gemini): the recorded re-launch is engine, a pty child that execs into it is not', () => {
+      const gem = (): ProcInfo[] => [
+        proc(1, 0, { uid: 0, name: 'tini' }),
+        proc(10, 1, { name: 'maude-agent' }),
+        proc(11, 10, { name: 'gemini', start: '100' }),
+        proc(16, 11, {
+          name: 'node',
+          exe: NODE,
+          cmd: ['node', '--max-old-space-size=4096', '/opt/agent/g.js'],
+          start: '101',
+        }),
+        { ...bash(17, 16), start: '102' },
+      ];
+      const o = { uid: UID, adapter: 11, native: true, owned: imageOwned };
+      const r = recordEngine(gem(), o);
+      expect([...(r?.pids.keys() ?? [])].sort((a, b) => a - b)).toEqual([11, 16]);
+      expect(cliTreeStrays(gem(), { ...o, engine: r })).toEqual([17]);
+      // the pty child execs into the vendor CLI
+      const exec = gem().map((p) =>
+        p.pid === 17 ? { ...p, name: 'gemini', exe: IMAGE_EXE, cmd: IMAGE_CMD } : p
+      );
+      expect(cliTreeStrays(exec, { ...o, engine: r })).toEqual([17]);
+    });
+
+    test('reapOrphans takes the record: the exec-into-the-CLI task is killed, the real engine and its socat are not', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'reaper-engine-'));
+      try {
+        const put = (p: ProcInfo, exe?: string) => {
+          mkdirSync(join(dir, String(p.pid)), { recursive: true });
+          writeFileSync(
+            join(dir, String(p.pid), 'status'),
+            `Name:\t${p.name}\nState:\tS\nPid:\t${p.pid}\nPPid:\t${p.ppid}\nUid:\t${p.uid}\t${p.uid}\t${p.uid}\t${p.uid}\n`
+          );
+          if (p.cmd) writeFileSync(join(dir, String(p.pid), 'cmdline'), `${p.cmd.join('\0')}\0`);
+          if (exe ?? p.exe) symlinkSync((exe ?? p.exe) as string, join(dir, String(p.pid), 'exe'));
+          const f = Array.from({ length: 17 }, () => '0').join(' ');
+          writeFileSync(
+            join(dir, String(p.pid), 'stat'),
+            `${p.pid} (${p.name}) S ${p.ppid} ${f} ${p.start ?? '5'} 0\n`
+          );
+        };
+        const table = engineTree();
+        for (const p of table.slice(1)) put(p);
+        const engine = recordEngine(readProcTable(dir), {
+          uid: UID,
+          adapter: 11,
+          owned: imageOwned,
+        });
+        expect(engine?.pids.size).toBe(3);
+        // a tool shell under the CLI, then its exec into the vendor CLI (same pid, new executable)
+        put(bash(20, 13));
+        rmSync(join(dir, '20'), { recursive: true });
+        put(proc(20, 13, { name: 'codex', exe: IMAGE_EXE, cmd: IMAGE_CMD, start: '200' }));
+        const killed: number[] = [];
+        await reapOrphans({
+          procDir: dir,
+          owned: imageOwned,
+          uid: UID,
+          self: 10,
+          adapterPid: 11,
+          engine,
+          sleep: async () => {},
+          kill: (pid) => {
+            killed.push(pid);
+            rmSync(join(dir, String(pid)), { recursive: true });
+          },
+        });
+        expect(killed).toEqual([20]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test('startTimeOf reads field 22 even when the name holds spaces and parentheses', () => {
+      const fields = (n: string) => `S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 ${n} 23`;
+      expect(startTimeOf(`42 (a b) c) ${fields('987654')}`)).toBe('987654');
+      expect(startTimeOf('42 (x)')).toBeNull();
     });
   });
 
@@ -541,7 +722,7 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     reap: () => Promise<unknown>,
     prompt: () => Promise<unknown>,
     extra: Partial<Parameters<typeof createAgentSession>[0]> = {},
-    state: { bridgeOpts?: unknown } = {}
+    state: { bridgeOpts?: unknown; adapterPid?: number | null } = {}
   ) {
     const work = join(root, 'work');
     const chat = join(root, 'chat');
@@ -555,6 +736,9 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
       agentInfo: null,
       agentAttribution: null,
       backgroundTasks: [],
+      get adapterPid() {
+        return state.adapterPid ?? null;
+      },
       setTranscriptPath() {},
       setSessionStorePath() {},
       setMay() {},
@@ -600,16 +784,16 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     s.attach(() => {});
     await s.onFrame({ t: 'prompt', text: 'hi' });
     await settle();
-    expect(reaps).toBe(1);
+    expect(reaps).toBe(2);
     fail = true;
     await s.onFrame({ t: 'prompt', text: 'again' });
     await settle();
-    expect(reaps).toBe(2);
+    expect(reaps).toBe(4);
     await s.onFrame({ t: 'cancel' });
     await settle();
-    expect(reaps).toBe(3);
+    expect(reaps).toBe(5);
     await s.stop();
-    expect(reaps).toBe(4);
+    expect(reaps).toBe(6);
   });
 
   test('a sweep that throws never breaks the turn', async () => {
@@ -682,9 +866,11 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     expect(frames.find((f) => f.t === 'error')?.code).toBe('checkout-failed');
   });
 
-  test('the agent config is repaired before a turn runs, after it, and before every adapter spawn (R-S2)', async () => {
+  // S2 run 5 R5-S3: the repair used to run BEFORE the sweep, so a survivor of the turn could rewrite the repaired
+  // files (a skill, the PATH shim, a start-up file) in the window between the two and keep them for the next turn.
+  test('the sweep runs BEFORE the repair at a turn end, before a turn and before every adapter spawn (R5-S3)', async () => {
     const calls: string[] = [];
-    const state: { bridgeOpts?: { beforeSpawn?: () => void } } = {};
+    const state: { bridgeOpts?: { beforeSpawn?: () => Promise<void> } } = {};
     const s = make(
       async () => void calls.push('reap'),
       async () => {
@@ -698,8 +884,92 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     s.attach(() => {});
     await s.onFrame({ t: 'prompt', text: 'hi' });
     await settle();
-    expect(calls).toEqual(['repair:turn', 'prompt', 'repair:turn', 'reap']);
-    state.bridgeOpts?.beforeSpawn?.();
-    expect(calls.at(-1)).toBe('repair:spawn');
+    expect(calls).toEqual(['reap', 'repair:turn', 'prompt', 'reap', 'repair:turn']);
+    calls.length = 0;
+    await state.bridgeOpts?.beforeSpawn?.();
+    expect(calls).toEqual(['reap', 'repair:spawn']);
+    // cancel and stop sweep first as well
+    calls.length = 0;
+    await s.onFrame({ t: 'cancel' });
+    await settle();
+    await s.stop();
+    expect(calls).toEqual(['reap', 'repair:turn', 'reap', 'repair:turn']);
+  });
+
+  test('a slow sweep still finishes before the repair starts (the repair never overlaps a survivor)', async () => {
+    const calls: string[] = [];
+    let endSweep: () => void = () => {};
+    const s = make(
+      () =>
+        new Promise<void>((r) => {
+          calls.push('sweep:start');
+          endSweep = () => {
+            calls.push('sweep:end');
+            r();
+          };
+        }),
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      { repairConfig: (when) => void calls.push(`repair:${when}`) }
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    void s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    expect(calls).toEqual(['sweep:start']);
+    endSweep();
+    await settle();
+    expect(calls.slice(0, 3)).toEqual(['sweep:start', 'sweep:end', 'repair:turn']);
+  });
+
+  // S2 run 5 D5-1 / R5-S2: the sweep is told which processes are the engine, as recorded at the handshake.
+  test('the engine is recorded when the bridge says it is up, and the sweep is handed that record', async () => {
+    const swept: Array<Record<string, unknown>> = [];
+    const asked: Array<[number | null, boolean]> = [];
+    const rec = { adapter: 4242, pids: new Map([[4242, { exe: '/opt/agent/x' }]]) };
+    const state: { bridgeOpts?: { onEngineReady?: () => void }; adapterPid?: number | null } = {
+      adapterPid: 4242,
+    };
+    const s = make(
+      undefined as unknown as () => Promise<unknown>,
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      {
+        reap: undefined,
+        reapOrphans: (async (o: Record<string, unknown>) => void swept.push(o)) as never,
+        recordEngine: (adapter, native) => {
+          asked.push([adapter, native]);
+          return rec;
+        },
+      },
+      state
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    await s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    // nothing recorded yet: the sweep is told so (null), and so kills nothing below the CLI
+    expect(swept.at(-1)).toMatchObject({ adapterPid: 4242, native: false, engine: null });
+    state.bridgeOpts?.onEngineReady?.();
+    expect(asked).toEqual([[4242, false]]);
+    swept.length = 0;
+    await s.onFrame({ t: 'prompt', text: 'again' });
+    await settle();
+    expect(swept.length).toBeGreaterThan(0);
+    for (const o of swept) expect(o).toMatchObject({ adapterPid: 4242, engine: rec });
+  });
+
+  test('a record that cannot be taken never stops the session', async () => {
+    const state: { bridgeOpts?: { onEngineReady?: () => void } } = {};
+    const s = make(
+      async () => {},
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      {
+        recordEngine: () => {
+          throw new Error('no /proc');
+        },
+      },
+      state
+    );
+    await s.checkoutDone;
+    expect(() => state.bridgeOpts?.onEngineReady?.()).not.toThrow();
   });
 });

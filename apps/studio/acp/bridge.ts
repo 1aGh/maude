@@ -299,7 +299,14 @@ export interface AcpBridgeOptions {
    * before the next CLI reads it. A throw is swallowed: a repair that failed must not stop a session, the
    * managed layer is the lock.
    */
-  beforeSpawn?: () => void;
+  beforeSpawn?: () => void | Promise<void>;
+  /**
+   * Cloud agent mode (S2 run 5 D5-1) — the adapter's engine is up and no tool call can exist yet: called after
+   * `initialize` and again once a session was created or loaded, before it takes its first prompt. The sidecar
+   * records which processes ARE the engine here, so that at a turn's end every other process below the CLI is a
+   * task, even one that `exec`ed into an image program. A throw is swallowed.
+   */
+  onEngineReady?: () => void;
   /** Override for `PERMISSION_TIMEOUT_MS` (tests only — production always gets the real default). */
   permissionTimeoutMs?: number;
   /**
@@ -1691,6 +1698,8 @@ export class AcpBridge {
       modes = created.modes;
       configOptions = created.configOptions;
     }
+    // The session exists and has taken no prompt: the vendor CLI under the adapter is up, no tool call is.
+    this.engineReady();
 
     // Capture + apply + broadcast caps AFTER the resume-replay window closes
     // (`this.replaying` back to false) — the initial state here is the real,
@@ -2009,6 +2018,15 @@ export class AcpBridge {
     };
   }
 
+  /** Tell the embedder the engine is up and idle (`onEngineReady`); never throws. */
+  private engineReady(): void {
+    try {
+      this.opts.onEngineReady?.();
+    } catch {
+      /* a record that failed is a sweep that kills nothing below the CLI, never a session that stops */
+    }
+  }
+
   /** The adapter's pid while it runs (cloud agent mode's turn-end sweep finds the vendor CLI under it). */
   get adapterPid(): number | null {
     return this.proc?.pid ?? null;
@@ -2016,7 +2034,7 @@ export class AcpBridge {
 
   private async start(): Promise<void> {
     try {
-      this.opts.beforeSpawn?.();
+      await this.opts.beforeSpawn?.();
     } catch {
       /* the managed layer is the lock; a failed repair does not stop the session */
     }
@@ -2391,6 +2409,7 @@ export class AcpBridge {
       initResult.agentCapabilities as { sessionCapabilities?: unknown } | undefined
     )?.sessionCapabilities as { systemPrompt?: unknown } | null | undefined;
     settleSystemPrompt(!!sessionCaps?.systemPrompt && typeof sessionCaps.systemPrompt === 'object');
+    this.engineReady();
     // Sessions are created lazily per chat (sessionFor) — not here.
   }
 
