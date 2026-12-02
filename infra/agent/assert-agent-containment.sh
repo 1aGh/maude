@@ -173,7 +173,7 @@ case "$PROVIDER" in
   claude)
     cfg_dirs="etc/claude-code"
     cfg_files="etc/claude-code/managed-settings.json"
-    locks='"allowManagedHooksOnly": true|"allowedMcpServers": \[\]|"allowManagedMcpServersOnly": true|"strictPluginOnlyCustomization"' ;;
+    locks='"allowManagedHooksOnly": true|"allowedMcpServers": \[\]|"allowManagedMcpServersOnly": true|"strictPluginOnlyCustomization"|"disableBypassPermissionsMode": "disable"|"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"|"BASH_ENV": ""' ;;
   codex)
     cfg_dirs="etc/codex"
     cfg_files="etc/codex/config.toml etc/codex/managed_config.toml etc/codex/requirements.toml"

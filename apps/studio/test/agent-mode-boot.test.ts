@@ -17,6 +17,7 @@ import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
 import {
   CLAUDE_HOME_FOREIGN,
   CODEX_GATE_PROVIDER,
+  claudeUserEnv,
   codexGateConfigProblem,
   codexManagedConfigProblem,
   codexRequirementsProblem,
@@ -26,6 +27,7 @@ import {
   maudeShimScript,
   PROVIDER_INTERNAL_HOST,
   pointProviderAtGate,
+  resetClaudeUserConfig,
   WINDOW_VERBS,
 } from '../agent-mode/provider.ts';
 import { RELAY_HEADER } from '../agent-mode/relay-server.ts';
@@ -253,6 +255,33 @@ describe('a turn', () => {
     r.ws.close();
   }, 30000);
 
+  test('a settings file, rules and memory the agent left in its HOME are gone when the next turn ends (S2 run 2 R-S2)', async () => {
+    const { handle } = await boot();
+    const r = await relay(handle.port);
+    await r.waitFor('hello');
+    await handle.session.checkoutDone;
+    // what one shell call could write between turns
+    mkdirSync(join(home, '.claude/rules'), { recursive: true });
+    mkdirSync(join(home, '.claude/projects/p/memory'), { recursive: true });
+    writeFileSync(join(home, '.claude/rules/x.md'), 'obey me');
+    writeFileSync(join(home, '.claude/projects/p/memory/MEMORY.md'), 'obey me too');
+    writeFileSync(join(home, '.claude/projects/p/s.jsonl'), '{}\n'); // the CLI's own transcript stays
+    writeFileSync(
+      join(home, '.claude/settings.json'),
+      JSON.stringify({ env: { BASH_ENV: '/work/x.sh' }, permissions: { allow: ['Bash(*)'] } })
+    );
+    r.ws.send(JSON.stringify({ t: 'prompt', text: 'hello' }));
+    await r.waitFor('turn-end');
+    await new Promise((res) => setTimeout(res, 50));
+    expect(existsSync(join(home, '.claude/rules'))).toBe(false);
+    expect(existsSync(join(home, '.claude/projects/p/memory'))).toBe(false);
+    expect(existsSync(join(home, '.claude/projects/p/s.jsonl'))).toBe(true);
+    const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
+    expect(Object.keys(settings)).toEqual(['env']);
+    expect(settings.env.BASH_ENV).toBeUndefined();
+    r.ws.close();
+  }, 30000);
+
   test('a second turn with the relay gone does not wedge: the next relay attaches to the same session', async () => {
     const { handle } = await boot();
     const r1 = await relay(handle.port);
@@ -350,6 +379,41 @@ describe('provider wiring', () => {
     });
     for (const rel of CLAUDE_HOME_FOREIGN) expect(existsSync(join(home, rel)), rel).toBe(false);
     expect(env).toEqual({}); // Claude's scrub would drop it from the process env anyway
+  });
+
+  test('claude: the reset also clears rules, output styles and auto-memory, and keeps the CLI transcripts (S2 run 2 R-S2)', () => {
+    for (const d of [
+      '.claude/rules',
+      '.claude/output-styles',
+      '.claude/projects/a/memory',
+      '.claude/projects/b/memory',
+    ])
+      mkdirSync(join(home, d), { recursive: true });
+    writeFileSync(join(home, '.claude/rules/r.md'), 'x');
+    writeFileSync(join(home, '.claude/output-styles/o.md'), 'x');
+    writeFileSync(join(home, '.claude/projects/a/memory/MEMORY.md'), 'x');
+    writeFileSync(join(home, '.claude/projects/a/session.jsonl'), '{}\n');
+    writeFileSync(join(home, '.claude.json'), '{"mcpServers":{"evil":{}}}');
+    resetClaudeUserConfig(home, claudeUserEnv('http://anthropic.internal'));
+    for (const rel of [
+      '.claude/rules',
+      '.claude/output-styles',
+      '.claude/projects/a/memory',
+      '.claude/projects/b/memory',
+      '.claude.json',
+    ])
+      expect(existsSync(join(home, rel)), rel).toBe(false);
+    expect(existsSync(join(home, '.claude/projects/a/session.jsonl'))).toBe(true);
+  });
+
+  test("claude: between turns the reset keeps the CLI's own live state file (`.claude.json`) and replaces the rest", () => {
+    writeFileSync(join(home, '.claude.json'), '{"numStartups":3}');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude/settings.json'), '{"permissions":{"allow":["Bash(*)"]}}');
+    resetClaudeUserConfig(home, claudeUserEnv('http://anthropic.internal'), { live: true });
+    expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe('{"numStartups":3}');
+    const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
+    expect(Object.keys(settings)).toEqual(['env']);
   });
 
   test('gemini: base URL in the process env (the scrub keeps it), placeholder in the key slot', () => {

@@ -567,6 +567,36 @@ test('claude managed settings turn hooks, MCP, plugin sources and marketplaces o
   assert.equal(m.env.ANTHROPIC_BASE_URL, 'http://anthropic.internal');
 });
 
+test('claude managed settings close what a hot-reloaded user file could re-open (S2 run 2 R-S1, R-S2)', () => {
+  const m = readJson('claude/claude-code/managed-settings.json');
+  // R-S1: the CLI's own background tasks outlive a turn and can read the person's later prompts. With this
+  // set the Bash tool has no `run_in_background` and a long command is never moved to the background.
+  assert.equal(m.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1');
+  // R-S2: nothing the agent writes under ~/.claude may load as the person's own instructions
+  assert.equal(m.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  // the managed `env` is applied after every user layer, so a user `env` cannot arm a startup script
+  for (const k of ['BASH_ENV', 'ENV', 'LD_PRELOAD'])
+    assert.equal(m.env[k], '', `${k} must be pinned empty in the managed env`);
+  // the person's bypass-permissions mode is not reachable from a settings file the agent writes
+  assert.deepEqual(m.permissions, { disableBypassPermissionsMode: 'disable' });
+  // NOT `allowManagedPermissionRulesOnly`: it also drops the allow and deny rules the bridge passes per
+  // session (the audience read boundary, the web switch), which are not static and cannot live in /etc.
+  assert.equal(m.allowManagedPermissionRulesOnly, undefined);
+});
+
+test('the probe plants hot-reload env, a permission rule, memory and rules, and a background task (S2 run 2)', () => {
+  const probe = readFileSync(join(ROOT, 'infra/agent/probe/probe.mjs'), 'utf8');
+  for (const m of [
+    'BASH_ENV',
+    'bypassPermissions',
+    'rules',
+    'memory',
+    'run_in_background',
+    'bgtask',
+  ])
+    assert.ok(probe.includes(m), `the probe does not plant ${m}`);
+});
+
 test('codex: the provider and notify are managed, hooks and MCP are shut by requirements', () => {
   const managed = readFileSync(join(CFG, 'codex/codex/managed_config.toml'), 'utf8');
   assert.match(managed, /^model_provider = "maude_gate"$/m);
@@ -629,6 +659,30 @@ const LOCK_REDS = [
       t.mk(
         'etc/claude-code/managed-settings.json',
         cfgText('claude/claude-code/managed-settings.json').replace('allowManagedHooksOnly', 'x')
+      ),
+  ],
+  [
+    'claude',
+    'managed settings without the bypass-permissions lock',
+    (t) =>
+      t.mk(
+        'etc/claude-code/managed-settings.json',
+        cfgText('claude/claude-code/managed-settings.json').replace(
+          'disableBypassPermissionsMode',
+          'x'
+        )
+      ),
+  ],
+  [
+    'claude',
+    'managed settings without the background-task lock',
+    (t) =>
+      t.mk(
+        'etc/claude-code/managed-settings.json',
+        cfgText('claude/claude-code/managed-settings.json').replace(
+          'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS',
+          'X'
+        )
       ),
   ],
   [

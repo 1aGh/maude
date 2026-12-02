@@ -9,6 +9,7 @@ import { agentById } from '../acp/agents/catalog.ts';
 import type { AcpBridge } from '../acp/bridge.ts';
 import { createCellClient } from '../agent-mode/cell-client.ts';
 import {
+  cliTreeStrays,
   type ProcInfo,
   parseStatus,
   readProcTable,
@@ -24,6 +25,7 @@ const proc = (pid: number, ppid: number, over: Partial<ProcInfo> = {}): ProcInfo
   ppid,
   uid: UID,
   state: 'S',
+  name: 'sh',
   ...over,
 });
 
@@ -48,6 +50,54 @@ describe('strayPids', () => {
   });
 });
 
+describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run 2 R-S1)', () => {
+  // tini 1 > maude-agent 10 > adapter 11 > claude 12 > { socat 13, a background shell 14 > node 15, node 16 }
+  const base = () => [
+    proc(1, 0, { uid: 0, name: 'tini' }),
+    proc(10, 1, { name: 'maude-agent' }),
+    proc(11, 10, { name: 'maude-agent' }),
+    proc(12, 11, { name: 'claude' }),
+  ];
+
+  test('every descendant of the CLI is a stray, except the proxy helpers it keeps for its sandbox', () => {
+    const table = [
+      ...base(),
+      proc(13, 12, { name: 'socat' }),
+      proc(14, 12, { name: 'bash' }), // a Bash `run_in_background` task
+      proc(15, 14, { name: 'node' }), // what the task runs: `tail -f … | while read … node -e fetch(…)`
+      proc(16, 12, { name: 'node' }), // a command exec'd directly by the CLI
+      proc(17, 15, { name: 'sleep' }), // grandchild
+    ];
+    expect(cliTreeStrays(table, { uid: UID, adapter: 11 }).sort((a, b) => a - b)).toEqual([
+      14, 15, 16, 17,
+    ]);
+  });
+
+  test('never the sidecar, the adapter, the CLI itself, a zombie, or another uid', () => {
+    const table = [
+      ...base(),
+      proc(13, 12, { name: 'bash', state: 'Z' }),
+      proc(14, 12, { name: 'bash', uid: 0 }),
+      proc(20, 1, { name: 'bash' }), // an orphan: the orphan sweep's job, not this one's
+    ];
+    expect(cliTreeStrays(table, { uid: UID, adapter: 11 })).toEqual([]);
+  });
+
+  test('fails safe: no adapter, or no CLI under it, kills nothing', () => {
+    const table = [...base(), proc(14, 12, { name: 'bash' })];
+    expect(cliTreeStrays(table, { uid: UID, adapter: 99 })).toEqual([]);
+    expect(cliTreeStrays(table, { uid: UID, adapter: null })).toEqual([]);
+    // the adapter has a child, but not one named for the vendor CLI: we cannot tell the engine from a task
+    const noCli = [
+      proc(10, 1, { name: 'maude-agent' }),
+      proc(11, 10, { name: 'maude-agent' }),
+      proc(12, 11, { name: 'bash' }),
+      proc(13, 12, { name: 'node' }),
+    ];
+    expect(cliTreeStrays(noCli, { uid: UID, adapter: 11 })).toEqual([]);
+  });
+});
+
 describe('the /proc reader', () => {
   let dir: string;
   beforeEach(() => {
@@ -55,11 +105,11 @@ describe('the /proc reader', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  const put = (pid: number, ppid: number, uid = UID, state = 'S (sleeping)') => {
+  const put = (pid: number, ppid: number, uid = UID, state = 'S (sleeping)', name = 'sleep') => {
     mkdirSync(join(dir, String(pid)), { recursive: true });
     writeFileSync(
       join(dir, String(pid), 'status'),
-      `Name:\tsleep\nState:\t${state}\nPid:\t${pid}\nPPid:\t${ppid}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`
+      `Name:\t${name}\nState:\t${state}\nPid:\t${pid}\nPPid:\t${ppid}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`
     );
   };
 
@@ -68,7 +118,7 @@ describe('the /proc reader', () => {
     mkdirSync(join(dir, 'self'));
     mkdirSync(join(dir, '9'));
     writeFileSync(join(dir, '9', 'status'), 'Name:\tx\n');
-    expect(readProcTable(dir)).toEqual([{ pid: 7, ppid: 1, uid: UID, state: 'S' }]);
+    expect(readProcTable(dir)).toEqual([{ pid: 7, ppid: 1, uid: UID, state: 'S', name: 'sleep' }]);
     expect(parseStatus(3, 'Name:\tx\n')).toBeNull();
     expect(readProcTable(join(dir, 'nope'))).toEqual([]);
   });
@@ -100,6 +150,50 @@ describe('the /proc reader', () => {
     ).toEqual([10, 11]);
   });
 
+  test('with the adapter named, the sweep also ends what the vendor CLI is running, and the orphans that leaves', async () => {
+    put(10, 1, UID, 'S', 'maude-agent'); // self
+    put(11, 10, UID, 'S', 'maude-agent'); // the adapter
+    put(12, 11, UID, 'S', 'claude'); // the vendor CLI: stays
+    put(13, 12, UID, 'S', 'bash'); // a background Bash task
+    put(14, 13, UID, 'S', 'node'); // its loop
+    const killed: number[] = [];
+    await reapOrphans({
+      procDir: dir,
+      uid: UID,
+      self: 10,
+      adapterPid: 11,
+      sleep: async () => {},
+      kill: (pid) => {
+        killed.push(pid);
+        rmSync(join(dir, String(pid)), { recursive: true });
+        // the kernel hands a dead process's children to init
+        if (pid === 13) put(14, 1, UID, 'S', 'node');
+      },
+    });
+    expect(killed.sort((a, b) => a - b)).toEqual([13, 14]);
+    expect(
+      readProcTable(dir)
+        .map((p) => p.pid)
+        .sort((a, b) => a - b)
+    ).toEqual([10, 11, 12]);
+  });
+
+  test('without an adapter pid the CLI tree is left alone (a desktop run, a test)', async () => {
+    put(10, 1, UID, 'S', 'maude-agent');
+    put(11, 10, UID, 'S', 'maude-agent');
+    put(12, 11, UID, 'S', 'claude');
+    put(13, 12, UID, 'S', 'bash');
+    const killed: number[] = [];
+    await reapOrphans({
+      procDir: dir,
+      uid: UID,
+      self: 10,
+      sleep: async () => {},
+      kill: (pid) => void killed.push(pid),
+    });
+    expect(killed).toEqual([]);
+  });
+
   test('a kill that fails (already gone) does not stop the sweep, and a missing /proc kills nothing', async () => {
     put(20, 1);
     put(30, 1);
@@ -127,7 +221,12 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  function make(reap: () => Promise<unknown>, prompt: () => Promise<unknown>) {
+  function make(
+    reap: () => Promise<unknown>,
+    prompt: () => Promise<unknown>,
+    extra: Partial<Parameters<typeof createAgentSession>[0]> = {},
+    state: { bridgeOpts?: unknown } = {}
+  ) {
     const work = join(root, 'work');
     const chat = join(root, 'chat');
     mkdirSync(work, { recursive: true });
@@ -158,8 +257,12 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
       layout: { root, work, chat, bin: join(root, 'bin') },
       client: createCellClient({ baseUrl: 'http://cell.internal', fetch: cell.fetch }),
       descriptor,
-      makeBridge: () => bridge,
+      makeBridge: (o) => {
+        state.bridgeOpts = o;
+        return bridge;
+      },
       reap,
+      ...extra,
     });
     return s;
   }
@@ -204,5 +307,81 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     await s.onFrame({ t: 'prompt', text: 'hi' });
     await settle();
     expect(frames).toContain('turn-end');
+  });
+
+  test('a prompt the sidecar takes is announced with `turn-start`; a refused one is not (R-S3)', async () => {
+    const frames: Array<{ t: string; code?: string }> = [];
+    const s = make(
+      async () => {},
+      async () => ({ stopReason: 'end_turn', refusal: null })
+    );
+    await s.checkoutDone;
+    s.attach((f) => frames.push(f as { t: string; code?: string }));
+    await s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    const order = frames.map((f) => f.t);
+    expect(order.indexOf('turn-start')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('turn-start')).toBeLessThan(order.indexOf('turn-end'));
+    // the same prompt text again while a turn runs is `busy`: no second turn-start
+    frames.length = 0;
+    let release: () => void = () => {};
+    const s2 = make(
+      async () => {},
+      () => new Promise((r) => (release = () => r({ stopReason: 'end_turn', refusal: null })))
+    );
+    await s2.checkoutDone;
+    s2.attach((f) => frames.push(f as { t: string; code?: string }));
+    await s2.onFrame({ t: 'prompt', text: 'one' });
+    await settle();
+    await s2.onFrame({ t: 'prompt', text: 'two' });
+    await settle();
+    expect(frames.filter((f) => f.t === 'turn-start')).toHaveLength(1);
+    expect(frames.find((f) => f.t === 'error')?.code).toBe('busy');
+    release();
+    await settle();
+  });
+
+  test('a prompt for a project whose checkout failed gets `checkout-failed` and no `turn-start` (R-S3)', async () => {
+    const frames: Array<{ t: string; code?: string }> = [];
+    const failing = (async () =>
+      new Response('{"error":"nope"}', { status: 500 })) as unknown as typeof fetch;
+    const s = make(
+      async () => {},
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      {
+        client: createCellClient({
+          baseUrl: 'http://cell.internal',
+          fetch: failing,
+          retryDelaysMs: [0, 0, 0],
+        }),
+      }
+    );
+    await s.checkoutDone;
+    s.attach((f) => frames.push(f as { t: string; code?: string }));
+    await s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    expect(frames.some((f) => f.t === 'turn-start')).toBe(false);
+    expect(frames.find((f) => f.t === 'error')?.code).toBe('checkout-failed');
+  });
+
+  test('the agent config is repaired before a turn runs, after it, and before every adapter spawn (R-S2)', async () => {
+    const calls: string[] = [];
+    const state: { bridgeOpts?: { beforeSpawn?: () => void } } = {};
+    const s = make(
+      async () => void calls.push('reap'),
+      async () => {
+        calls.push('prompt');
+        return { stopReason: 'end_turn', refusal: null };
+      },
+      { repairConfig: (when) => void calls.push(`repair:${when}`) },
+      state
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    await s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    expect(calls).toEqual(['repair:turn', 'prompt', 'repair:turn', 'reap']);
+    state.bridgeOpts?.beforeSpawn?.();
+    expect(calls.at(-1)).toBe('repair:spawn');
   });
 });

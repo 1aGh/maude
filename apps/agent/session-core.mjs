@@ -26,7 +26,9 @@
 // CEILINGS (Task 2.6, plan Decision 6). Four clocks, none of which the agent can move:
 //   - LIFETIME: 4 h from the container start, whatever happens;
 //   - IDLE: 10 min since the PERSON last did something. Only a `prompt` frame of theirs (seen on the
-//     relay's socket, `acp-tap.mjs`) or the end of the turn it started counts. The agent's own
+//     relay's socket, `acp-tap.mjs`) THAT THE SIDECAR TOOK (its `turn-start` frame; a prompt answered
+//     `busy` or `checkout-failed` spent nothing and counts for nothing, R-S3) or the end of the turn it
+//     started counts. The agent's own
 //     provider and cell traffic, health probes and token refreshes do not: an agent can generate
 //     traffic forever, a person cannot be impersonated on a socket whose secret the container never
 //     holds (A-S2);
@@ -508,7 +510,11 @@ export class AgentSessionCore {
         }
       },
       onUpstreamFrame: (t, frame) => {
-        if (t === 'turn-end' || (t === 'attached' && frame?.running === false)) this.#turnEnded();
+        if (t === 'turn-start') this.#turnAccepted();
+        else if (t === 'turn-end' || (t === 'attached' && frame?.running === false))
+          this.#turnEnded();
+        else if (t === 'error' && (frame?.code === 'busy' || frame?.code === 'checkout-failed'))
+          this.#promptRefused();
       },
     });
     return this.#d.upgraded(client);
@@ -516,12 +522,17 @@ export class AgentSessionCore {
 
   // ---------------------------------------------------------------- the person's clocks
 
-  /** The person's own prompt: idle restarts, and (if none is running) a turn starts. */
+  /**
+   * The person sent a prompt with text. The turn WALL CLOCK starts here (a turn that never reports back is
+   * still bounded), but the person's ACTIVITY is not counted yet: the sidecar answers a prompt with `busy`
+   * during a turn and `checkout-failed` for a project that did not copy, with no tokens spent, and a script
+   * in the person's own tab can send one of those (and an `attach`, answered `attached running:false`)
+   * every few minutes for nothing. Activity counts when the sidecar says it took the prompt: `turn-start`
+   * (agent-mode/session.ts `runTurn`), which only the container's end of the socket can send (S2 run 2 R-S3).
+   */
   #onPrompt() {
     if (this.#meta.phase !== 'active') return;
-    this.#lastPersonAt = this.#d.now();
-    this.#turns++;
-    if (this.#turn) return; // the sidecar answers a prompt during a turn with `busy`
+    if (this.#turn) return; // the sidecar answers a prompt during a turn with `busy`: nothing to count
     const { timers } = this.#d;
     if (this.#idleTimer !== null) timers.clear(this.#idleTimer);
     this.#idleTimer = null;
@@ -529,17 +540,37 @@ export class AgentSessionCore {
       startedAt: this.#d.now(),
       timer: timers.set(() => void this.#turnTimeout().catch(() => {}), TURN_MAX_MS),
       cancelTimer: null,
+      accepted: false,
     };
+  }
+
+  /** The sidecar took the pending prompt: now it is the person at work. */
+  #turnAccepted() {
+    if (!this.#turn || this.#turn.accepted || this.#meta.phase !== 'active') return;
+    this.#turn.accepted = true;
+    this.#lastPersonAt = this.#d.now();
+    this.#turns++;
+  }
+
+  /** The sidecar refused the pending prompt (`busy`, `checkout-failed`): no turn ran, nothing is counted. */
+  #promptRefused() {
+    if (!this.#turn || this.#turn.accepted || this.#meta.phase !== 'active') return;
+    this.#dropTurn(false);
   }
 
   /** The sidecar finished (or cancelled) the turn: the turn clock stops, the idle clock starts over. */
   #turnEnded() {
     if (!this.#turn || this.#meta.phase !== 'active') return;
+    // An `attached running:false` for a prompt that was never accepted is not a turn that ran.
+    this.#dropTurn(this.#turn.accepted);
+  }
+
+  #dropTurn(counts) {
     const { timers } = this.#d;
     if (this.#turn.timer !== null) timers.clear(this.#turn.timer);
     if (this.#turn.cancelTimer !== null) timers.clear(this.#turn.cancelTimer);
     this.#turn = null;
-    this.#lastPersonAt = this.#d.now();
+    if (counts) this.#lastPersonAt = this.#d.now();
     this.#armIdle();
   }
 

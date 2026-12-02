@@ -293,6 +293,13 @@ export interface AcpBridgeOptions {
    * adapter's stderr (background-tasks.ts). Chrome, not turn content: never transcripted.
    */
   onBackground?: (tasks: BackgroundTask[]) => void;
+  /**
+   * Cloud agent mode (S2 run 2 R-S2) — runs just before EVERY adapter spawn (the first one, a "may" restart,
+   * a respawn after the adapter died), so a config file the agent rewrote while the last one ran is repaired
+   * before the next CLI reads it. A throw is swallowed: a repair that failed must not stop a session, the
+   * managed layer is the lock.
+   */
+  beforeSpawn?: () => void;
   /** Override for `PERMISSION_TIMEOUT_MS` (tests only — production always gets the real default). */
   permissionTimeoutMs?: number;
   /**
@@ -2002,7 +2009,17 @@ export class AcpBridge {
     };
   }
 
+  /** The adapter's pid while it runs (cloud agent mode's turn-end sweep finds the vendor CLI under it). */
+  get adapterPid(): number | null {
+    return this.proc?.pid ?? null;
+  }
+
   private async start(): Promise<void> {
+    try {
+      this.opts.beforeSpawn?.();
+    } catch {
+      /* the managed layer is the lock; a failed repair does not stop the session */
+    }
     const { cmd, env } = this.spawnPlan();
     const proc = Bun.spawn(cmd, {
       cwd: this.opts.repoRoot,

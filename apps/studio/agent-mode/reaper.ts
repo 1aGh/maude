@@ -5,11 +5,15 @@
 // loop like that keeps calling the egress gate after the person's turn has ended, and keeps the container
 // "busy" for the whole 4 h lifetime. The meter caps what it can cost; this ends it at the turn boundary.
 //
-// WHAT IS KILLED. Processes of THIS uid whose parent is PID 1 and which are not this process: the orphans.
-// The engine's own tree (the adapter, the vendor CLI, bubblewrap and socat helpers) always has a live
-// parent, so it is never an orphan, and the CLI's own background tasks (children of the vendor CLI, listed
-// in the panel and stoppable there) are left to it. Their children, once their parent is killed, become
-// orphans themselves, so the sweep runs until nothing is left (a few passes, bounded).
+// WHAT IS KILLED. (1) Processes of THIS uid whose parent is PID 1 and which are not this process: the
+// orphans. The engine's own tree (the adapter, the vendor CLI) always has a live parent, so it is never an
+// orphan. (2) With the adapter's pid known: everything below the vendor CLI except its sandbox proxy helpers
+// (`cliTreeStrays`), which is what the CLI's own background tasks are. They used to be spared (the panel
+// lists and stops them), but a task survives every turn end and the person's later prompts are readable by
+// the agent (S2 run 2 R-S1: `tail -f` of the transcript into the cell's proposals door), so the CLI's
+// setting that turns them off is the first line and this is the backstop. Their children, once their
+// parent is killed, become orphans themselves, so the sweep runs until nothing is left (a few passes,
+// bounded).
 //
 // A courtesy and a cost cap, not a boundary: a process the agent keeps ALIVE under a live parent, or one it
 // restarts, is the same agent with the same shell, and the real limits (the gate's allow-list, the meter,
@@ -24,6 +28,8 @@ export interface ProcInfo {
   uid: number;
   /** `Z` for a zombie (already dead, waiting for its parent to collect it); anything else is alive. */
   state: string;
+  /** The program name (`Name:` of `/proc/<pid>/status`, 15 characters at most); `?` when unreadable. */
+  name: string;
 }
 
 /** One `/proc/<pid>/status` (a missing or torn file is `null`). */
@@ -31,8 +37,9 @@ export function parseStatus(pid: number, text: string): ProcInfo | null {
   const ppid = /^PPid:\s*(\d+)/m.exec(text)?.[1];
   const uid = /^Uid:\s*(\d+)/m.exec(text)?.[1];
   const state = /^State:\s*(\S)/m.exec(text)?.[1];
+  const name = /^Name:\s*(.*)$/m.exec(text)?.[1]?.trim();
   if (ppid === undefined || uid === undefined) return null;
-  return { pid, ppid: Number(ppid), uid: Number(uid), state: state ?? '?' };
+  return { pid, ppid: Number(ppid), uid: Number(uid), state: state ?? '?', name: name || '?' };
 }
 
 /** Every process in `procDir` (default `/proc`); `[]` when there is none to read. */
@@ -73,8 +80,61 @@ export function strayPids(
     .map((p) => p.pid);
 }
 
+/**
+ * What the vendor CLI keeps under itself for its own sandbox (Claude's network proxy bridge). Direct children
+ * only: anything else under the CLI at a turn's end is something a tool call started.
+ */
+const CLI_HELPER_NAMES: ReadonlySet<string> = new Set(['socat']);
+/** The vendor CLI's program name (the native binary the SDK ships is called `claude`). */
+const CLI_NAME = 'claude';
+
+/**
+ * Pure: the pids under the vendor CLI that a turn's end should stop (S2 run 2 R-S1). The CLI's own
+ * background tasks are its children, and the CLI's setting that turns them off (managed `env`,
+ * CLAUDE_CODE_DISABLE_BACKGROUND_TASKS) is the first line; this is the backstop for a task that still got
+ * out (`setsid`, a double fork under a CLI that adopts its orphans, a foreground command that left a loop
+ * behind). At a turn's end no tool call is in flight, so everything below the CLI is a left-over.
+ *
+ * Fails safe: with no adapter in the table, or no child of it named for the CLI, it kills nothing, because
+ * then the engine cannot be told from a task and the sweep must not guess.
+ */
+export function cliTreeStrays(
+  table: readonly ProcInfo[],
+  opts: { uid: number; adapter: number | null | undefined }
+): number[] {
+  if (opts.adapter == null) return [];
+  const byPid = new Map(table.map((p) => [p.pid, p]));
+  const adapter = byPid.get(opts.adapter);
+  if (!adapter || adapter.uid !== opts.uid) return [];
+  const clis = table.filter(
+    (p) => p.ppid === opts.adapter && p.uid === opts.uid && p.name === CLI_NAME && p.state !== 'Z'
+  );
+  if (!clis.length) return [];
+  const cliPids = new Set(clis.map((p) => p.pid));
+  const under = (p: ProcInfo): boolean => {
+    const seen = new Set<number>();
+    for (let q: ProcInfo | undefined = p; q && !seen.has(q.pid); q = byPid.get(q.ppid)) {
+      seen.add(q.pid);
+      if (cliPids.has(q.ppid)) return true;
+    }
+    return false;
+  };
+  return table
+    .filter(
+      (p) =>
+        p.uid === opts.uid &&
+        p.state !== 'Z' &&
+        !cliPids.has(p.pid) &&
+        under(p) &&
+        !(CLI_HELPER_NAMES.has(p.name) && cliPids.has(p.ppid))
+    )
+    .map((p) => p.pid);
+}
+
 export interface ReapOptions {
   procDir?: string;
+  /** The ACP adapter's pid: with it the sweep also ends what the vendor CLI under it is running. */
+  adapterPid?: number | null;
   uid?: number;
   self?: number;
   kill?: (pid: number) => void;
@@ -96,9 +156,11 @@ export async function reapOrphans(opts: ReapOptions = {}): Promise<number[]> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const killed: number[] = [];
   for (let pass = 0; pass < (opts.passes ?? 4); pass++) {
-    const stray = strayPids(readProcTable(opts.procDir), { uid, self }).filter(
-      (p) => !killed.includes(p)
-    );
+    const table = readProcTable(opts.procDir);
+    const stray = [
+      ...strayPids(table, { uid, self }),
+      ...cliTreeStrays(table, { uid, adapter: opts.adapterPid }),
+    ].filter((p, i, all) => !killed.includes(p) && all.indexOf(p) === i);
     if (!stray.length) break;
     for (const pid of stray) {
       try {

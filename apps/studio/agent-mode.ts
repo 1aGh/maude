@@ -38,12 +38,15 @@ import {
 } from './agent-mode/env.ts';
 import {
   agentCodexHome,
+  claudeUserEnv,
   ensureLayout,
   GateConfigMissingError,
   GEMINI_SYSTEM_SETTINGS,
   installMaudeShim,
+  PROVIDER_INTERNAL_HOST,
   ProviderNotWiredError,
   pointProviderAtGate,
+  resetClaudeUserConfig,
   sessionLayout,
   WIRED_PROVIDERS,
 } from './agent-mode/provider.ts';
@@ -204,6 +207,15 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
       descriptor.policy === 'claude-meta' ? undefined : (resolveAgentBin(descriptor) ?? undefined),
     plugins,
     makeBridge: opts.makeBridge,
+    // S2 run 2 R-S2: the user layer of Claude's config is put back before every adapter spawn and around
+    // every turn, not once at boot (the agent can write it, and the CLI applies a change live).
+    repairConfig:
+      config.provider === 'claude'
+        ? (when) =>
+            resetClaudeUserConfig(home, claudeUserEnv(PROVIDER_INTERNAL_HOST.claude), {
+              live: when === 'turn',
+            })
+        : undefined,
   });
   const relay = startRelayChannel({
     port: opts.port ?? config.port,
