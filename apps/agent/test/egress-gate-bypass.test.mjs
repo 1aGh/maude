@@ -576,6 +576,28 @@ test('OpenAI `store:true` is forced to false, and a missing `store` is set to fa
   assert.equal(bodyOf(absent.calls[0]).store, false);
 });
 
+test('Gemini `store:true` is forced to false, and a missing `store` is set to false (S2 N1)', async () => {
+  // generateContent takes a top-level `store` that beats the project's "Logs and datasets" setting:
+  // without it, the key owner's AI Studio logging keeps the session's prompts for weeks.
+  const attack = () => providerRequest('gemini', { body: G({ store: true }) });
+  const naive = await run(naiveGate, attack(), { provider: 'gemini' });
+  assert.equal(bodyOf(naive.calls[0]).store, true, 'naive lets the request be logged');
+  const real = await run(gate, attack(), { provider: 'gemini' });
+  assert.equal(real.res.status, 200, real.text);
+  assert.equal(bodyOf(real.calls[0]).store, false);
+  const absent = await run(gate, providerRequest('gemini'), { provider: 'gemini' });
+  assert.equal(bodyOf(absent.calls[0]).store, false);
+  const stream = await run(
+    gate,
+    providerRequest('gemini', {
+      url: 'http://gemini.internal/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
+      body: G({ store: true }),
+    }),
+    { provider: 'gemini' }
+  );
+  assert.equal(bodyOf(stream.calls[0]).store, false);
+});
+
 // ------------------------------------------------------------ the response
 
 test('a provider 401 body that echoes the key is rewritten to a fixed body (D-S7)', async () => {

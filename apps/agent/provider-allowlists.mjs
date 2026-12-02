@@ -365,6 +365,14 @@ export const GEMINI_BODY = obj({
   safetySettings: true,
 });
 export const GEMINI_REFUSE = Object.freeze(['cachedContent', 'cached_content']);
+/**
+ * Fields the gate sets after the allow-list. `store` is generateContent's request-level logging
+ * switch ("Configures the logging behavior for a given request"); when set it takes precedence over
+ * the key's project-level "Logs and datasets" opt-in, so forcing it keeps the person's prompts out of
+ * AI Studio logs even on a key whose owner turned logging on (S2 attacker N1/B2). `store` is not in
+ * GEMINI_BODY: the person's own value is dropped, then this one is set.
+ */
+export const GEMINI_FORCE = Object.freeze({ store: false });
 
 // -------------------------------------------------------------- the providers
 
@@ -426,7 +434,7 @@ export const PROVIDERS = Object.freeze({
     listHeader: null,
     body: GEMINI_BODY,
     refuse: GEMINI_REFUSE,
-    force: {},
+    force: GEMINI_FORCE,
   },
 });
 
