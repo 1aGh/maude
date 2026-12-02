@@ -1,0 +1,22 @@
+{
+  "target": "cell",
+  "scenario": "startup",
+  "provider": "codex",
+  "request": {
+    "method": "GET",
+    "path": "/api/provenance",
+    "query": "",
+    "headers": {
+      "names": ["accept", "accept-encoding", "connection", "host", "user-agent"],
+      "values": {
+        "accept": "application/json",
+        "connection": "keep-alive",
+        "user-agent": "Bun/1.4.2",
+        "host": "cell.internal",
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "credentials": {}
+    },
+    "body": ""
+  }
+}

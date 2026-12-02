@@ -436,6 +436,17 @@ describe('codex launch policy', () => {
       expect(fs[`${WORK}/.config/lefthook.yml`]).toBe('none');
     });
 
+    test('Codex loads no AGENTS.md on Linux (an unreadable one fails session creation); macOS config has no such key', () => {
+      const raw = (host: ReturnType<typeof linux>) =>
+        JSON.parse(codexLaunchPolicy(cloudCtx(), host).env.CODEX_CONFIG ?? 'null');
+      expect(raw(linux()).project_doc_max_bytes).toBe(0);
+      expect(raw(linux((p) => present.has(p))).project_doc_max_bytes).toBe(0);
+      // every protective `none` stays: the setting replaces reading the file, not protecting it
+      expect(lfs(linux((p) => present.has(p)))[`${WORK}/.design/AGENTS.md`]).toBe('none');
+      const mac = JSON.parse(codexLaunchPolicy(ctx(), MAC).env.CODEX_CONFIG ?? 'null');
+      expect('project_doc_max_bytes' in mac).toBe(false);
+    });
+
     test('without a probe nothing is filtered on Linux, and macOS is untouched either way', () => {
       const all = lfs(linux());
       expect(all[`${WORK}/.github/workflows`]).toBe('none');

@@ -76,8 +76,27 @@ export function personCodexAuthFile(env: HostEnv = process.env): string {
   return join(personCodexHome(env), 'auth.json');
 }
 
+/**
+ * Agent mode only (the sidecar, `agent-mode.ts`): where the session's Codex home lives instead of
+ * `<HOME>/.config/maude/agents/codex-home`. In the sidecar HOME is a folder under `/tmp`, which the Linux
+ * permission profile masks (`systemDenies`), and `.config/maude` is a credential folder it masks too.
+ * Codex runs its sandbox helper from `$CODEX_HOME/tmp/arg0-linux/…`, so under bubblewrap a home inside a
+ * mask makes the helper vanish (`bwrap: execvp …/codex-linux-sandbox: No such file or directory`) and no
+ * session is created. Unset on desktop and in the Studio chat, whose path stays exactly the one below.
+ */
+let agentModeCodexHome: string | null = null;
+
+/** Point (or, with null, un-point) this process's Maude-owned Codex home at a folder of the agent entry's choosing. */
+export function setAgentModeCodexHome(dir: string | null): void {
+  if (dir !== null && (!isAbsolute(dir) || resolve(dir) === resolve('/'))) {
+    throw new Error(`Maude's Codex home: the agent-mode folder must be an absolute path (${dir})`);
+  }
+  agentModeCodexHome = dir === null ? null : resolve(dir);
+}
+
 /** The Maude-owned Codex home for the profile this process runs as. */
 export function maudeCodexHomePath(env: HostEnv = process.env): string {
+  if (agentModeCodexHome) return agentModeCodexHome;
   const { id } = resolveProfile(env as Record<string, string | undefined>, () => {});
   const maude = join(homeOf(env), '.config', 'maude');
   return id === 'default'

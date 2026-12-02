@@ -27,7 +27,14 @@
 // Nothing here is a secret: the placeholder is a constant and the hosts are internal names. The
 // real credentials never exist in this container.
 
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  chmodSync,
+  constants as fsConstants,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { type AgentProvider, PLACEHOLDER_KEY } from './env.ts';
@@ -115,6 +122,32 @@ export interface SessionLayout {
 export function sessionLayout(home: string, session: string): SessionLayout {
   const root = join(home, '.maude-agent', session);
   return { root, work: join(root, 'work'), chat: join(root, 'chat'), bin: join(root, 'bin') };
+}
+
+/**
+ * Where the sidecar image keeps the one folder the agent's uid may write besides `/work` and its per-boot
+ * HOME (infra/agent/Dockerfile): outside `/tmp` (masked by the Linux permission profile), outside `/home`
+ * and outside every credential folder.
+ */
+export const AGENT_STATE_ROOT = '/var/lib/maude-agent';
+
+/**
+ * The folder Codex runs with as CODEX_HOME in a cloud session (`setAgentModeCodexHome`). Codex starts its
+ * sandbox helper from `$CODEX_HOME/tmp/arg0-linux/…`, so this must stay visible inside the sandbox: not
+ * under `/tmp` (the scratch HOME's place), not under `.config/maude` (credentials). The image provides
+ * `AGENT_STATE_ROOT`; where it does not exist (a test, a local harness without the image) the session's
+ * own scratch root stands in, which is no worse than before and runs no Linux sandbox there.
+ */
+export function agentCodexHome(
+  layout: SessionLayout,
+  stateRoot: string = AGENT_STATE_ROOT
+): string {
+  try {
+    accessSync(stateRoot, fsConstants.W_OK | fsConstants.X_OK);
+    return join(stateRoot, 'codex-home');
+  } catch {
+    return join(layout.root, 'codex-home');
+  }
 }
 
 /** Make the folders, owner-only (the agent runs as the same user, but nothing else may traverse). */

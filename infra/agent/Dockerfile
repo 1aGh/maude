@@ -40,7 +40,9 @@
 # (/opt/maude/plugins), the adapter and the server (/opt/agent, /opt/maude) are all
 # root-owned and not writable by that uid, and setuid binaries are stripped so
 # the agent's shell has no way to become root. The only writable paths are /work
-# (the scratch checkout) and the per-boot HOME under /tmp.
+# (the scratch checkout), the per-boot HOME under /tmp and /var/lib/maude-agent
+# (the agent entry's own state: Codex's CODEX_HOME, which must sit where the Linux
+# permission profile does not mask it; /tmp, /home and the credential folders are).
 
 ARG NODE_IMAGE=node:24.13.0-bookworm-slim@sha256:4660b1ca8b28d6d1906fd644abe34b2ed81d15434d26d845ef0aced307cf4b6f
 ARG BUN_IMAGE=oven/bun:1.4.2@sha256:9114c058aeae42162ee16dd5084b95fe9473970bb6bcb5b232ab1630f0546895
@@ -136,8 +138,9 @@ RUN apt-get update \
  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
            /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && useradd --uid 10001 --create-home --shell /bin/sh agent \
- && mkdir -p /work /opt/maude/bin /opt/maude/plugins \
- && chown agent:agent /work
+ && mkdir -p /work /opt/maude/bin /opt/maude/plugins /var/lib/maude-agent \
+ && chown agent:agent /work /var/lib/maude-agent \
+ && chmod 0700 /var/lib/maude-agent
 
 COPY --from=agent-deps /opt/agent/node_modules /opt/agent/node_modules
 COPY --from=server /build/maude-agent /opt/maude/bin/maude-agent

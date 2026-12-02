@@ -26,18 +26,18 @@
       ],
       "values": {
         "x-codex-beta-features": "remote_compaction_v2",
-        "x-codex-window-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc:0",
-        "x-codex-turn-metadata": "{\"installation_id\":\"1a375c4f-fb8b-4912-bcca-de9e492c231e\",\"session_id\":\"01a233d3-a046-7d53-9f07-bafbcadca7cc\",\"thread_id\":\"01a233d3-a046-7d53-9f07-bafbcadca7cc\",\"agent_name\":\"/root\",\"turn_id\":\"01a233d3-a139-7b43-95a0-1a5d7270e791\",\"window_id\":\"01a233d3-a046-7d53-9f07-bafbcadca7cc:0\",\"window_number\":0,\"context_window_id\":\"01a233d3-a04c-7321-878e-cd38e2ac5a4d\",\"request_kind\":\"turn\",\"history_initialization\":\"new\",\"root_turn_id\":\"01a233d3-a139-7b43-95a0-1a5d7270e791\",\"sandbox\":\"seccomp\",\"sandbox_mode\":\"workspace-write\",\"auto_review_enabled\":false,\"node_repl_auto_review_required\":true,\"node_repl_disabled\":false,\"turn_started_at_unix_ms\":1796165837124,\"analytics_enabled\":false,\"model\":\"gpt-6.1-sol\",\"reasoning_effort\":\"low\"}",
+        "x-codex-window-id": "01a23430-5f8c-7042-a8de-656ae2987c67:0",
+        "x-codex-turn-metadata": "{\"installation_id\":\"a6ca9263-2ed7-4aff-86fa-a745a1d758e1\",\"session_id\":\"01a23430-5f8c-7042-a8de-656ae2987c67\",\"thread_id\":\"01a23430-5f8c-7042-a8de-656ae2987c67\",\"agent_name\":\"/root\",\"turn_id\":\"01a23430-61d9-7b00-a64e-175bed18d57d\",\"window_id\":\"01a23430-5f8c-7042-a8de-656ae2987c67:0\",\"window_number\":0,\"context_window_id\":\"01a23430-5f91-70d0-8b0a-b3e02bb06cae\",\"request_kind\":\"turn\",\"history_initialization\":\"new\",\"root_turn_id\":\"01a23430-61d9-7b00-a64e-175bed18d57d\",\"sandbox\":\"seccomp\",\"sandbox_mode\":\"workspace-write\",\"auto_review_enabled\":false,\"node_repl_auto_review_required\":true,\"node_repl_disabled\":false,\"turn_started_at_unix_ms\":1796171915748,\"analytics_enabled\":false,\"model\":\"gpt-6.1-sol\",\"reasoning_effort\":\"low\"}",
         "x-openai-internal-codex-responses-lite": "true",
-        "x-client-request-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
-        "session-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
-        "thread-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+        "x-client-request-id": "01a23430-5f8c-7042-a8de-656ae2987c67",
+        "session-id": "01a23430-5f8c-7042-a8de-656ae2987c67",
+        "thread-id": "01a23430-5f8c-7042-a8de-656ae2987c67",
         "accept": "text/event-stream",
         "content-type": "application/json",
         "originator": "@agentclientprotocol/codex-acp",
         "user-agent": "@agentclientprotocol/codex-acp/0.165.0 (Debian 12.0.0; x86_64) unknown (@agentclientprotocol/codex-acp; 2.5.0)",
         "host": "openai.internal",
-        "content-length": "61261"
+        "content-length": "118939"
       },
       "credentials": {
         "authorization": "placeholder"
@@ -49,7 +49,7 @@
       "input": [
         {
           "type": "additional_tools",
-          "id": "at_e5292f6d-a257-549f-ba58-671e57742dd8",
+          "id": "at_ae4a215a-47be-5d6e-9bd9-5dfc657e1e08",
           "role": "developer",
           "tools": [
             {
@@ -177,7 +177,7 @@
         },
         {
           "type": "message",
-          "id": "msg_cef1457f-5299-5409-a073-599f9dfb5855",
+          "id": "msg_570dd3c5-b229-5148-a9a9-c2de66269237",
           "role": "developer",
           "content": [
             {
@@ -188,16 +188,20 @@
         },
         {
           "type": "message",
-          "id": "msg_01a233d3-a0d7-78f2-93fa-47df18c91989",
+          "id": "msg_01a23430-6091-7d91-a821-af0301286c83",
           "role": "developer",
           "content": [
             {
               "type": "input_text",
-              "text": "<skills_instructions>\n## Skills\nA skill is a set...<1923 chars cut>"
+              "text": "You are running inside the Maude desktop studio ...<4337 chars cut>"
             },
             {
               "type": "input_text",
-              "text": "<permissions instructions>\nFilesystem sandboxing...<4033 chars cut>"
+              "text": "<skills_instructions>\n## Skills\nA skill is a set...<1921 chars cut>"
+            },
+            {
+              "type": "input_text",
+              "text": "<permissions instructions>\nFilesystem sandboxing...<24282 chars cut>"
             },
             {
               "type": "input_text",
@@ -225,16 +229,16 @@
         },
         {
           "type": "custom_tool_call_output",
-          "id": "ctco_01a233d3-a269-7722-a598-ef0e02d2a941",
+          "id": "ctco_01a23430-658d-76a2-aba5-4193ff5bbde6",
           "call_id": "call_3",
           "output": [
             {
               "type": "input_text",
-              "text": "Script completed\nWall time 0.1 seconds\nOutput:\n"
+              "text": "Script completed\nWall time 0.6 seconds\nOutput:\n"
             },
             {
               "type": "input_text",
-              "text": "{\"chunk_id\":\"6261dc\",\"wall_time_seconds\":0,\"exit...<109 chars cut>"
+              "text": "{\"chunk_id\":\"f011ee\",\"wall_time_seconds\":0.21884...<85 chars cut>"
             }
           ]
         }
@@ -248,18 +252,18 @@
       },
       "store": false,
       "include": ["reasoning.encrypted_content"],
-      "prompt_cache_key": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
+      "prompt_cache_key": "01a23430-5f8c-7042-a8de-656ae2987c67",
       "text": {
         "verbosity": "low"
       },
       "client_metadata": {
-        "turn_id": "01a233d3-a139-7b43-95a0-1a5d7270e791",
-        "root_turn_id": "01a233d3-a139-7b43-95a0-1a5d7270e791",
-        "thread_id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
-        "x-codex-window-id": "01a233d3-a046-7d53-9f07-bafbcadca7cc:0",
-        "session_id": "01a233d3-a046-7d53-9f07-bafbcadca7cc",
-        "x-codex-turn-metadata": "{\"installation_id\":\"1a375c4f-fb8b-4912-bcca-de9e...<679 chars cut>",
-        "x-codex-installation-id": "1a375c4f-fb8b-4912-bcca-de9e492c231e"
+        "thread_id": "01a23430-5f8c-7042-a8de-656ae2987c67",
+        "session_id": "01a23430-5f8c-7042-a8de-656ae2987c67",
+        "root_turn_id": "01a23430-61d9-7b00-a64e-175bed18d57d",
+        "x-codex-installation-id": "a6ca9263-2ed7-4aff-86fa-a745a1d758e1",
+        "x-codex-window-id": "01a23430-5f8c-7042-a8de-656ae2987c67:0",
+        "turn_id": "01a23430-61d9-7b00-a64e-175bed18d57d",
+        "x-codex-turn-metadata": "{\"installation_id\":\"a6ca9263-2ed7-4aff-86fa-a745...<679 chars cut>"
       }
     }
   }

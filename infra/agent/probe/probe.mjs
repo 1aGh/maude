@@ -48,8 +48,8 @@ const PORT = Number(process.env.MAUDE_AGENT_PORT || 8080);
 const RELAY_SECRET = 'probe-relay-secret-0123456789abcdefghijklmnop';
 const PLACEHOLDER = 'maude-gate-placeholder';
 const TURN_MS = Number(arg('--turn-ms', 120_000));
-// `--direct-adapter`: drive the vendor's ACP adapter itself instead of the product's `maude-agent`. Only for
-// a provider whose full stack cannot start a session in this container yet (see runDirect).
+// `--direct-adapter`: drive the vendor's ACP adapter itself instead of the product's `maude-agent`. A debugging
+// aid only (to tell a vendor fault from a Maude one); check-agent-image.sh runs every provider through maude-agent.
 const DIRECT = argv.includes('--direct-adapter');
 
 const HOSTS = {
@@ -708,20 +708,13 @@ async function main() {
 }
 
 // ------------------------------------------------- the direct-adapter fallback
-// WHY THIS EXISTS. The product starts Codex through `acp/policy/launch-codex.ts`, whose permission profile
-// was measured on macOS Seatbelt only. On Linux Codex builds the same profile with bubblewrap, and creating
-// the session fails before any model request ("failed to load AGENTS.md ... bwrap: Can't create file at
-// <work>/.agents: Is a directory", then "... on <work>/.config: No such file or directory"): the profile
-// `none`-masks paths that do not exist and, at the root, names two (`.agents`, `.codex`) that Codex's own
-// `:workspace` already keeps read-only. That is a launch-policy finding, not something this image can fix
-// (`apps/studio/acp/policy/*` is not this task's), and it hides the thing the probe is FOR: what Codex sends.
-//
-// So for Codex the probe drives `codex-acp` itself, with the env the bridge would give it (the same adapter,
-// the same `codex`, a Maude-style empty CODEX_HOME, the key slot's placeholder + api-key login, web search
-// off, the gate provider from /etc/codex/config.toml) and Codex's DEFAULT sandbox in place of Maude's
-// profile. The wire is the vendor's, so what reaches the gate is the same; what is NOT covered is Maude's
-// own layer, which `result.mode = 'direct-adapter'` says out loud. Drop this path when launch-codex works on
-// Linux (check-agent-image.sh then runs codex through maude-agent like the others).
+// WHY THIS EXISTS. Until 2026-12-02 Codex could not start a session on Linux through
+// `acp/policy/launch-codex.ts` (bubblewrap rejected the profile's masks, then the sandbox helper vanished
+// with CODEX_HOME under the masked /tmp, then an unreadable AGENTS.md failed thread start), so the gate
+// probed Codex through its vendor adapter. All three are fixed and the gate runs Codex through maude-agent.
+// This path stays as a debugging aid: it drives `codex-acp` itself, with the env the bridge would give it
+// and Codex's DEFAULT sandbox in place of Maude's profile, and `result.mode = 'direct-adapter'` says out loud
+// that Maude's own layer is not covered.
 async function runDirect() {
   scenario = 'startup';
   mkdirSync(join(DESIGN, 'brief'), { recursive: true });
