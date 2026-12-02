@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { agentById } from './acp/agents/catalog.ts';
 import { resolveAgentBin } from './acp/agents/discover.ts';
 import { resolveSessionPlugins } from './acp/plugin-bootstrap.ts';
+import { setAgentModeCodexHome } from './acp/policy/codex-home.ts';
 import { createCellClient, type FetchLike } from './agent-mode/cell-client.ts';
 import {
   type AgentEnvConfig,
@@ -35,6 +36,7 @@ import {
   sanitizedProcessEnv,
 } from './agent-mode/env.ts';
 import {
+  agentCodexHome,
   ensureLayout,
   GateConfigMissingError,
   installMaudeShim,
@@ -77,6 +79,8 @@ export interface StartAgentOptions {
   makeBridge?: Parameters<typeof createAgentSession>[0]['makeBridge'];
   /** Test seam: the real `maude` the window-verb shim hands other commands to. */
   realMaude?: string | null;
+  /** Test seam: the image's agent state folder (default `/var/lib/maude-agent`); Codex's home lives in it. */
+  agentStateRoot?: string;
   /** Test seam: Codex's system config (default `/etc/codex/config.toml`, the image's read-only layer). */
   codexSystemConfig?: string;
 }
@@ -174,6 +178,11 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     }
   }
 
+  // Codex's home lives outside `/tmp` and `.config/maude`, which its Linux sandbox masks (see
+  // `setAgentModeCodexHome`). Claude and Gemini keep theirs in HOME.
+  if (config.provider === 'codex')
+    setAgentModeCodexHome(agentCodexHome(layout, opts.agentStateRoot));
+
   const client = createCellClient({ baseUrl: config.cellUrl, fetch: opts.fetch });
   const session = createAgentSession({
     config,
@@ -202,6 +211,7 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     async stop() {
       relay.stop();
       await session.stop();
+      if (config.provider === 'codex') setAgentModeCodexHome(null);
     },
   };
 }

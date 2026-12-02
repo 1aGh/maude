@@ -149,11 +149,9 @@ probe_step() {
   local model_host
   case "$PROVIDER" in claude) model_host=anthropic.internal ;; codex) model_host=openai.internal ;; gemini) model_host=gemini.internal ;; esac
   local out="${PROBE_OUT:-$T/probe}"
-  # Codex is probed through the vendor adapter, not maude-agent, until launch-codex.ts builds a profile that
-  # bubblewrap accepts (see runDirect in infra/agent/probe/probe.mjs): the wire is the same, Maude's layer is
-  # not covered, and the gate prints that, not "green".
+  # Every provider is probed through the real maude-agent. (`--direct-adapter`, the vendor adapter on its own,
+  # is a debugging aid for infra/agent/probe/probe.mjs; the gate never uses it.)
   local probe_args=()
-  [ "$PROVIDER" = codex ] && probe_args=(--direct-adapter)
   rm -rf "$out"; mkdir -p "$out"; chmod 777 "$out"
   local code=0
   echo "[agent-image] running the conformance probe ($PROVIDER), this takes a minute or two ..."
@@ -250,6 +248,8 @@ if "${RUN[@]}" --entrypoint sh "$IMAGE" -c 'touch /opt/agent/new /opt/maude/plug
 fi
 [ "$RW_OK" = 1 ] && ok "runtime config, hooks and plugin text are read-only to the agent: ${RO_PATHS[*]}"
 "${RUN[@]}" --entrypoint sh "$IMAGE" -c 'touch /work/probe' 2>/dev/null && ok "/work (the scratch checkout) is writable" || bad "/work is not writable"
+# The agent entry's own state folder (Codex's CODEX_HOME, outside the /tmp the Linux profile masks).
+"${RUN[@]}" --entrypoint sh "$IMAGE" -c 'touch /var/lib/maude-agent/probe && rm /var/lib/maude-agent/probe' 2>/dev/null && ok "/var/lib/maude-agent (the agent entry's state) is writable" || bad "/var/lib/maude-agent is not writable"
 
 # ---- 6. the adapter speaks ACP (no network, no key) ---------------------------------
 case "$PROVIDER" in claude) ADAPTER=(claude-agent-acp) ;; codex) ADAPTER=(codex-acp) ;; gemini) ADAPTER=(gemini --acp) ;; esac
