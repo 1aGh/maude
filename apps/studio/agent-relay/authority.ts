@@ -47,6 +47,16 @@ export interface AgentAuthority {
     args: HoldRef & { sid: string; subject: string; description: string }
   ): Promise<{ ok: true; nonce: string; description: string } | AuthorityRefusal>;
   audit(event: { kind: string; sid: string; subject: string; detail?: string }): Promise<void>;
+  /**
+   * The relay's word on a turn (S2 run-2 R-B2): `open` when the person's prompt reaches it, `reported`
+   * when the sidecar says its read report landed. The cell holds every cross-canvas write of the session
+   * while a turn is open; nothing an agent says can close one. Absent/failed = the relay refuses the prompt.
+   */
+  turn(args: {
+    sid: string;
+    subject: string;
+    phase: 'open' | 'reported';
+  }): Promise<{ ok: true } | AuthorityRefusal>;
 }
 
 export const AGENT_CONTROL_PATH = '/_agent-control';
@@ -121,6 +131,10 @@ export function createControlAuthority(opts: {
       return r?.ok === true && typeof r.nonce === 'string' && typeof r.description === 'string'
         ? { ok: true, nonce: r.nonce, description: r.description }
         : refusal(r);
+    },
+    async turn({ sid, subject, phase }) {
+      const r = await call({ op: 'turn', sid, subject, phase });
+      return r?.ok === true ? { ok: true } : refusal(r);
     },
     async audit({ kind, sid, subject, detail }) {
       await call({ op: 'audit', kind, sid, subject, detail: detail ?? '' });

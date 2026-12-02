@@ -1,30 +1,50 @@
 // agent-mode/reads.ts — which design-root files the agent OPENED this turn (cloud-cell agent, Task 2.8).
 //
-// The sidecar watches the agent's streamed tool calls (the same `readPathsOf` the desktop bridge's
-// audience gate uses, acp/audience.ts: Read / Grep / NotebookRead paths and locations, and any path a
-// shell command names) and, at the end of a turn, reports them to the cell with its agent token
-// (`POST /api/agent/reads`). The cell keeps them per session: they are the audit's "what could have
-// steered this write", and they decide the cross-canvas copy hold at the proposals door
-// (apps/hub/src/write-provenance.mjs, the heuristic and its limits are written there).
+// The sidecar watches the agent's streamed tool calls and, at the end of a turn, reports what they opened
+// to the cell with its agent token (`POST /api/agent/reads`). The cell keeps them per session: they are the
+// audit's "what could have steered this write", and they decide the cross-canvas copy hold at the proposals
+// door (apps/hub/src/write-provenance.mjs, the heuristic and its limits are written there).
 //
-// EVIDENCE, NOT A BOUNDARY, AND FAIL CLOSED (S2 B1 c). This sees what the sidecar can name. A shell
-// command is resolved to files only when it is CONFIDENTLY classifiable: one plain command word out of a
-// short list of file readers, whose arguments are bare paths (`cat .design/ui/a.tsx`). Every other shape
-// — an argv array, a quote, a variable, a pipe, a redirect, a glob, `cd`, a script, a command word not on
-// the list — "may have read any canvas" and is reported as a WIDE read, which the cell counts as every
-// canvas (and, the cell's record being the whole session, keeps counting). A session that reported
-// nothing is wide too. An agent that hides a read from this tracker only widens what the cell holds.
+// EVIDENCE, NOT A BOUNDARY, AND FAIL CLOSED (S2 B1 c, run-2 R-B1). This sees what the sidecar can name,
+// and ONLY that: a call counts as a NAMED read when every file it opens is a concrete file inside the
+// checkout that the sidecar resolved ITSELF, spelled in a way both processes read the same. Everything
+// else "may have read any canvas" and is reported as a WIDE read, which the cell counts as every canvas
+// (and, the cell's record being the whole session, keeps counting). A session that reported nothing is
+// wide too. An agent that hides a read from this tracker only widens what the cell holds. Concretely:
+//   - a path is resolved here, never trusted as spelled: no `..`, no `~`, no symlink anywhere below the
+//     checkout, nothing outside the checkout, and nothing under `/proc`, `/dev` or `/sys` — those
+//     resolve differently in the agent's shell than in this process (`/proc/self/cwd` is the SHELL's
+//     directory there and the sidecar's own here). A path that does not exist is wide too;
+//   - a tool call is classified by its NAME (a kind when it has none): the file tools, a shell, a
+//     delegating tool, or a tool known to open no file. Any other name is unknown, and unknown is wide;
+//   - a call's arguments are judged key by key: a key this file does not know to be a single path or a
+//     harmless filter, carrying a string, array or object (`paths`, `include`, `dir_path`, `cwd` …), makes
+//     the call wide — it may be a base or a list the resolver cannot see;
+//   - a call that never streams any arguments is wide when the turn ends (an adapter that announces a tool
+//     and never says what it did).
+// A shell command is resolved to files only when it is one plain command word out of a short list of file
+// readers whose arguments are bare paths (`cat .design/ui/a.tsx`); every other shape — an argv array, a
+// quote, a variable, a pipe, a redirect, a glob, `cd`, a script, a word not on the list — is wide.
 
-import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { readPathsOf, shellPathWords } from '../acp/audience.ts';
 
-/** ACP `kind` → the Claude tool name `readPathsOf` knows (for an agent that sends no tool name). */
+/**
+ * ACP `kind` → the tool name this file classifies (for an agent that sends no tool name). A kind that is
+ * not here (`other`, or none) is an unknown tool, and unknown is wide.
+ */
 const KIND_AS_TOOL: Readonly<Record<string, string>> = Object.freeze({
   read: 'Read',
   search: 'Grep',
   execute: 'Bash',
+  edit: 'Edit',
+  delete: 'Edit',
+  move: 'Edit',
+  think: 'TodoWrite',
+  fetch: 'WebFetch',
+  switch_mode: 'ExitPlanMode',
 });
 
 /** Shell shapes a path regex cannot resolve to files: a read the tracker reports as WIDE. */
@@ -54,10 +74,60 @@ const NO_READ_WORDS = new Set(['pwd', 'date', 'whoami', 'true', 'false']);
 const SHELL_META_RE = /['"\\$`|;&<>(){}[\]*?~!#=\n\r]/;
 /** Shell tools by name (a kind is mapped to `Bash` above): whatever carries a `command`. */
 const SHELL_TOOL_RE = /^(?:bash|shell|sh|exec|execute|terminal|run_?command|local_shell)$/i;
-/** Tools whose own paths `readPathsOf` resolves: a `command` key on them is not a shell. */
-const PATH_TOOLS = new Set(['Read', 'Grep', 'NotebookRead']);
+/** Tools whose own path arguments are resolved here (the file readers). */
+const READ_TOOLS = new Set(['Read', 'Grep', 'NotebookRead']);
 /** Tools that run other tools out of the tracker's sight: a sub-agent's reads are not streamed here. */
 const DELEGATING_TOOLS = new Set(['Task', 'Agent']);
+/**
+ * Tools known to open no design file's content: they write, plan, ask, fetch from the web, or list names
+ * (`Glob`/`LS` return paths, not bytes). A tool name that is in no list here is unknown, and unknown is wide.
+ */
+const NON_READING_TOOLS = new Set([
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'NotebookEdit',
+  'TodoWrite',
+  'WebFetch',
+  'WebSearch',
+  'ExitPlanMode',
+  'EnterPlanMode',
+  'AskUserQuestion',
+  'Skill',
+  'SlashCommand',
+  'ToolSearch',
+  'KillShell',
+  'BashOutput',
+  'TaskOutput',
+  'Glob',
+  'LS',
+]);
+
+/** Keys that each name ONE file or folder (a string); every candidate is resolved. */
+const PATH_KEYS = new Set([
+  'file_path',
+  'notebook_path',
+  'path',
+  'abs_path',
+  'filePath',
+  'absolute_path',
+]);
+/** Keys of a read call that only filter or page what the path names: a string here opens nothing else. */
+const READ_FILTER_KEYS = new Set([
+  'pattern',
+  'glob',
+  'type',
+  'output_mode',
+  'query',
+  'regex',
+  'cell_id',
+  'pages',
+  'description',
+]);
+/** Keys of a shell call that label it: not a base directory, not an environment. */
+const SHELL_LABEL_KEYS = new Set(['command', 'description', 'timeout']);
+/** Resolves differently in the agent's shell than in this process, or is no file at all. */
+const NAMESPACE_ROOTS = ['/proc', '/dev', '/sys'];
 
 const MAX_FILES = 2_000;
 const MAX_TOOLS = 512;
@@ -93,9 +163,17 @@ export interface ReadTracker {
   turn(): number;
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A value that cannot carry a path: a number, a boolean, nothing. */
+const isInert = (v: unknown) =>
+  v === null || v === undefined || ['number', 'boolean'].includes(typeof v);
+
 export function createReadTracker(opts: { work: string; design: string }): ReadTracker {
   const { work, design } = opts;
   const names = new Map<string, string>();
+  /** Tool calls announced but not yet given arguments: a read of unknown shape if they never are. */
+  const pending = new Set<string>();
   let rels = new Set<string>();
   let wide = false;
   let turn = 1;
@@ -108,6 +186,41 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
       return null;
     }
   };
+
+  /**
+   * `p` as an absolute path INSIDE the checkout that this process resolves exactly as the agent's tool
+   * does — or null. Lexical only for the checks the OS cannot make for us: `..`, `~`, the namespace roots;
+   * then every component below the checkout is `lstat`ed, so a symlink anywhere (even one planted a
+   * moment ago) and a path that does not exist are refused rather than followed.
+   */
+  function inCheckout(p: unknown): string | null {
+    if (typeof p !== 'string' || !p || p.length > 4096 || p.includes('\0')) return null;
+    if (p.startsWith('~') || p.split('/').includes('..')) return null;
+    const lexical = isAbsolute(p) ? resolve(p) : resolve(work, p);
+    if (NAMESPACE_ROOTS.some((r) => lexical === r || lexical.startsWith(`${r}/`))) return null;
+    let bases: string[];
+    try {
+      bases = [...new Set([resolve(work), realpathSync(work)])];
+    } catch {
+      return null;
+    }
+    for (const base of bases) {
+      const rel = relative(base, lexical);
+      if (rel.startsWith('..') || isAbsolute(rel)) continue;
+      let cur = base;
+      try {
+        for (const seg of rel.split(sep).filter(Boolean)) {
+          cur = join(cur, seg);
+          if (lstatSync(cur).isSymbolicLink()) return null;
+        }
+        lstatSync(lexical);
+      } catch {
+        return null;
+      }
+      return lexical;
+    }
+    return null;
+  }
 
   /** Every file under `design/<rel>`, design-root relative, bounded. */
   function expand(rel: string): void {
@@ -135,6 +248,63 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
     }
   }
 
+  /** Record what one resolved in-checkout path opens (a file, or a folder's files); the whole folder is wide. */
+  function noteResolved(abs: string): void {
+    let found: ReturnType<typeof readPathsOf> = [];
+    try {
+      found = readPathsOf('Read', { rawInput: { file_path: abs } }, work, [design], kindOf);
+    } catch {
+      wide = true;
+      return;
+    }
+    for (const r of found) {
+      if (r.outside) continue;
+      if (r.dir) {
+        if (r.rel === '') wide = true;
+        else expand(r.rel);
+      } else if (rels.size < MAX_FILES) rels.add(r.rel);
+      else wide = true;
+    }
+  }
+
+  /** A path word that resolves to a concrete in-checkout file is recorded; anything else is wide. */
+  function notePath(p: unknown): void {
+    const abs = inCheckout(p);
+    if (abs === null) wide = true;
+    else noteResolved(abs);
+  }
+
+  /** A file reader (Read, Grep, NotebookRead, a read/search kind): every path it names, resolved here. */
+  function judgeRead(input: Record<string, unknown>, locations: unknown): void {
+    const paths: unknown[] = [];
+    for (const [key, v] of Object.entries(input)) {
+      if (PATH_KEYS.has(key)) {
+        if (isInert(v)) continue;
+        paths.push(v);
+      } else if (isInert(v) || (typeof v === 'string' && READ_FILTER_KEYS.has(key))) continue;
+      else wide = true; // a list or base the resolver cannot see (`paths`, `include`, `dir_path` …)
+    }
+    if (Array.isArray(locations)) {
+      for (const l of locations as Array<{ path?: unknown }>)
+        if (isRecord(l) && typeof l.path === 'string' && l.path) paths.push(l.path);
+    }
+    // No path at all: a Grep searches the whole project, a Read opens something this cannot name.
+    if (paths.length === 0) wide = true;
+    for (const p of paths) notePath(p);
+  }
+
+  /** A shell call is only as good as the tracker's reading of it. */
+  function judgeShell(input: Record<string, unknown>): void {
+    for (const [key, v] of Object.entries(input))
+      if (!SHELL_LABEL_KEYS.has(key) && !isInert(v)) wide = true; // a cwd, an env: a base it cannot see
+    const command = input.command;
+    if (!shellReadsAreNamed(command)) {
+      wide = true;
+      return;
+    }
+    for (const w of shellPathWords(command as string)) notePath(w);
+  }
+
   return {
     feed(update) {
       const u = update as {
@@ -146,7 +316,7 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
         _meta?: { claudeCode?: { toolName?: unknown } };
       } | null;
       if (!u || (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update')) return;
-      const id = typeof u.toolCallId === 'string' ? u.toolCallId : null;
+      const id = typeof u.toolCallId === 'string' && u.toolCallId ? u.toolCallId : null;
       const metaName = u._meta?.claudeCode?.toolName;
       const name =
         typeof metaName === 'string' && metaName
@@ -157,38 +327,54 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
       if (id && name) {
         if (!names.has(id) && names.size >= MAX_TOOLS) {
           const oldest = names.keys().next().value;
-          if (oldest !== undefined) names.delete(oldest);
+          if (oldest !== undefined) {
+            names.delete(oldest);
+            // its arguments may never have arrived, and now nothing will say so
+            if (pending.delete(oldest)) wide = true;
+          }
         }
         names.set(id, name);
       }
-      const input = u.rawInput as Record<string, unknown> | null | undefined;
+      const input = isRecord(u.rawInput) ? u.rawInput : null;
+      const hasInput = input !== null && Object.keys(input).length > 0;
       // An update that names no tool but carries a `command` is a shell call all the same.
       const tool =
         name ??
         (id ? names.get(id) : undefined) ??
-        (input && typeof input === 'object' && 'command' in input ? 'Bash' : undefined);
-      if (!tool || !input) return;
-      if (DELEGATING_TOOLS.has(tool)) wide = true;
-      let found: ReturnType<typeof readPathsOf> = [];
-      try {
-        found = readPathsOf(tool, u, work, [design], kindOf);
-      } catch {
+        (input && 'command' in input ? 'Bash' : undefined);
+      if (!tool) {
+        // A status update for a call it never saw says nothing; a call (or an update with arguments)
+        // that names no tool is an unknown one.
+        if (u.sessionUpdate === 'tool_call' || hasInput) wide = true;
+        return;
+      }
+      if (DELEGATING_TOOLS.has(tool)) {
         wide = true;
         return;
       }
-      for (const r of found) {
-        if (r.outside) continue;
-        if (r.dir) {
-          if (r.rel === '') wide = true;
-          else expand(r.rel);
-        } else if (rels.size < MAX_FILES) rels.add(r.rel);
-        else wide = true;
+      if (NON_READING_TOOLS.has(tool)) return;
+      const isShell = SHELL_TOOL_RE.test(tool);
+      if (!isShell && !READ_TOOLS.has(tool)) {
+        // Not a file tool, not a shell, not known to open nothing: unknown. An unlisted name that carries
+        // a `command` is a shell all the same (an adapter that names its shell tool its own way).
+        if (!(hasInput && 'command' in (input as Record<string, unknown>))) {
+          wide = true;
+          return;
+        }
       }
-      // A shell call is only as good as the tracker's reading of it. An empty `rawInput` is the call
-      // announcing itself before its arguments stream in: not a read yet.
-      const isShell = SHELL_TOOL_RE.test(tool) || (!PATH_TOOLS.has(tool) && 'command' in input);
-      if (isShell && Object.keys(input).length > 0 && !shellReadsAreNamed(input.command))
-        wide = true;
+      if (!hasInput) {
+        // The call announcing itself before its arguments stream in: not a read yet, but a read of unknown
+        // shape if they never come (`take()` counts what is still pending).
+        if (id) {
+          if (pending.size >= MAX_TOOLS) wide = true;
+          else pending.add(id);
+        } else wide = true;
+        return;
+      }
+      if (id) pending.delete(id);
+      if (isShell || (!READ_TOOLS.has(tool) && 'command' in (input as Record<string, unknown>)))
+        judgeShell(input as Record<string, unknown>);
+      else judgeRead(input as Record<string, unknown>, u.locations);
     },
     requeue(report) {
       for (const r of report.rels) {
@@ -198,6 +384,10 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
       if (report.wide) wide = true;
     },
     take() {
+      if (pending.size > 0) {
+        wide = true;
+        pending.clear();
+      }
       const out = { rels: [...rels], wide, turn };
       rels = new Set();
       wide = false;

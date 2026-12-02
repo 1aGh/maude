@@ -27,6 +27,10 @@
 //     …both take `kind`: 'delete' (default) | 'instruction' { rel, sha256 } | 'cross-canvas'
 //     { destinations, sources } (Task 2.8: a held instruction file, a held cross-canvas copy)
 //   reads    { sid, subject }                  → { reads }                    what the session opened (audit)
+//   turn     { sid, subject, phase }           → {}                           the relay's word on a turn:
+//     'open' (the person's prompt reached the relay) | 'reported' (the sidecar's report for it landed).
+//     While a turn is open the cross-canvas hold reads the session as WIDE; only this op closes it, never an
+//     agent-bearer report (write-provenance.mjs, S2 run-2 R-B2).
 //   audit    { kind, sid, subject, detail }    → {}                           kept activity log
 //
 // The role is read from the token store the browser sessions live in (`tokens.db`, opened read-only, a
@@ -322,6 +326,17 @@ export function createAgentControl({
       if (!validSid(sid) || !validSubject(subject)) return refuse(400, 'bad-request');
       if (sessions.get(sid) !== subject) return refuse(403, 'not-yours');
       return ok({ reads: provenance ? provenance.readsOf(sid).slice(0, 5_000) : [] });
+    },
+
+    /** The relay's turn boundaries (S2 run-2 R-B2): the one thing an agent's own shell cannot say. */
+    turn({ sid, subject, phase }) {
+      if (!validSid(sid) || !validSubject(subject)) return refuse(400, 'bad-request');
+      if (phase !== 'open' && phase !== 'reported') return refuse(400, 'bad-request');
+      if (!liveSession(sid, subject)) return refuse(403, 'not-yours');
+      // No store to keep it in = no way to hold: the relay then refuses the prompt (fail closed).
+      if (!provenance) return refuse(503, 'unavailable');
+      const r = provenance.noteTurn({ sid, phase });
+      return r.ok ? ok({ open: r.open }) : refuse(400, 'bad-request');
     },
 
     audit({ kind, sid, subject, detail }) {

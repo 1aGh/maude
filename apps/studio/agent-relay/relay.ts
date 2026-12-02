@@ -343,6 +343,12 @@ export function createAgentRelay(options: AgentRelayOptions) {
         closeUpstream(s);
         return;
       }
+      if (text.startsWith('{"t":"reads-reported"')) {
+        // The sidecar's own word, on a wire only it and this relay hold: the turn's report landed. Not the
+        // browser's business, and never forwarded to it.
+        void readReported(s, text);
+        return;
+      }
       if (text.startsWith('{"t":"writeback"')) readWriteback(s, text);
       else if (text.startsWith('{"t":"hold"')) readHold(s, text);
       sendBrowser(s, text);
@@ -355,6 +361,30 @@ export function createAgentRelay(options: AgentRelayOptions) {
     };
     up.onclose = gone;
     up.onerror = gone;
+  }
+
+  /**
+   * A `reads-reported` frame (S2 run-2 R-B2): tell the cell the turn is reported, THEN let the sidecar
+   * write back — its proposals must reach a cell that already knows. The ack goes either way: a cell that
+   * refused leaves the turn open, and the writeback is then held there, which is the safe side.
+   */
+  async function readReported(s: Session, text: string) {
+    let n: unknown;
+    try {
+      n = (JSON.parse(text) as { n?: unknown }).n;
+    } catch {
+      return;
+    }
+    let ok = false;
+    try {
+      ok =
+        (await authority()?.turn({ sid: s.sid, subject: s.subject, phase: 'reported' }))?.ok ===
+        true;
+    } catch {
+      /* the cell did not answer: the turn stays open there */
+    }
+    if (!ok) audit(s, 'agent-refused', 'turn report not taken by the cell');
+    sendUpstream(s, JSON.stringify({ t: 'reads-ack', n: typeof n === 'number' ? n : 0, ok }));
   }
 
   /** A `writeback` frame: audit every outcome, remember what is HELD for the person's confirmation. */
@@ -799,6 +829,18 @@ export function createAgentRelay(options: AgentRelayOptions) {
       s.holds.delete(`${kind}:${rel}`);
       sendUpstream(s, JSON.stringify({ t: 'apply-hold', kind, rel, nonce }));
       return;
+    }
+    if (t === 'prompt') {
+      // S2 run-2 R-B2 — the turn OPENS here, at the cell, BEFORE the agent hears the prompt: while it is
+      // open the cell reads the session as having read every canvas, and the agent's own reports cannot
+      // close it. A cell that cannot say it is open is a cell that cannot hold: the prompt goes nowhere.
+      const opened = await authority()!.turn({ sid: s.sid, subject: s.subject, phase: 'open' });
+      if (s.stopped) return;
+      if (!opened.ok) {
+        audit(s, 'agent-refused', `prompt: turn not opened ${opened.reason}`);
+        ws.send(errorFrame('turn-refused', 'The AI could not start on that message. Try again.'));
+        return;
+      }
     }
     sendUpstream(s, JSON.stringify(frame));
   }

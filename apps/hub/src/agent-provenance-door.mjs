@@ -13,7 +13,10 @@
 // which the cross-canvas hold reads as having read everything (write-provenance.mjs crossCopyExposure).
 // The agent's shell can reach this door with its own token, so the body is untrusted: it is never
 // allowed to name the turn (the cell numbers its reports), and a report can only add reads to the
-// session's record, never remove or hide one.
+// session's record, never remove or hide one. Nor can a report CLOSE a turn: a turn is open from the
+// person's prompt until the cell's own relay says the sidecar reported it (`/_agent-control` op `turn`,
+// write-provenance.mjs `noteTurn`), and while it is open the hold reads the session as wide — so the
+// agent's shell posting an empty report first does not make the session look like it read nothing (R-B2).
 
 import { isChannel, MAX_READS_PER_REPORT } from './write-provenance.mjs';
 

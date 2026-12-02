@@ -355,6 +355,108 @@ test("B1(a): the turn is the cell's, not the agent's — a forged high turn free
   assert.equal(post({ turn: -1, rels: ['z.tsx'] }).status, 200);
 });
 
+// ---- S2 run-2 R-B2: the agent's own report cannot close a turn; only the relay's word does.
+
+const turn = (r, phase, who = person, s = sid) =>
+  r.control.handle({ op: 'turn', sid: s, subject: who, phase });
+
+test('R-B2: a forged empty report first, then a mid-turn proposal, is held — the session is still wide', () => {
+  const r = rig();
+  const token = r.mint();
+  grantedTo(r, 'petra@x.co', ['x.tsx']);
+  assert.equal(turn(r, 'open').body.ok, true, "the relay's prompt opens the turn");
+  const post = (body) => door(r, { path: '/api/agent/reads', method: 'POST', bearer: token, body });
+  // The agent's shell: an empty report, so the session counts as "reported" with nothing read.
+  assert.equal(post({ rels: [] }).status, 200);
+  const refusal = holdFor(r, { destinations: ['x.tsx'] });
+  assert.equal(
+    refusal?.code,
+    'confirm-required',
+    'judged against the empty record, it was NOT held'
+  );
+  assert.deepEqual(refusal.held.sources, ['y.tsx', 'z.tsx'], 'an open turn reads as every canvas');
+  // More of the agent's own reports do not close it either.
+  post({ rels: ['x.tsx'] });
+  assert.equal(holdFor(r, { destinations: ['x.tsx'] })?.code, 'confirm-required');
+});
+
+test('R-B2: the sidecar writeback — report first, then the relay says reported — is judged on the real record', () => {
+  const r = rig();
+  const token = r.mint();
+  grantedTo(r, 'petra@x.co', ['x.tsx']);
+  turn(r, 'open');
+  // The sidecar's real report: it read only x (the canvas it is rewriting).
+  door(r, { path: '/api/agent/reads', method: 'POST', bearer: token, body: { rels: ['x.tsx'] } });
+  assert.equal(holdFor(r, { destinations: ['x.tsx'] })?.code, 'confirm-required', 'still open');
+  assert.equal(turn(r, 'reported').body.ok, true);
+  assert.equal(holdFor(r, { destinations: ['x.tsx'] }), null, 'the writeback goes through');
+  // …and a report that named y lands as a hold, as before.
+  door(r, { path: '/api/agent/reads', method: 'POST', bearer: token, body: { rels: ['y.tsx'] } });
+  assert.deepEqual(holdFor(r, { destinations: ['x.tsx'] }).held.sources, ['y.tsx']);
+  // The next prompt opens the next turn.
+  turn(r, 'open');
+  assert.deepEqual(holdFor(r, { destinations: ['x.tsx'] }).held.sources, ['y.tsx', 'z.tsx']);
+});
+
+test('R-B2: an agent bearer cannot say a turn is reported; the control hop refuses a stranger and a bad phase', () => {
+  const r = rig();
+  const token = r.mint();
+  grantedTo(r, 'petra@x.co', ['x.tsx']);
+  turn(r, 'open');
+  // Neither agent door takes a turn, a phase or an "open" flag: the body is read for `rels` and `wide` only.
+  door(r, {
+    path: '/api/agent/reads',
+    method: 'POST',
+    bearer: token,
+    body: { rels: [], wide: false, phase: 'reported', open: false, reported: true },
+  });
+  assert.equal(holdFor(r, { destinations: ['x.tsx'] })?.code, 'confirm-required');
+  assert.equal(turn(r, 'reported', 'mallory@x.co').status, 403, "not the session's person");
+  assert.equal(
+    turn(r, 'reported', person, 'ses-unknownx').status,
+    403,
+    'a session the hub never minted'
+  );
+  assert.equal(turn(r, 'closed').status, 400);
+  assert.equal(
+    r.control.handle({ op: 'turn', sid: 'x', subject: person, phase: 'open' }).status,
+    400
+  );
+  // The hop has no phase an agent token could reach: it is not on the agent allow-list.
+  assert.equal(matchAgentRoute('POST', '/_agent-control'), null);
+  assert.equal(holdFor(r, { destinations: ['x.tsx'] })?.code, 'confirm-required');
+});
+
+test('R-B2: an open turn is on disk — a hub restart does not forget it; sessions are independent', () => {
+  const r = rig();
+  r.mint();
+  r.mint('ses-bbbbbbbb');
+  turn(r, 'open');
+  assert.equal(r.provenance.turnOpenOf(sid), true);
+  assert.equal(r.provenance.turnOpenOf('ses-bbbbbbbb'), false);
+  const again = openWriteProvenance({ dataDir: r.dataDir });
+  closers.push(() => again.close());
+  assert.equal(again.turnOpenOf(sid), true, 'restart');
+  again.noteReads({ sid, subject: person, rels: ['x.tsx'] });
+  assert.equal(again.sessionReadsOf(sid).wide, true);
+  again.noteTurn({ sid, phase: 'reported' });
+  assert.equal(again.sessionReadsOf(sid).wide, false);
+});
+
+test('R-B2: a control hop with no provenance store cannot hold, so it refuses (the relay then refuses the prompt)', () => {
+  const r = rig();
+  r.mint();
+  const bare = createAgentControl({
+    secret,
+    project,
+    revocations: r.revocations,
+    roleFor: () => 'member',
+    audit: () => {},
+  });
+  bare.handle({ op: 'mint', sid, subject: person });
+  assert.equal(bare.handle({ op: 'turn', sid, subject: person, phase: 'open' }).status, 503);
+});
+
 test('an unreadable token store holds rather than guessing who can read the destination', () => {
   const r = rig();
   r.mint();

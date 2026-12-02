@@ -67,6 +67,12 @@ export interface AgentSessionDeps {
   /** What runs at a turn's end and on cancel: kills what the turn left running (reaper.ts). Test seam. */
   reap?: () => Promise<unknown>;
   now?: () => number;
+  /**
+   * How long the sidecar waits, after its read report landed, for the relay's `reads-ack` before it writes
+   * back (S2 run-2 R-B2). Default 5 s. A relay that never answers only delays the writeback: the cell's turn
+   * stays open until the relay says it was reported, so what follows is held, not let through.
+   */
+  reportAckMs?: number;
 }
 
 type CheckoutStatus =
@@ -78,6 +84,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
   const { config, layout, client, descriptor } = deps;
   const now = deps.now ?? Date.now;
   const reap = deps.reap ?? (() => reapOrphans());
+  const reportAckMs = deps.reportAckMs ?? 5_000;
   const chatId = config.session;
   const claude = descriptor.policy === 'claude-meta';
 
@@ -85,6 +92,10 @@ export function createAgentSession(deps: AgentSessionDeps) {
   let detachedSince = now();
   let bridge: AcpBridge | null = null;
   let turnActive = false;
+  /** A `sync` writeback is running: a prompt meanwhile is refused as busy (S2 run-2 R-B2). */
+  let syncing = false;
+  /** The `reads-reported` frame this sidecar is waiting for the relay to acknowledge, if any. */
+  let ackWaiter: { n: number; done: () => void } | null = null;
   let state: CheckoutState | null = null;
   let status: CheckoutStatus = { state: 'filling' };
   // Task 2.8 — what the agent opened, reported to the cell at the end of each turn.
@@ -235,7 +246,30 @@ export function createAgentSession(deps: AgentSessionDeps) {
       for (const rel of Object.values(laneFiles(d.path))) laneOwner.set(rel, d.path);
     const rels = [...new Set(r.rels.map((rel) => laneOwner.get(rel) ?? rel))];
     // A report the cell did not take is not lost: the next one carries it (the cell's record only grows).
-    if (!(await client.reportReads({ rels, wide: r.wide }))) reads.requeue(r);
+    // And a turn the cell did not get the report for is NOT announced as reported: it stays open there.
+    if (!(await client.reportReads({ rels, wide: r.wide }))) return void reads.requeue(r);
+    await announceReported(r.turn);
+  }
+
+  /**
+   * S2 run-2 R-B2 — tell the cell's relay (not the cell: the agent's shell holds this sidecar's own bearer
+   * and could say the same) that this turn's report landed, and wait for its acknowledgement, so that the
+   * writeback that follows is judged against the real record. Until the relay says so the cell holds every
+   * cross-canvas write of the session. Nobody attached, or no answer in `reportAckMs`: go on — the write
+   * is then held at the cell, which is the safe side of a race.
+   */
+  async function announceReported(n: number) {
+    if (!sink) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(done, reportAckMs);
+      function done() {
+        clearTimeout(timer);
+        if (ackWaiter?.done === done) ackWaiter = null;
+        resolve();
+      }
+      ackWaiter = { n, done };
+      emit({ t: 'reads-reported', n });
+    });
   }
 
   /** Send what the agent changed back through the cell's doors. */
@@ -248,7 +282,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
   }
 
   async function runTurn(frame: Frame) {
-    if (turnActive)
+    if (turnActive || syncing)
       return emit({
         t: 'error',
         code: 'busy',
@@ -412,9 +446,22 @@ export function createAgentSession(deps: AgentSessionDeps) {
                 frame.content && typeof frame.content === 'object' ? frame.content : undefined,
             });
           return;
+        case 'reads-ack':
+          // The relay's answer to `reads-reported` (the browser has no way to send this frame).
+          if (ackWaiter && frame.n === ackWaiter.n) ackWaiter.done();
+          return;
         case 'sync':
           await checkout;
-          if (!turnActive) await writeBack("The AI's edit");
+          if (!turnActive && !syncing) {
+            // A writeback outside a turn is a turn of its own: a prompt that arrives meanwhile is `busy`,
+            // so the relay's "reported" can never close a turn that is running (S2 run-2 R-B2).
+            syncing = true;
+            try {
+              await writeBack("The AI's edit");
+            } finally {
+              syncing = false;
+            }
+          }
           return;
         case 'apply-hold':
           await checkout;
