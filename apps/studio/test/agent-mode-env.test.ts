@@ -70,14 +70,16 @@ describe('agent-mode env allow-list', () => {
 
   test('a credential-shaped VALUE refuses under any name', () => {
     for (const value of [
-      'sk-ant-api03-abcdefghijklmnopqrstuv',
+      'sk-ant-api03-CANARY-abcdefghijklmnopqrstuv',
       'AIzaSyA1234567890abcdefghijklmnop',
       'ghp_abcdefghijklmnopqrstuvwxyz0123',
     ]) {
       const v = readAgentEnv({ ...GOOD, SOMETHING_BORING: value });
       expect(v.ok).toBe(false);
     }
-    expect(readAgentEnv({ ...GOOD, PATH: 'sk-ant-api03-abcdefghijklmnopqrstuv' }).ok).toBe(false);
+    expect(readAgentEnv({ ...GOOD, PATH: 'sk-ant-api03-CANARY-abcdefghijklmnopqrstuv' }).ok).toBe(
+      false
+    );
   });
 
   test('the provider key var must hold the placeholder, never a real key', () => {
