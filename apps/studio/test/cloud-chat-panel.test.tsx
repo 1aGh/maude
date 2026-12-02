@@ -176,11 +176,47 @@ describe('the empty states', () => {
   });
 });
 
+describe('B-1: the hand-off never starts by itself', () => {
+  test('a ticket in the URL shows a question and a button; nothing is posted until the click', async () => {
+    const m = await mount({
+      status: on,
+      hash: `#agent-ticket=${TICKET}&agent-provider=anthropic`,
+    });
+    expect(m.posts.some((p) => p.path === '/_api/agent/start')).toBe(false);
+    expect(m.q('cloud-chat-start-card')?.textContent).toContain(
+      'Start the AI on your Anthropic key?'
+    );
+    expect(m.q('cloud-chat-start-cancel')).not.toBeNull();
+    await m.act(async () => {
+      m.q('cloud-chat-start')?.click();
+    });
+    expect(m.posts.filter((p) => p.path === '/_api/agent/start')).toHaveLength(1);
+  });
+
+  test('Not now drops the ticket and the plain Start card stays', async () => {
+    const m = await mount({
+      status: on,
+      hash: `#agent-ticket=${TICKET}&agent-provider=anthropic`,
+    });
+    await m.act(async () => {
+      m.q('cloud-chat-start-cancel')?.click();
+    });
+    expect(m.q('cloud-chat-start-cancel')).toBeNull();
+    expect(m.q('cloud-chat-start-card')?.textContent).toContain(
+      'Ask the AI to work on this project'
+    );
+    expect(m.posts.some((p) => p.path === '/_api/agent/start')).toBe(false);
+  });
+});
+
 async function live(user = 'tereza@example.com') {
   const m = await mount({
     status: on,
     hash: `#agent-ticket=${TICKET}&agent-provider=anthropic`,
     user,
+  });
+  await m.act(async () => {
+    m.q('cloud-chat-start')?.click(); // B-1: the hand-off waits for this one click
   });
   await m.act(async () => {
     FakeSocket.last.onopen?.();

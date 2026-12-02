@@ -61,6 +61,8 @@ export function createCloudChatStore(deps = {}) {
   let ws = null;
   let ctx = { cloud: null, user: null };
   let booted = false;
+  /** The control plane's ticket from the URL fragment, held until the person clicks Start (B-1). Never in state. */
+  let pendingTicket = null;
 
   const emit = () => {
     for (const fn of [...subs]) fn();
@@ -339,10 +341,34 @@ export function createCloudChatStore(deps = {}) {
       const status = await refreshStatus();
       if (!status?.enabled || !status.canSummon) return;
       if (handoff) {
-        await startWithTicket(handoff);
+        // B-1: NEVER start from the fragment. A link is not consent: a ticket someone else minted would
+        // run this person's prompts on that person's provider account. The ticket waits (in memory only)
+        // for the one click on the Start card, and the relay still checks it is this person's.
+        if (!handoff.ticket) {
+          set({ startNote: startRefusalNote('bad-ticket'), conn: 'none' });
+          return;
+        }
+        pendingTicket = { ticket: handoff.ticket, provider: handoff.provider };
+        set({ handoff: { provider: handoff.provider }, provider: handoff.provider });
         return;
       }
       if (status.session) connect(status.session.sessionId, status.session.provider);
+    },
+
+    /** The ONE click on the Start card that came back from the control plane: redeem the held ticket. */
+    async startHandoff() {
+      const held = pendingTicket;
+      pendingTicket = null;
+      set({ handoff: null });
+      if (!held) return false;
+      await startWithTicket(held);
+      return true;
+    },
+
+    /** "Not now" on the hand-off card: the ticket is dropped, the plain Start card stays. */
+    dismissHandoff() {
+      pendingTicket = null;
+      set({ handoff: null });
     },
 
     refreshStatus,
