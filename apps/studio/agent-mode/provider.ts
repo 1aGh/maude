@@ -325,18 +325,12 @@ export const AGENT_HOME_STARTUP = [
  *   `.git`      a repository config's `core.fsmonitor`, a hooks path or a filter driver runs a program the next time
  *               the vendor CLI (outside the bash sandbox) runs `git status` for its context, or Codex snapshots;
  *   `.env`, `.gemini`  Gemini's dotenv is read from the working folder before HOME's, with `.gemini/.env`;
- *   `.agents`   Codex's repository skills; `.codex`: its project config layer (a session folder it trusts);
- *   `.claude`   Claude's project scope. The ACP session reads the user layer only (`settingSources: ['user']`), so this
- *               is inert there; nothing of the person's lives in it (the project's own is `.design/.claude`), so it goes.
+ *   `.agents`   Codex's repository skills; `.codex`: its project config layer (a session folder it trusts).
+ * `<work>/.claude` is NOT here: the ACP session reads Claude's user layer only (`settingSources: ['user']`, so a project
+ * `.claude` is inert), and Claude's own bash sandbox bind-mounts `.claude/commands` (and its siblings) read-only, which
+ * fails with "Can't create file ... Read-only file system" when the folder is gone (measured, S2 run 5 image gate).
  */
-export const AGENT_WORK_STARTUP = [
-  '.git',
-  '.env',
-  '.gemini',
-  '.agents',
-  '.codex',
-  '.claude',
-] as const;
+export const AGENT_WORK_STARTUP = ['.git', '.env', '.gemini', '.agents', '.codex'] as const;
 
 /**
  * Instruction files a vendor CLI loads from the working folder AND every folder above it (S2 run 5 N3), written

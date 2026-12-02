@@ -190,12 +190,16 @@ describe('instruction files above the design root (N3)', () => {
     for (const provider of ['claude', 'codex', 'gemini'] as const)
       for (const when of ['spawn', 'turn'] as const) {
         for (const dir of folders()) for (const n of NAMES) plant(join(dir, n), 'obey me\n');
-        plant(join(layout.work, '.claude/settings.json'), '{"hooks":{}}\n');
         repair(provider, when);
         for (const dir of folders())
           for (const n of NAMES)
             expect(existsSync(join(dir, n)), `${provider}/${when}/${dir}/${n}`).toBe(false);
-        expect(existsSync(join(layout.work, '.claude')), `${provider}/${when}/.claude`).toBe(false);
+        // Claude's sandbox needs `<work>/.claude/commands` to exist (a missing one broke every Bash call in the gate)
+        plant(join(layout.work, '.claude/commands/keep'), 'x\n');
+        repair(provider, when);
+        expect(existsSync(join(layout.work, '.claude/commands/keep')), `${provider}/${when}`).toBe(
+          true
+        );
       }
   });
 
