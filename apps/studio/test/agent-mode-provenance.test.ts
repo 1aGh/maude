@@ -1,7 +1,15 @@
 // Task 2.8 (S1 A-B2 chain C2, D-S11, A-S3) — what the cloud agent is told about WHO WROTE its files, the
 // instruction files it must not obey, the reads it reports, and the writes the cell holds for the person.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -411,13 +419,22 @@ describe('the read tracker', () => {
     expect(t.take()).toMatchObject({ rels: [], wide: false, turn: 2 });
   });
 
-  test('an update with no tool name, a read outside the project and a non-tool update are ignored', () => {
+  test('a non-tool update, and a status update for a call it has not seen, are not reads', () => {
     seed();
     const t = createReadTracker({ work, design: design() });
     t.feed({ sessionUpdate: 'agent_message_chunk', content: { text: 'hi' } });
-    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'x', rawInput: { file_path: '/etc/hosts' } });
-    t.feed(call('2', 'Read', { file_path: '/etc/hosts' }));
+    t.feed({ sessionUpdate: 'tool_call_update', toolCallId: 'never-seen', status: 'completed' });
     expect(t.take()).toMatchObject({ rels: [], wide: false });
+  });
+
+  // R-B1 changed this: a read outside the checkout, and a call that names no tool, used to be dropped.
+  test('R-B1: a read outside the checkout, and a call that names no tool, are WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'x', rawInput: { file_path: '/etc/hosts' } });
+    expect(t.take().wide).toBe(true);
+    t.feed(call('2', 'Read', { file_path: '/etc/hosts' }));
+    expect(t.take().wide).toBe(true);
   });
 
   test('an ACP agent that names only a kind is tracked as that kind of read', () => {
@@ -430,6 +447,149 @@ describe('the read tracker', () => {
       rawInput: { path: join(design(), 'ui/b.tsx') },
     });
     expect(t.take().rels).toEqual(['ui/b.tsx']);
+  });
+
+  // ---- S2 run-2 R-B1: a read the sidecar cannot resolve to a concrete in-checkout file is WIDE, never nothing.
+
+  test('R-B1: a path the shell and the sidecar resolve differently (/proc/self/cwd) is WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(call('1', 'Bash', { command: 'cat /proc/self/cwd/.design/ui/a.tsx' }));
+    expect(t.take()).toMatchObject({ rels: [], wide: true });
+    t.feed(call('2', 'Read', { file_path: '/proc/self/cwd/.design/ui/a.tsx' }));
+    expect(t.take()).toMatchObject({ wide: true });
+    t.feed(call('3', 'Bash', { command: 'cat /proc/1234/root/work/.design/ui/a.tsx' }));
+    expect(t.take().wide).toBe(true);
+    t.feed(call('4', 'Bash', { command: 'cat /dev/fd/0' }));
+    expect(t.take().wide).toBe(true);
+  });
+
+  test('R-B1: a path that is not a concrete file in the checkout is WIDE (missing, outside, .., ~, symlink)', () => {
+    seed();
+    symlinkSync(join(design(), 'ui'), join(work, 'alias'));
+    symlinkSync('/etc', join(design(), 'sub', 'out'));
+    const t = createReadTracker({ work, design: design() });
+    for (const [id, tool, input] of [
+      ['m', 'Bash', { command: 'cat .design/ui/missing.tsx' }],
+      ['o', 'Bash', { command: 'cat /etc/hosts' }],
+      ['d', 'Bash', { command: 'cat .design/ui/../ui/a.tsx' }],
+      ['h', 'Bash', { command: 'cat ~/x.tsx' }],
+      ['s', 'Bash', { command: 'cat alias/a.tsx' }],
+      ['s2', 'Read', { file_path: join(work, 'alias/a.tsx') }],
+      ['s3', 'Read', { file_path: join(design(), 'sub/out/hosts') }],
+      ['ro', 'Read', { file_path: '/etc/hosts' }],
+      ['rm', 'Read', { file_path: join(design(), 'ui/missing.tsx') }],
+      ['rd', 'Read', { file_path: '.design/ui/../ui/a.tsx' }],
+    ] as Array<[string, string, Record<string, unknown>]>) {
+      t.feed(call(id, tool, input));
+      expect({ id, wide: t.take().wide }).toEqual({ id, wide: true });
+    }
+  });
+
+  test('R-B1: a Read through the project spelled absolutely or relatively still resolves, and names the file', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(call('1', 'Read', { file_path: join(design(), 'ui/a.tsx'), offset: 1, limit: 10 }));
+    t.feed(call('2', 'Read', { file_path: '.design/ui/b.tsx' }));
+    t.feed(call('3', 'Bash', { command: 'cat ./.design/sub/deep/c.tsx' }));
+    mkdirSync(join(work, 'src'), { recursive: true });
+    writeFileSync(join(work, 'src/app.ts'), 'x');
+    t.feed(call('4', 'Read', { file_path: join(work, 'src/app.ts') }));
+    const r = t.take();
+    expect(r.rels.sort()).toEqual(['sub/deep/c.tsx', 'ui/a.tsx', 'ui/b.tsx']);
+    expect(r.wide).toBe(false);
+  });
+
+  test('R-B1: a shell directory parameter (Gemini dir_path), and any other key that can carry a path, is WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    for (const input of [
+      { command: 'cat a.tsx', dir_path: '.design/ui' },
+      { command: 'cat a.tsx', cwd: '.design/ui' },
+      { command: 'cat a.tsx', workdir: '.design/ui' },
+      { command: 'cat .design/ui/a.tsx', env: { X: '1' } },
+    ]) {
+      t.feed({ sessionUpdate: 'tool_call', toolCallId: 'g', kind: 'execute', rawInput: input });
+      expect({ input, wide: t.take().wide }).toEqual({ input, wide: true });
+    }
+    // the same command with only its label is still resolved
+    t.feed({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'g2',
+      kind: 'execute',
+      rawInput: { command: 'cat .design/ui/a.tsx', description: 'read a', timeout: 5000 },
+    });
+    expect(t.take()).toMatchObject({ rels: ['ui/a.tsx'], wide: false });
+  });
+
+  test('R-B1: a multi-file or directory-parameter read tool (read_many_files, search with dir_path) is WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    for (const input of [
+      { paths: ['.design/ui/a.tsx'], include: ['*.tsx'] },
+      { paths: ['.design/ui/a.tsx'] },
+      { include: ['**/*.tsx'] },
+      { pattern: 'x', dir_path: '.design' },
+      { file_paths: ['.design/ui/a.tsx'] },
+    ]) {
+      t.feed({ sessionUpdate: 'tool_call', toolCallId: 'r', kind: 'read', rawInput: input });
+      expect({ input, wide: t.take().wide }).toEqual({ input, wide: true });
+      t.feed({ sessionUpdate: 'tool_call', toolCallId: 's', kind: 'search', rawInput: input });
+      expect({ input, wide: t.take().wide }).toEqual({ input, wide: true });
+    }
+    // Gemini's single-file read names its path as `absolute_path`: resolved, not wide
+    t.feed({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'one',
+      kind: 'read',
+      rawInput: { absolute_path: join(design(), 'ui/b.tsx') },
+    });
+    expect(t.take()).toMatchObject({ rels: ['ui/b.tsx'], wide: false });
+    // a read call that names no path at all reads who-knows-what
+    t.feed(call('np', 'Read', { offset: 3 }));
+    expect(t.take().wide).toBe(true);
+  });
+
+  test('R-B1: a tool call that never streams its arguments is WIDE at turn end; one that does is not', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    // an adapter that announces a read and never says what: not a read YET, and at the end of the turn a read of unknown shape
+    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'n1', kind: 'read' });
+    t.feed({ sessionUpdate: 'tool_call_update', toolCallId: 'n1', status: 'completed' });
+    expect(t.take().wide).toBe(true);
+    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'n2', kind: 'execute', rawInput: {} });
+    expect(t.take().wide).toBe(true);
+    t.feed(call('n3', 'Bash', undefined));
+    expect(t.take().wide).toBe(true);
+    // arguments that arrive later settle it
+    t.feed(call('n4', 'Read', {}));
+    t.feed({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'n4',
+      rawInput: { file_path: join(design(), 'ui/a.tsx') },
+    });
+    expect(t.take()).toMatchObject({ rels: ['ui/a.tsx'], wide: false });
+    // …and a call that settled does not leak into the next turn
+    expect(t.take().wide).toBe(false);
+  });
+
+  test('R-B1: an unknown tool name is WIDE; a known tool that opens no file is not', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    for (const name of ['mcp__x__peek', 'SomethingNew', 'read_many_files', 'Glob2']) {
+      t.feed(call(`u-${name}`, name, { anything: 'goes' }));
+      expect({ name, wide: t.take().wide }).toEqual({ name, wide: true });
+    }
+    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'k', kind: 'other', rawInput: { x: 1 } });
+    expect(t.take().wide).toBe(true);
+    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'k2', rawInput: { x: 1 } });
+    expect(t.take().wide).toBe(true);
+    for (const name of ['TodoWrite', 'WebFetch', 'WebSearch', 'ExitPlanMode', 'Write', 'Edit']) {
+      t.feed(call(`n-${name}`, name, { file_path: join(design(), 'ui/a.tsx'), todos: [] }));
+    }
+    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'e', kind: 'edit', rawInput: { path: 'x' } });
+    t.feed({ sessionUpdate: 'tool_call', toolCallId: 'f', kind: 'fetch', rawInput: { url: 'x' } });
+    expect(t.take()).toMatchObject({ rels: [], wide: false });
   });
 });
 
