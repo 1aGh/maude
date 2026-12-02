@@ -307,6 +307,14 @@ export interface AcpBridgeOptions {
    * task, even one that `exec`ed into an image program. A throw is swallowed.
    */
   onEngineReady?: () => void;
+  /**
+   * Cloud agent mode (S2 run 6 R6-S2) — never resume a vendor session from disk. The agent's uid can rewrite
+   * the persisted session id AND the CLI's own transcript for it, plant forged user turns and kill its
+   * adapter; a `loadSession` after the restart would then replay them as the person's history. With this set
+   * every (re)start of the adapter, a may-change restart included, begins a NEW session and nothing is
+   * persisted. The person's visible chat history is the relay's, not the CLI's.
+   */
+  neverResume?: boolean;
   /** Override for `PERMISSION_TIMEOUT_MS` (tests only — production always gets the real default). */
   permissionTimeoutMs?: number;
   /**
@@ -1570,7 +1578,7 @@ export class AcpBridge {
     if (!closed) {
       await this.appendTranscript({ role: 'bootstrap', kind: 'may-refresh-new-session' });
     }
-    return this.establishSession(chatId, closed ? sessionId : null);
+    return this.establishSession(chatId, closed && !this.opts.neverResume ? sessionId : null);
   }
 
   /**
@@ -1596,7 +1604,7 @@ export class AcpBridge {
     this.sessionGatedRules.clear();
     this.briefPending.clear();
     await this.ensureStarted();
-    const canLoad = await this.canLoadSession;
+    const canLoad = this.opts.neverResume ? false : await this.canLoadSession;
     const next = await this.establishSession(chatId, canLoad ? sessionId : null);
     if (next !== sessionId) {
       await this.appendTranscript({ role: 'bootstrap', kind: 'may-restart-new-session' });
@@ -1651,7 +1659,11 @@ export class AcpBridge {
           },
         }
       : params;
-    const persistedId = resume === undefined ? await this.readPersistedSessionId() : resume;
+    const persistedId = this.opts.neverResume
+      ? null
+      : resume === undefined
+        ? await this.readPersistedSessionId()
+        : resume;
     let sessionId: string | undefined;
     let modes: SessionModeState | null | undefined;
     let configOptions: SessionConfigOption[] | null | undefined;
@@ -1752,7 +1764,7 @@ export class AcpBridge {
    *  fresh. Best-effort, like `appendTranscript` — a failed write just means
    *  the next restart falls back to a new session. */
   private async writePersistedSessionId(sessionId: string): Promise<void> {
-    if (!this.sessionStorePath) return;
+    if (!this.sessionStorePath || this.opts.neverResume) return;
     try {
       await mkdir(dirname(this.sessionStorePath), { recursive: true });
       await writeFile(this.sessionStorePath, JSON.stringify({ sessionId, updatedAt: Date.now() }));

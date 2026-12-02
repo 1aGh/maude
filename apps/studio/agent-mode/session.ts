@@ -141,7 +141,6 @@ export function createAgentSession(deps: AgentSessionDeps) {
   // Task 2.8 — what the agent opened, reported to the cell at the end of each turn.
   const reads = createReadTracker({ work: layout.work, design: join(layout.work, '.design') });
   const transcriptPath = join(layout.chat, 'transcript.jsonl');
-  const storePath = join(layout.chat, 'session.json');
 
   /** What the checkout did not load or the cell held, as the `held` rows the browser's confirm card reads. */
   function heldRows() {
@@ -221,6 +220,9 @@ export function createAgentSession(deps: AgentSessionDeps) {
             onNote: (note: { kind: string; message: string }) =>
               emit({ t: 'agent-note', chat: chatId, ...note }),
           }),
+      // S2 run 6 R6-S2: the agent's uid can rewrite `session.json` and the CLI's own transcript, so an adapter
+      // that restarts starts a NEW session; the person's visible history is the relay's, not the CLI's.
+      neverResume: true,
       studioBrief: `${buildStudioBrief({
         designRel: '.design',
         projectLabel: 'this project',
@@ -278,9 +280,9 @@ export function createAgentSession(deps: AgentSessionDeps) {
       onBackground: (tasks) => emit({ t: 'background', tasks }),
       onUsage: (usage) => emit({ t: 'usage', usage }),
     });
-    // Resume state lives beside the checkout, never in it: it is never written back (A-N3).
+    // The transcript lives beside the checkout, never in it: it is never written back (A-N3). No session store:
+    // nothing is resumed from disk (`neverResume`).
     b.setTranscriptPath(transcriptPath);
-    b.setSessionStorePath(storePath);
     b.setMay(MAY_CLOUD);
     bridge = b;
     return b;

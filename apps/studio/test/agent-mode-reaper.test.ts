@@ -796,6 +796,21 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     expect(reaps).toBe(6);
   });
 
+  test('the cloud session bridge never resumes a vendor session from disk (S2 run 6 R6-S2)', async () => {
+    const state: { bridgeOpts?: unknown } = {};
+    const s = make(
+      async () => {},
+      async () => ({ stopReason: 'end_turn', refusal: null }),
+      {},
+      state
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    await s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    expect((state.bridgeOpts as { neverResume?: boolean }).neverResume).toBe(true);
+  });
+
   test('a sweep that throws never breaks the turn', async () => {
     const frames: string[] = [];
     const s = make(
