@@ -84,6 +84,11 @@ valid MAUDE_AGENT_CELL_URL '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._
   || die "MAUDE_AGENT_CELL_URL is required: an http(s) URL with no credentials, query or fragment"
 valid MAUDE_AGENT_SESSION '^[A-Za-z0-9_-]{8,64}$' \
   || die "MAUDE_AGENT_SESSION is required: 8-64 characters of [A-Za-z0-9_-]"
+# The session id is the one free-form token the starter passes. A key where an id belongs is a
+# mis-wired starter, and the id is handed to the agent's shell like everything else: refuse by name.
+case "$MAUDE_AGENT_SESSION" in
+  sk-* | AIza* | *-api[0-9][0-9]-*) die "MAUDE_AGENT_SESSION looks like a key, not a session id" ;;
+esac
 if [ -n "${MAUDE_AGENT_PORT+x}" ]; then
   valid MAUDE_AGENT_PORT '^[0-9]{1,5}$' && [ "$MAUDE_AGENT_PORT" -ge 1 ] && [ "$MAUDE_AGENT_PORT" -le 65535 ] \
     || die "MAUDE_AGENT_PORT must be a port number"

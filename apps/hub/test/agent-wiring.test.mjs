@@ -3,7 +3,7 @@
 // REAL `hubAccessRefusal` / `runHubRoutes`, the role re-read on every request, the destructive-write nonce.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -455,4 +455,87 @@ test('a plain peer token still verifies exactly as before through the wrapper', 
   const verify = withAgentVerify((t) => verifyToken(r.dataDir, t, secret), r.control.gate);
   assert.equal(verify(minted.value).label, 'peer');
   assert.equal(verify('not-a-token'), null);
+});
+
+// ------------------------------------------------- the hub never handles the person's key (DDR-253)
+//
+// By design the provider key never reaches the hub: the person's browser sends it to the cloud control
+// plane, the agent Worker redeems a ticket for it, and only the egress gate ever holds it. Nothing in
+// `apps/hub/src` names a provider key (no `sk-ant`, `x-api-key`, `AI_KEY` anywhere), no agent module
+// writes a request body to a log, and the only free-text it keeps is the audit `detail` the relay writes
+// (the relay strikes key shapes from that before it sends it, apps/studio/test/agent-relay.test.ts).
+// This is the tripwire for the rest: show the hub a key in every slot a request has and look for it in
+// everything the hub can say or keep.
+
+function walkFiles(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) out.push(...walkFiles(p));
+    else out.push(p);
+  }
+  return out;
+}
+
+test('a provider key shown to the hub in a bearer, header, query or body is not reflected, logged or stored', async () => {
+  const KEY = 'sk-ant-api03-CANARY-person-key-0123456789abcdefghij';
+  const events = [];
+  const r = rig({ audit: (e) => events.push(e) });
+  r.signIn('m', 'member');
+  const minted = r.control.handle({ op: 'mint', sid, subject: person }).body;
+
+  const said = [];
+  const real = {};
+  for (const k of ['log', 'info', 'warn', 'error', 'debug']) {
+    real[k] = console[k];
+    console[k] = (...a) => said.push(a.map(String).join(' '));
+  }
+  try {
+    // the key as a bearer, in the headers an SDK would put it in, and in a query
+    said.push(JSON.stringify(gate(r, req('GET', '/api/files', KEY))));
+    said.push(
+      JSON.stringify(
+        gate(
+          r,
+          req('GET', `/api/files?key=${KEY}&api_key=${KEY}`, minted.token, {
+            'x-api-key': KEY,
+            'x-goog-api-key': KEY,
+          })
+        )
+      )
+    );
+    said.push(
+      JSON.stringify(gate(r, req('POST', '/api/documents', minted.token, { 'x-api-key': KEY })))
+    );
+    // the control hop with the key where a token, an op, a kind or a subject belongs
+    for (const body of [
+      { op: 'role', subject: KEY },
+      { op: 'mint', sid, subject: KEY },
+      { op: KEY },
+      { op: 'audit', kind: KEY, sid, subject: person, detail: 'x' },
+      { op: 'confirm', sid, subject: person, rel: KEY, action: 'delete', description: KEY },
+      { op: 'turn', sid, subject: person, phase: KEY },
+    ]) {
+      const via = await hop(r.control, { body });
+      said.push(JSON.stringify(via));
+    }
+    said.push(
+      JSON.stringify(await hop(r.control, { bearer: KEY, body: { op: 'role', subject: person } }))
+    );
+  } finally {
+    Object.assign(console, real);
+  }
+
+  const kept = [
+    JSON.stringify(events),
+    ...walkFiles(r.dataDir).map((f) => readFileSync(f).toString('latin1')),
+  ].join('\n');
+  for (const [where, text] of [
+    ['a response or a log line', said.join('\n')],
+    ['the audit trail or the token and revocation stores on disk', kept],
+  ]) {
+    assert.ok(!text.includes(KEY), `the key is in ${where}`);
+    assert.ok(!text.includes(KEY.slice(0, 16)), `a prefix of the key is in ${where}`);
+  }
+  assert.ok(said.length > 5, 'the probe did not run');
 });

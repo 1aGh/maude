@@ -69,6 +69,10 @@ export interface Hold {
 }
 const HOLD_KINDS: ReadonlySet<string> = new Set(['instruction', 'cross-canvas']);
 const SHA_RE = /^[0-9a-f]{64}$/;
+// A provider key shape. The sidecar holds only a placeholder, so none can be in what it says; the audit
+// trail is the one place its words are WRITTEN DOWN (a file name from a writeback, a hold's path), so a
+// key-shaped run is struck there as defence in depth (DDR-253: the key is in no log).
+const KEY_SHAPE_RE = /sk-(?:ant|proj)-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}/g;
 const MAX_HOLDS = 200;
 
 export interface AgentRelayOptions {
@@ -245,7 +249,12 @@ export function createAgentRelay(options: AgentRelayOptions) {
   const authority = () => options.authority;
   const audit = (s: { sid: string; subject: string }, kind: string, detail: string): void => {
     void authority()
-      ?.audit({ kind, sid: s.sid, subject: s.subject, detail: detail.slice(0, 280) })
+      ?.audit({
+        kind,
+        sid: s.sid,
+        subject: s.subject,
+        detail: detail.replace(KEY_SHAPE_RE, '[redacted]').slice(0, 280),
+      })
       .catch(() => {});
   };
 

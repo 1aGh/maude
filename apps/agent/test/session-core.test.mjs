@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildAgentEnv, MAX_LIFETIME_MS, START_BACKOFF_MS } from '../session-config.mjs';
+import { buildAgentEnv, MAX_LIFETIME_MS, REASON_RE, START_BACKOFF_MS } from '../session-config.mjs';
 import { cellRequest, fakeUpstream, providerRequest } from './harness.mjs';
 import {
   ACCOUNT,
@@ -634,4 +634,265 @@ test('the clock helper is a real clock (sanity for the harness)', () => {
   const c = makeClock(5);
   c.advance(10);
   assert.equal(c.now(), 15);
+});
+
+// ------------------------------------------------------------------ the key never leaves (DDR-253)
+//
+// Acceptance: "the key is never in a log, response, frame, cell request body or test snapshot". The
+// tests above inject a log sink (`log: (e) => logs.push(e)`), so they never see what the PRODUCTION
+// sink does with an entry. These build the core with its real default logger, the one that writes
+// `console.log(JSON.stringify(entry))` in the Worker, and read what it printed.
+
+const KEY_HEAD = KEY.slice(0, 16);
+const PLACEHOLDER = 'maude-gate-placeholder';
+
+/** Run `fn` with every `console.*` captured. Restores the console even when `fn` throws. */
+async function captureConsole(fn) {
+  const lines = [];
+  const real = {};
+  for (const k of ['log', 'info', 'warn', 'error', 'debug']) {
+    real[k] = console[k];
+    // An Error prints its stack and message (JSON.stringify would show `{}` and hide a leak).
+    const show = (x) =>
+      typeof x === 'string'
+        ? x
+        : x instanceof Error
+          ? `${x.stack ?? ''} ${x.message}`
+          : JSON.stringify(x);
+    console[k] = (...a) => lines.push(a.map(show).join(' '));
+  }
+  try {
+    await fn();
+  } finally {
+    Object.assign(console, real);
+  }
+  return lines;
+}
+
+/** A core with the PRODUCTION logger: `deps.log` is undefined, so the constructor keeps its default. */
+const withRealLogger = (over = {}) => makeCore({ ...over, deps: { ...over.deps, log: undefined } });
+
+const echoed = `Incorrect API key provided: ${KEY}`;
+
+test('canary: through the real console logger the key and the agent token never reach a log line', async () => {
+  const lines = await captureConsole(async () => {
+    // anthropic session: every egress failure shape, then the key-status ends
+    const up = fakeUpstream((_call, n) => {
+      if (n === 1)
+        return new Response(JSON.stringify({ error: { message: echoed } }), { status: 401 });
+      if (n === 2)
+        return new Response(JSON.stringify({ error: { message: echoed } }), { status: 500 });
+      if (n === 3) throw new Error(echoed);
+      if (n === 4)
+        return new Response(null, {
+          status: 307,
+          headers: { location: `https://evil.example/?k=${KEY}` },
+        });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    const a = withRealLogger({ fetch: up.fetch });
+    assert.deepEqual(await a.core.start(startBody(), PROJECT), { ok: true, sessionId: SESSION });
+    for (let i = 0; i < 4; i++) {
+      await a.core.egress(providerRequest('anthropic'), 'anthropic.internal');
+    }
+    // the sidecar itself sends the key in a header and in the URL; the gate drops both
+    await a.core.egress(
+      providerRequest('anthropic', {
+        headers: { 'x-api-key': KEY, authorization: `Bearer ${KEY}` },
+      }),
+      'anthropic.internal'
+    );
+    await a.core.egress(
+      cellRequest('/api/files', { headers: { 'x-api-key': KEY } }),
+      'cell.internal'
+    );
+    await a.core.egress(cellRequest(`/api/files?key=${KEY}`), 'cell.internal');
+    // the control plane's status call throws an error that names the key: the session ends, quietly
+    a.handout.statuses.push(new Error(`down ${KEY}`));
+    a.clock.advance(61_000);
+    await a.core.egress(providerRequest('anthropic'), 'anthropic.internal');
+
+    // a handout that throws with the key in the message, at redeem
+    const b = withRealLogger({
+      handout: makeHandout({
+        redeemOver: async () => {
+          throw new Error(`redeem failed for ${KEY} (${TOKEN})`);
+        },
+      }),
+    });
+    assert.equal((await b.core.start(startBody(), PROJECT)).reason, 'handout-unavailable');
+
+    // a container that fails to start with the key in the message
+    const c = withRealLogger({ container: makeContainer({ failures: [`boom ${KEY}`] }) });
+    assert.equal((await c.core.start(startBody(), PROJECT)).reason, 'container-unavailable');
+
+    // a gemini session: the key in the URL query is the provider's own style; the gate drops it
+    const geminiHandout = makeHandout({
+      redeemOver: async () => ({
+        ok: true,
+        key: KEY,
+        provider: 'gemini',
+        keyVersion: 1,
+        statusTtlSec: 60,
+      }),
+    });
+    const g = withRealLogger({ handout: geminiHandout, fetch: fakeUpstream().fetch });
+    const gStart = await g.core.start(
+      startBody({ provider: 'gemini', ticket: makeTicket({ r: 'gemini' }) }),
+      PROJECT
+    );
+    assert.equal(gStart.ok, true, JSON.stringify(gStart));
+    await g.core.egress(
+      providerRequest('gemini', {
+        url: `http://gemini.internal/v1beta/models/gemini-2.5-pro:generateContent?key=${KEY}`,
+      }),
+      'gemini.internal'
+    );
+    await g.core.stop();
+    await a.core.stop();
+  });
+
+  // The sink really ran (a test that captured nothing would pass for the wrong reason).
+  assert.ok(
+    lines.some((l) => l.includes('"agent":"egress"')),
+    'no egress line was logged'
+  );
+  assert.ok(
+    lines.some((l) => l.includes('"agent":"session"')),
+    'no session line was logged'
+  );
+  const all = lines.join('\n');
+  for (const secret of [KEY, KEY_HEAD, TOKEN, 'AGENT-TOKEN-CANARY']) {
+    assert.ok(!all.includes(secret), `a console line carries ${secret}`);
+  }
+});
+
+test('canary: the cell leg forwards no key (header, query, body) and does not swap the placeholder for it', async () => {
+  const seen = [];
+  const t = await liveWith(fakeUpstream(), {
+    env: {
+      CELLS: {
+        fetch: async (url, init) => {
+          seen.push({
+            url: String(url),
+            method: init.method,
+            headers: Object.fromEntries(new Headers(init.headers).entries()),
+            body: init.body ? await new Response(init.body).text() : '',
+          });
+          return new Response('{"ok":true}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      },
+    },
+  });
+  // What a sidecar that somehow held the key would send: it in every header slot and in the URL.
+  const body = JSON.stringify({ reads: [], note: PLACEHOLDER });
+  const res = await t.core.egress(
+    cellRequest(`/api/agent/reads?key=${KEY}&token=${KEY}&api_key=${KEY}&access_token=${KEY}`, {
+      method: 'POST',
+      body,
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': KEY,
+        authorization: `Bearer ${KEY}`,
+        'x-goog-api-key': KEY,
+        cookie: `k=${KEY}`,
+      },
+    }),
+    'cell.internal'
+  );
+  assert.equal(res.status, 200, await res.text());
+  assert.equal(seen.length, 1);
+  const [fwd] = seen;
+  assert.equal(
+    fwd.url,
+    `https://${PROJECT}.cloud.test/api/agent/reads`,
+    'the credential params were dropped'
+  );
+  assert.equal(
+    fwd.headers.authorization,
+    `Bearer ${TOKEN}`,
+    'the cell sees the agent token, never the key'
+  );
+  for (const h of ['x-api-key', 'x-goog-api-key', 'cookie']) {
+    assert.equal(fwd.headers[h], undefined, `${h} was forwarded to the cell`);
+  }
+  assert.equal(
+    fwd.body,
+    body,
+    "the body is the sidecar's own bytes: the placeholder stays the placeholder"
+  );
+  assert.ok(!JSON.stringify(fwd).includes(KEY_HEAD), 'the forwarded cell request carries the key');
+  assert.equal(t.up.calls.length, 0, 'nothing went to a provider');
+});
+
+test('canary: a failing start, token, info, stop, health or acp answers fixed reason codes, never the error text', async () => {
+  const bad = (what) => new Error(`${what} ${KEY} ${TOKEN}`);
+  const clean = (value, label) => {
+    const text = JSON.stringify(value);
+    assert.ok(
+      !text.includes(KEY_HEAD) && !text.includes('AGENT-TOKEN-CANARY'),
+      `${label} carries a secret: ${text}`
+    );
+  };
+  const reasonOnly = (result, label) => {
+    clean(result, label);
+    assert.match(result.reason, REASON_RE, `${label} is not a fixed reason code`);
+  };
+
+  // start: redeem throws, redeem answers a reason that IS the key, the container fails to start
+  const redeemThrows = makeCore({
+    handout: makeHandout({
+      redeemOver: async () => {
+        throw bad('redeem');
+      },
+    }),
+  });
+  reasonOnly(await redeemThrows.core.start(startBody(), PROJECT), 'redeem throws');
+
+  const reasonIsKey = makeCore({
+    handout: makeHandout({ redeemOver: async () => ({ ok: false, reason: KEY }) }),
+  });
+  reasonOnly(
+    await reasonIsKey.core.start(startBody(), PROJECT),
+    'redeem answers the key as its reason'
+  );
+
+  const startThrows = makeCore({ container: makeContainer({ failures: [`${KEY} ${TOKEN}`] }) });
+  reasonOnly(await startThrows.core.start(startBody(), PROJECT), 'container start throws');
+
+  // a live session whose container fails everywhere: health, acp, and destroy on stop
+  const broken = makeContainer({
+    fetchReply: () => {
+      throw bad('container fetch');
+    },
+  });
+  const live = await started({ container: broken });
+  reasonOnly(await live.core.health(), 'health');
+  const acp = await live.core.acp(
+    new Request('http://session/acp', { headers: { upgrade: 'websocket', 'x-maude-relay': RELAY } })
+  );
+  assert.equal(acp.status, 503);
+  clean(await acp.json(), 'acp');
+  broken.destroy = async () => {
+    throw bad('destroy');
+  };
+  assert.deepEqual(await live.core.stop(), { ok: true });
+  clean(await live.core.info(), 'info');
+
+  // token: a refresh with the key where the token should be is a bad-request, said in a word
+  const tok = await started();
+  reasonOnly(await tok.core.token({ agentToken: KEY }), 'token refresh with a non-token');
+
+  // stop on an object whose end report throws with the key in it
+  const usage = {
+    sessionStop: async () => {
+      throw bad('usage');
+    },
+  };
+  const rep = await started({ usage });
+  assert.deepEqual(await rep.core.stop(), { ok: true });
+  clean(await rep.core.info(), 'info after a failing report');
 });
