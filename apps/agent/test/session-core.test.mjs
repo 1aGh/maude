@@ -439,6 +439,74 @@ test('a stop while the container is still starting ends it and destroys what cam
   assert.equal(container.running(), false);
 });
 
+/** A container whose start is held open until `release()` / `fail(message)`. */
+function slowContainer() {
+  const container = makeContainer();
+  const real = container.startAndWait;
+  let release;
+  let fail;
+  container.startAndWait = (args) =>
+    new Promise((resolve, reject) => {
+      release = () => resolve(real(args));
+      fail = (m) => reject(new Error(m));
+    });
+  return { container, release: () => release(), fail: (m) => fail(m) };
+}
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+test('egress while the container is still starting waits for the start, then goes through the gate', async () => {
+  // The sidecar's first cell request can reach the object while `start()` still awaits the ports.
+  const slow = slowContainer();
+  const t = makeCore({ container: slow.container });
+  const starting = t.core.start(startBody(), PROJECT);
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal((await t.core.info()).phase, 'starting');
+
+  let settled = false;
+  const pending = t.core.egress(cellRequest('/api/files'), 'cell.internal').then((r) => {
+    settled = true;
+    return r;
+  });
+  await tick();
+  assert.equal(settled, false, 'the request is held while the start is pending');
+
+  slow.release();
+  assert.equal((await starting).ok, true);
+  const res = await pending;
+  assert.equal(res.status, 200, 'it is served once the session is active');
+  assert.equal(t.cellCalls.length, 1);
+});
+
+test('egress while the container is starting is refused when the start fails', async () => {
+  const slow = slowContainer();
+  const t = makeCore({ container: slow.container });
+  const starting = t.core.start(startBody(), PROJECT);
+  for (let i = 0; i < 5; i++) await tick();
+  const pending = t.core.egress(cellRequest('/api/files'), 'cell.internal');
+  slow.fail('boom: not transient');
+  assert.equal((await starting).ok, false);
+  const res = await pending;
+  assert.equal(res.status >= 400, true);
+  assert.equal(res.headers.get('x-maude-gate'), 'refused');
+  assert.equal(t.cellCalls.length, 0, 'nothing reached the cell');
+});
+
+test('egress while starting does not wait forever: past the start bound it is refused not-active', async () => {
+  const slow = slowContainer();
+  const t = makeCore({ container: slow.container });
+  const starting = t.core.start(startBody(), PROJECT);
+  for (let i = 0; i < 5; i++) await tick();
+  const pending = t.core.egress(cellRequest('/api/files'), 'cell.internal');
+  for (let i = 0; i < 5; i++) await tick();
+  await t.timers.advance(START_BACKOFF_MS.reduce((a, b) => a + b, 0) + 120_000);
+  const res = await pending;
+  assert.equal((await res.json()).error.reason, 'not-active');
+  assert.equal(t.timers.count, 0, 'the wait left no timer behind');
+  slow.release();
+  await starting;
+});
+
 test('eviction: a fresh object finds an active session it did not start and ends it', async () => {
   const storage = makeStorage();
   const container = makeContainer();

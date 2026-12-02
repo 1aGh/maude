@@ -55,6 +55,7 @@ import {
   parseTicketClaims,
   RELAY_SECRET_RE,
   SESSION_ID_RE,
+  START_ATTEMPT_MS,
   START_BACKOFF_MS,
   STATUS_TTL_MS,
   safeReason,
@@ -123,6 +124,8 @@ export class AgentSessionCore {
   #turns = 0;
   #lastPersonAt = 0;
   #idleTimer = null;
+  // Settles when `start()` returns (any way), so a request that arrives mid-start can wait for it.
+  #startFlight = null;
 
   /**
    * @param {object} deps
@@ -265,7 +268,20 @@ export class AgentSessionCore {
    * `POST /sessions/start`. `project` comes from the cells Worker's identity of the calling cell,
    * never from `body`.
    */
-  async start(body, project) {
+  start(body, project) {
+    // A second call while one is in flight is answered by the state machine (`session-exists`).
+    if (this.#startFlight) return this.#start(body, project);
+    let settle;
+    this.#startFlight = new Promise((resolve) => {
+      settle = resolve;
+    });
+    return this.#start(body, project).finally(() => {
+      this.#startFlight = null;
+      settle();
+    });
+  }
+
+  async #start(body, project) {
     await this.recover();
     const env = this.#d.env;
     if (agentKilled(env)) return fail('killed');
@@ -600,11 +616,35 @@ export class AgentSessionCore {
   // ---------------------------------------------------------------- egress
 
   /**
+   * The sidecar starts talking to the cell the moment it boots, which can be before `start()` has
+   * seen the container's ports come up. A session whose ticket is already spent and whose start is
+   * still running is not "not active" yet: hold the request until the start settles, for at most the
+   * start's own retry window. A failed start leaves the phase `ended`, so the check that follows
+   * refuses it as before.
+   */
+  async #awaitStart() {
+    const flight = this.#startFlight;
+    if (!flight || this.#meta.phase !== 'starting' || this.#meta.redeemed !== true) return;
+    const { timers, backoff } = this.#d;
+    const bound = backoff.reduce((a, b) => a + b, 0) + START_ATTEMPT_MS;
+    let timer = null;
+    const expired = new Promise((resolve) => {
+      timer = timers.set(resolve, bound);
+    });
+    try {
+      await Promise.race([flight, expired]);
+    } finally {
+      timers.clear(timer);
+    }
+  }
+
+  /**
    * One request the container made to an intercepted host. `host` is the registered host that
    * matched, not something read from the request.
    */
   async egress(request, host) {
     await this.recover();
+    await this.#awaitStart();
     const gone = await this.#liveCheck();
     if (gone) return refused(gone);
 
