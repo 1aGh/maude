@@ -91,8 +91,9 @@ export function startRelayChannel(opts: RelayChannelOptions) {
         const send = (frame: Frame) => {
           if (live === ws) ws.send(JSON.stringify(frame));
         };
-        opts.onAttach(send);
+        // Hello first: whatever `onAttach` sends on attach (the checkout's state) follows it.
         send(opts.hello());
+        opts.onAttach(send);
       },
       message(ws, raw) {
         if (live !== ws) return;
