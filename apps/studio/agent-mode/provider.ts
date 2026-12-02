@@ -27,19 +27,23 @@
 // Nothing here is a secret: the placeholder is a constant and the hosts are internal names. The
 // real credentials never exist in this container.
 
+import { randomBytes } from 'node:crypto';
 import {
   accessSync,
   chmodSync,
+  type Dirent,
   constants as fsConstants,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 import { maudeAgentHomePath } from '../acp/policy/agent-home.ts';
 import { CODEX_HOME_FOREIGN, MAUDE_CODEX_CONFIG_TOML } from '../acp/policy/codex-home.ts';
@@ -355,6 +359,41 @@ export const AGENT_INSTRUCTION_FILES = [
   '.mcp.json',
 ] as const;
 
+/**
+ * Claude's PROJECT layer in a folder (S2 run 6 R6-S1): `<dir>/.claude/CLAUDE.md`, the rules and the rest load from the
+ * working folder and every folder above it, whatever `settingSources` says. Removed from every one of them EXCEPT
+ * HOME, whose `.claude` is Claude's user layer (Maude writes its `settings.json`; `CLAUDE_HOME_FOREIGN` clears the
+ * rest). `.claude/commands` and `.claude/agents` are not here: Claude's bwrap sandbox bind-mounts both read-only in the
+ * working folder and a missing one broke every Bash call (measured in the image gate: S2 run 5 for `commands`, run 6
+ * for `agents`: "Can't create file at <work>/.claude/agents: Read-only file system"). They are kept as EMPTY folders
+ * instead (`AGENT_CLAUDE_KEPT_DIRS`).
+ */
+export const AGENT_CLAUDE_PROJECT_LAYER = [
+  '.claude/CLAUDE.md',
+  '.claude/CLAUDE.local.md',
+  '.claude/rules',
+  '.claude/settings.json',
+  '.claude/settings.local.json',
+  '.claude/skills',
+  '.claude/hooks',
+] as const;
+
+/** The folders of Claude's project layer its sandbox needs to find in the working folder: kept, but with nothing in them. */
+export const AGENT_CLAUDE_KEPT_DIRS = ['.claude/commands', '.claude/agents'] as const;
+
+/**
+ * Instruction files a vendor CLI loads from a folder BELOW the working folder when a tool touches it: Gemini's JIT
+ * memory (pinned 0.66: `loadJitSubdirectoryMemory`, no setting turns it off while the project's own files must keep
+ * loading) and Claude's nested `CLAUDE.md`. S2 run 6 R6-S1.
+ */
+export const AGENT_NESTED_INSTRUCTION_FILES = [
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'GEMINI.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
+] as const;
+
 /** The working folder and every folder above it that the agent's uid can write: the session folder, `.maude-agent`, HOME, HOME's parent. */
 export function agentInstructionFolders(layout: SessionLayout, home: string): string[] {
   return [...new Set([layout.work, layout.root, dirname(layout.root), home, dirname(home)])];
@@ -453,23 +492,87 @@ function ensureRealDir(anchor: string, rel: string): string {
   let cur = anchor;
   for (const part of rel.split('/').filter(Boolean)) {
     cur = join(cur, part);
-    const kind = kindOf(cur);
-    if (kind === 'dir') continue;
-    if (kind === 'other') rmSync(cur, { recursive: true, force: true });
-    mkdirSync(cur, { recursive: true, mode: 0o700 });
+    // Made with a plain `mkdir` (never `-p`): it refuses anything already there, a link the agent planted between the
+    // check and the call included, and is looked at again once it is made (S2 run 6 D6-2). A few tries, then it fails
+    // closed: the caller does not write into a folder it could not make.
+    for (let attempt = 0; kindOf(cur) !== 'dir'; attempt++) {
+      if (attempt >= 4) throw new Error(`could not make ${cur} a plain folder`);
+      if (kindOf(cur) === 'other') rmSync(cur, { recursive: true, force: true });
+      try {
+        mkdirSync(cur, { mode: 0o700 });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      }
+    }
   }
   return cur;
 }
 
-/** Write `text` to `file` in place, after removing a link or a folder that stood in its place (never writing through one). */
-function writeFileNoFollow(file: string, text: string): void {
+/**
+ * Write `text` as `file`: to a fresh temp beside it (`wx`: never an existing file or link, an unguessable name), then
+ * `rename` over the target, which replaces a link or a file at the target itself and never writes through it (S2 run 6
+ * D6-2 / D6-4). A folder at the target is removed first. The temp is removed when the write fails.
+ */
+export function writeFileAtomic(file: string, text: string, mode = 0o600): void {
   try {
-    const st = lstatSync(file);
-    if (!st.isFile()) rmSync(file, { recursive: true, force: true });
+    if (lstatSync(file).isDirectory()) rmSync(file, { recursive: true, force: true });
   } catch {
     /* missing: written fresh */
   }
-  writeFileSync(file, text, { mode: 0o600 });
+  const tmp = join(dirname(file), `.${basename(file)}.${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    writeFileSync(tmp, text, { flag: 'wx', mode });
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+/**
+ * Remove every `AGENT_NESTED_INSTRUCTION_FILES` file under `work` that is not in `keep` (absolute paths the checkout
+ * placed: the project's own, which must keep loading). Links are never followed; a link by such a name is removed
+ * itself. Bounded, so a tree the agent made huge cannot stall a turn. Never throws.
+ */
+export function removeNestedInstructions(
+  work: string,
+  keep: ReadonlySet<string>,
+  limit = 200_000
+): void {
+  const names = new Set<string>(AGENT_NESTED_INSTRUCTION_FILES);
+  const todo = [work];
+  let seen = 0;
+  while (todo.length && seen < limit) {
+    const dir = todo.pop() as string;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      seen += 1;
+      const abs = join(dir, e.name);
+      if (e.isDirectory()) todo.push(abs);
+      else if (names.has(e.name) && !keep.has(abs)) {
+        try {
+          rmSync(abs, { force: true });
+        } catch {
+          /* retried at the next moment */
+        }
+      }
+    }
+  }
+}
+
+/** `<anchor>/<rel>` as a real folder with nothing in it (made if missing). Never throws. */
+function emptiedDir(anchor: string, rel: string): void {
+  try {
+    const dir = ensureRealDir(anchor, rel);
+    for (const name of readdirSync(dir)) rmSync(join(dir, name), { recursive: true, force: true });
+  } catch {
+    /* retried at the next moment */
+  }
 }
 
 /** Remove `AGENT_HOME_STARTUP` from `home`. Never throws; a missing entry is the normal case. */
@@ -487,9 +590,21 @@ function removeAll(dir: string, rels: readonly string[]): void {
  * (S2 run 4 R4-S3). Gemini looks for a `.env` in the working folder and then in every parent up to the root, and
  * stops at the first it finds, so the session folder, `.maude-agent` and the parent of HOME are cleared too.
  */
-export function resetAgentWorkStartup(layout: SessionLayout, home: string): void {
+export function resetAgentWorkStartup(
+  layout: SessionLayout,
+  home: string,
+  keepFiles?: ReadonlySet<string> | null
+): void {
   removeAll(layout.work, AGENT_WORK_STARTUP);
-  for (const dir of agentInstructionFolders(layout, home)) removeAll(dir, AGENT_INSTRUCTION_FILES);
+  for (const dir of agentInstructionFolders(layout, home)) {
+    removeAll(dir, AGENT_INSTRUCTION_FILES);
+    if (dir === home) continue;
+    removeAll(dir, AGENT_CLAUDE_PROJECT_LAYER);
+    // the working folder keeps the two folders Claude's sandbox mounts, empty; everywhere above it they are removed
+    if (dir === layout.work) for (const rel of AGENT_CLAUDE_KEPT_DIRS) emptiedDir(dir, rel);
+    else removeAll(dir, AGENT_CLAUDE_KEPT_DIRS);
+  }
+  if (keepFiles) removeNestedInstructions(layout.work, keepFiles);
   for (const dir of new Set([layout.root, dirname(layout.root), dirname(home)]))
     removeAll(dir, ['.env', '.gemini/.env']);
 }
@@ -509,22 +624,122 @@ export const CODEX_HOME_STARTUP: readonly string[] = [
   'memories',
   'instructions.md',
 ];
-export function resetCodexHomeStartup(codexHome: string): void {
+/** Where the image keeps the vendor binaries (root-owned, read-only for the agent's uid): the only place Codex's helper links may lead. */
+export const AGENT_BINARY_ROOT = '/opt/agent';
+
+export interface CodexArg0Trust {
+  /** The folder every helper link must resolve into. */
+  root: string;
+  /** The uid that must own what a link resolves to (root in the image). */
+  uid: number;
+}
+
+/**
+ * What is wrong with `$CODEX_HOME/tmp/arg0*` (S2 run 6 R6-S3), or null. Codex runs its sandbox helper
+ * (`codex-linux-sandbox`, `apply_patch`) from links there, OUTSIDE its sandbox, and the agent's uid can replace one with
+ * a script of its own. Every link must resolve (realpath) to a regular file under `trust.root`, owned by `trust.uid` and
+ * not writable by group or others; the only plain file allowed is Codex's own `.lock`, never executable.
+ */
+export function codexArg0Problem(
+  codexHome: string,
+  trust: CodexArg0Trust = { root: AGENT_BINARY_ROOT, uid: 0 }
+): string | null {
+  const tmp = join(codexHome, 'tmp');
+  let tops: string[];
+  try {
+    tops = readdirSync(tmp).filter((n) => n.startsWith('arg0'));
+  } catch {
+    return null;
+  }
+  let trustRoot = trust.root;
+  try {
+    trustRoot = realpathSync(trust.root); // a link is judged by where it resolves, so is the folder it must lead into
+  } catch {
+    /* absent: nothing can lead into it */
+  }
+  const root = trustRoot.endsWith(sep) ? trustRoot : trustRoot + sep;
+  const walk = (dir: string, depth: number): string | null => {
+    if (depth > 6) return `${dir} is nested too deep`;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const e of entries) {
+      const abs = join(dir, e.name);
+      if (e.isDirectory()) {
+        const sub = walk(abs, depth + 1);
+        if (sub) return sub;
+      } else if (e.isSymbolicLink()) {
+        try {
+          const real = realpathSync(abs);
+          const st = statSync(real);
+          if (!`${real}`.startsWith(root)) return `${abs} leads outside ${trust.root}`;
+          if (!st.isFile() || st.uid !== trust.uid || (st.mode & 0o022) !== 0)
+            return `${abs} does not lead to a file of the image`;
+        } catch {
+          return `${abs} does not resolve`;
+        }
+      } else if (e.name === '.lock') {
+        try {
+          if ((lstatSync(abs).mode & 0o111) !== 0) return `${abs} is executable`;
+        } catch {
+          /* gone */
+        }
+      } else return `${abs} is not a link to the image's codex`;
+    }
+    return null;
+  };
+  for (const top of tops) {
+    const abs = join(tmp, top);
+    if (kindOf(abs) !== 'dir') return `${abs} is not a folder`;
+    const problem = walk(abs, 0);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+function removeCodexArg0(codexHome: string): void {
+  try {
+    const tmp = join(codexHome, 'tmp');
+    for (const n of readdirSync(tmp))
+      if (n.startsWith('arg0')) rmSync(join(tmp, n), { recursive: true, force: true });
+  } catch {
+    /* no tmp folder: nothing to remove */
+  }
+}
+
+/**
+ * Put Codex's home back to what Maude wrote. Returns TRUE when the helper folder was not what Codex made: it was removed
+ * and the running adapter must be replaced (its helper paths are gone), which the session does before the next prompt.
+ * At a spawn nothing of Codex runs, so `tmp/arg0*` is simply removed (Codex makes it again) and the answer is false.
+ */
+export function resetCodexHomeStartup(
+  codexHome: string,
+  opts: { when?: 'spawn' | 'turn'; trust?: CodexArg0Trust } = {}
+): boolean {
   try {
     // `$CODEX_HOME` itself replaced by a link to a folder of the agent's (S2 run 5 D5-2): a real folder again, so
     // `config.toml` is written here and not there, and Codex never reads its config through the link.
     ensureRealDir(dirname(codexHome), basename(codexHome));
   } catch {
-    return;
+    return false;
   }
   removeAll(codexHome, CODEX_HOME_STARTUP);
+  let restart = false;
+  if (opts.when === 'turn') {
+    if (codexArg0Problem(codexHome, opts.trust)) {
+      removeCodexArg0(codexHome);
+      restart = true;
+    }
+  } else removeCodexArg0(codexHome);
   try {
-    const tmp = join(codexHome, `.config.toml.${process.pid}.${Date.now()}.tmp`);
-    writeFileSync(tmp, MAUDE_CODEX_CONFIG_TOML, { mode: 0o600 });
-    renameSync(tmp, join(codexHome, 'config.toml'));
+    writeFileAtomic(join(codexHome, 'config.toml'), MAUDE_CODEX_CONFIG_TOML);
   } catch {
     /* the managed layers outrank this file; the next spawn writes it again */
   }
+  return restart;
 }
 
 /**
@@ -629,7 +844,7 @@ export function resetClaudeUserConfig(
     join(dir, 'projects'),
     projects.map((p) => `${p}/memory`)
   );
-  writeFileNoFollow(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`);
+  writeFileAtomic(join(dir, 'settings.json'), `${JSON.stringify({ env }, null, 2)}\n`);
 }
 
 /**
@@ -784,6 +999,6 @@ exec ${shQuote(realMaude)} "$@"
 export function installMaudeShim(layout: SessionLayout, realMaude: string | null): string | null {
   if (!realMaude) return null;
   const file = join(layout.bin, 'maude');
-  writeFileSync(file, maudeShimScript(realMaude), { mode: 0o755 });
+  writeFileAtomic(file, maudeShimScript(realMaude), 0o755);
   return layout.bin;
 }

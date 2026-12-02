@@ -394,6 +394,35 @@ test('the audience answer is kept briefly, but a token written after it shows at
   assert.equal(audiences.canvasOnlyAudiences().audiences.length, 0);
 });
 
+// R6-N3 (S2 run 6): the kept answer is the one object every caller gets; one that edited it (pushed an audience, flipped
+// `ok`, cleared a grant list) would have edited the next caller's answer too.
+test('the audience answer, kept or fresh, cannot be edited by a caller', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-frozen-'));
+  dirs.push(dataDir);
+  const t = Date.now();
+  addToken(dataDir, {
+    label: 'g',
+    owner: guest,
+    expiresAt: t + 3_600_000,
+    access: { v: 1, role: null, grants: [{ c: 'ui/Poster.tsx', r: 'viewer' }] },
+  });
+  const audiences = createAudienceLookup({ dataDir, tokensDbPath, now: () => t });
+  closers.push(() => audiences.close());
+  for (const answer of [audiences.canvasOnlyAudiences(), audiences.canvasOnlyAudiences()]) {
+    assert.equal(answer.audiences.length, 1);
+    assert.throws(() => answer.audiences.push({ grants: [], sees: () => true }), TypeError);
+    assert.throws(() => {
+      answer.ok = false;
+    }, TypeError);
+    assert.throws(() => answer.audiences[0].grants.push('x'), TypeError);
+    assert.throws(() => {
+      answer.audiences[0].sees = () => true;
+    }, TypeError);
+  }
+  assert.equal(audiences.canvasOnlyAudiences().audiences[0].sees('ui/Poster.tsx'), true);
+  assert.equal(audiences.canvasOnlyAudiences().audiences[0].sees('ui/Other.tsx'), false);
+});
+
 test('an unreadable answer is never kept', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agent-guests-cache-bad-'));
   dirs.push(dataDir);

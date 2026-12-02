@@ -672,7 +672,18 @@ export function createAudienceLookup({ dataDir, tokensDbPath, now = () => Date.n
     handle = new Database(path, { readonly: true, fileMustExist: true });
     return handle;
   };
-  const unreadable = () => ({ ok: false, audiences: [] });
+  /**
+   * The answer every caller gets, FROZEN (S2 run 6 R6-N3): the kept one is shared between callers, so one that edited
+   * it (pushed an audience, flipped `ok`, emptied a grant list) would have edited the next caller's answer too.
+   */
+  const frozen = (ok, audiences) =>
+    Object.freeze({
+      ok,
+      audiences: Object.freeze(
+        audiences.map((a) => Object.freeze({ grants: Object.freeze([...a.grants]), sees: a.sees }))
+      ),
+    });
+  const unreadable = () => frozen(false, []);
   const dropHandle = () => {
     try {
       handle?.close();
@@ -717,7 +728,7 @@ export function createAudienceLookup({ dataDir, tokensDbPath, now = () => Date.n
       const set = new Set(grants);
       audiences.push({ grants, sees: (rel) => set.has(rel) });
     }
-    return { ok: true, audiences };
+    return frozen(true, audiences);
   };
   return {
     /** @returns {{ ok: boolean, audiences: Array<{ grants: string[], sees: (rel: string) => boolean }> }} */
@@ -726,7 +737,7 @@ export function createAudienceLookup({ dataDir, tokensDbPath, now = () => Date.n
         const db = open();
         if (!db) {
           kept = null;
-          return { ok: true, audiences: [] };
+          return frozen(true, []);
         }
         const t = now();
         const version = db.pragma('data_version', { simple: true });

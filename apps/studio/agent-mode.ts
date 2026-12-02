@@ -116,6 +116,12 @@ export interface AgentRepairScope {
   realMaude: string | null;
   /** Codex's `CODEX_HOME` (`agentCodexHome`); Codex only. */
   codexHome?: string | null;
+  /**
+   * The files the checkout placed (absolute paths), or null while it is not filled (S2 run 6 R6-S1): an
+   * instruction file below the working folder that is not one of them is the agent's own and is removed. Absent: no
+   * such sweep (a caller without a checkout).
+   */
+  keepFiles?: () => ReadonlySet<string> | null;
 }
 
 /**
@@ -125,25 +131,29 @@ export interface AgentRepairScope {
  * (`resetAgentWorkStartup`), the folder the agent's PATH starts with (`rebuildMaudeShim`), and per provider:
  * Claude's user layer on top (S2 run 2 R-S2: `resetClaudeUserConfig`, which keeps the CLI's live state file
  * between turns), Codex's home (skills, prompts, roles, `config.toml`) and Gemini's memory and trust list.
- * Run before every adapter spawn and around every turn (`session.ts`).
+ * Run before every adapter spawn and around every turn (`session.ts`). Returns true when the running adapter must be
+ * replaced (Codex's helper folder was not what Codex made, S2 run 6 R6-S3); the session does that before the next prompt.
  */
 export function agentHomeRepair(
   provider: AgentProvider,
   home: string,
   scope?: AgentRepairScope
-): (when: 'spawn' | 'turn') => void {
+): (when: 'spawn' | 'turn') => boolean {
   return (when) => {
+    let restart = false;
     resetAgentHomeStartup(home);
     if (scope) {
-      resetAgentWorkStartup(scope.layout, home);
+      resetAgentWorkStartup(scope.layout, home, scope.keepFiles?.());
       rebuildMaudeShim(scope.layout, scope.realMaude);
     }
     if (provider === 'claude')
       resetClaudeUserConfig(home, claudeUserEnv(PROVIDER_INTERNAL_HOST.claude), {
         live: when === 'turn',
       });
-    if (provider === 'codex' && scope?.codexHome) resetCodexHomeStartup(scope.codexHome);
+    if (provider === 'codex' && scope?.codexHome)
+      restart = resetCodexHomeStartup(scope.codexHome, { when });
     if (provider === 'gemini') resetGeminiStartup(home);
+    return restart;
   };
 }
 
@@ -250,6 +260,7 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     setAgentModeGeminiSystemSettings(opts.geminiSystemSettings ?? GEMINI_SYSTEM_SETTINGS);
 
   const client = createCellClient({ baseUrl: config.cellUrl, fetch: opts.fetch });
+  let placed: () => ReadonlySet<string> | null = () => null;
   const session = createAgentSession({
     config,
     layout,
@@ -260,14 +271,22 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     plugins,
     makeBridge: opts.makeBridge,
     reportAckMs: opts.reportAckMs,
+    // The size of each engine recording, for the image gate: after a session is created the record must hold at least
+    // one engine process below the adapter (S2 run 6 D6-1). Counts only, no names.
+    onEngineRecorded: (r) =>
+      console.log(
+        `[agent] engine recorded: ${r ? `${r.pids.size - 1} below the adapter` : 'none'}`
+      ),
     // S2 run 2 R-S2 / run 3 R3-S2: the agent's HOME is put back before every adapter spawn and around every
     // turn, not once at boot (the agent can write it, and the CLI applies a change live). Every provider.
     repairConfig: agentHomeRepair(config.provider, home, {
       layout,
       realMaude,
       codexHome: config.provider === 'codex' ? agentCodexHome(layout, opts.agentStateRoot) : null,
+      keepFiles: () => placed(),
     }),
   });
+  placed = () => session.placedFiles();
   const relay = startRelayChannel({
     port: opts.port ?? config.port,
     hostname: opts.hostname,

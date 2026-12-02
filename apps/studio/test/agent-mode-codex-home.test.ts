@@ -7,7 +7,7 @@
 // file or directory") and no session is created. Agent mode therefore keeps Codex's home outside both.
 // The desktop's path is a separate test (acp-codex-home.test.ts) and stays as it was.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -135,6 +135,26 @@ describe('the sidecar Codex home', () => {
     expect(statSync(join(dir, 'config.toml')).isFile()).toBe(true);
     // nothing was made at the desktop spot
     expect(() => statSync(join(home, '.config'))).toThrow();
+  });
+
+  // S2 run 6 D6-4: the temp name of the config write was `.config.toml.<pid>.<Date.now()>.tmp`, so a link planted at the
+  // name the next write would use was written THROUGH, into a file of the agent's choosing.
+  test('ensureMaudeCodexHome never writes through a link planted at the old temp name (D6-4)', () => {
+    const dir = join(state, 'codex-home');
+    setAgentModeCodexHome(dir);
+    ensureMaudeCodexHome({ HOME: home }, { apiKey: true });
+    const target = join(state, 'victim.txt');
+    writeFileSync(target, 'untouched\n');
+    const real = Date.now;
+    Date.now = () => 1_700_000_000_000;
+    try {
+      symlinkSync(target, join(dir, `.config.toml.${process.pid}.1700000000000.tmp`));
+      ensureMaudeCodexHome({ HOME: home }, { apiKey: true });
+    } finally {
+      Date.now = real;
+    }
+    expect(readFileSync(target, 'utf8')).toBe('untouched\n');
+    expect(readFileSync(join(dir, 'config.toml'), 'utf8')).toContain('Written by Maude');
   });
 
   test('a codex boot points the home at the state folder and stop gives it back', async () => {

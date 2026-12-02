@@ -130,6 +130,17 @@ describe('the session', () => {
     expect(s.checkoutStatus.state).toBe('ready');
   });
 
+  test('placedFiles is null until the checkout is filled, then names what it placed under the design root (R6-S1)', async () => {
+    const cell = fakeCell({
+      docs: [{ doc: 'home', path: 'screens/home.tsx', lanes: { html: HOME_TSX } }],
+      files: { 'assets/a.png': 'png' },
+    });
+    const s = session(cell.fetch);
+    expect(s.placedFiles()).toBeNull();
+    await s.checkoutDone;
+    expect(s.placedFiles()?.has(join(root, 'work', '.design', 'assets/a.png'))).toBe(true);
+  });
+
   test('a checkout that failed before any relay attached is told to the relay that attaches', async () => {
     const f = flaky(99, () => new Response('{"error":"nope"}', { status: 500 }));
     const s = session(f.fetch);

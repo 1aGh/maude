@@ -350,6 +350,48 @@ describe('AcpBridge — cross-restart session resume (DDR-125 gap)', () => {
     }
   }, 15000);
 
+  test('neverResume: a planted session.json is never loaded, before or after an adapter restart (S2 run 6 R6-S2)', async () => {
+    process.env.MAUDE_ACP_ADAPTER_ENTRY = FIXTURE;
+    process.env.MAUDE_ACP_RUNTIME = process.execPath;
+    process.env.MAUDE_CLAUDE_BIN = process.execPath;
+    dir = await mkdtemp(join(tmpdir(), 'acp-bridge-test-'));
+    const storePath = join(dir, 'c1.session.json');
+    const planted = JSON.stringify({ sessionId: 'persisted-session-abc' });
+    await Bun.write(storePath, planted);
+
+    const updates: unknown[] = [];
+    const bridge = new AcpBridge({
+      repoRoot: process.cwd(),
+      neverResume: true,
+      onUpdate: (u) => updates.push(u),
+    });
+    try {
+      bridge.setSessionStorePath(storePath);
+      await bridge.prompt('one', 'c1');
+      expect(bridge.sessionId).toBe('mock-session-1'); // not the planted id
+      // the agent kills the sidecar's adapter and plants an id; the next lifetime starts over the same store
+      await bridge.stop();
+      await Bun.write(storePath, planted);
+      const next = new AcpBridge({
+        repoRoot: process.cwd(),
+        neverResume: true,
+        onUpdate: () => {},
+      });
+      try {
+        next.setSessionStorePath(storePath);
+        await next.prompt('two', 'c1');
+        expect(next.sessionId).not.toBe('persisted-session-abc');
+        expect(next.sessionId).toMatch(/^mock-session-/);
+      } finally {
+        await next.stop();
+      }
+      // nothing is persisted either: the file is exactly what the agent left
+      expect(await readFile(storePath, 'utf8')).toBe(planted);
+    } finally {
+      await bridge.stop();
+    }
+  }, 15000);
+
   test('warm and prompt racing for the same chat share one resume attempt (no replaying race)', async () => {
     process.env.MAUDE_ACP_ADAPTER_ENTRY = FIXTURE;
     process.env.MAUDE_ACP_RUNTIME = process.execPath;

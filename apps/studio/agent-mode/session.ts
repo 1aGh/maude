@@ -69,13 +69,17 @@ export interface AgentSessionDeps {
   /** Test seams of the default sweep: the sweep itself, and the recording of the engine (reaper.ts). */
   reapOrphans?: typeof reapOrphans;
   recordEngine?: (adapter: number | null, native: boolean) => EngineRecord | null;
+  /** Told what each recording took (null: nothing): the sidecar logs its size, and the image gate reads it (S2 run 6 D6-1). */
+  onEngineRecorded?: (record: EngineRecord | null) => void;
   /**
    * Puts the vendor CLI's user-level config folder back to what Maude wrote (provider.ts
    * `resetClaudeUserConfig`; Claude only). Runs before every adapter spawn, before every turn and at every
    * turn's end, so a settings file the agent rewrote cannot outlive a turn or a CLI restart (S2 run 2 R-S2).
    * `'spawn'` is the full repair (nothing of the CLI is running); `'turn'` leaves the CLI's own live state file.
+   * A `true` answer means the running adapter cannot be trusted (Codex's helper folder was not what Codex made,
+   * S2 run 6 R6-S3): it is replaced by a new one before the next prompt.
    */
-  repairConfig?: (when: 'spawn' | 'turn') => void;
+  repairConfig?: (when: 'spawn' | 'turn') => boolean | undefined;
   now?: () => number;
   /**
    * How long the sidecar waits, after its read report landed, for the relay's `reads-ack` before it writes
@@ -117,10 +121,17 @@ export function createAgentSession(deps: AgentSessionDeps) {
         // a native-ACP agent (Gemini) is its own CLI: its tool calls are children of the pid we spawned
         native,
         engine,
+        // The CLI the record named is gone (R6-N1): the sweep ended everything below the adapter, and a new adapter
+        // takes the next prompt, which records its own engine.
+        onEngineGone: () => {
+          restartPending = true;
+        },
       }));
+  /** A repair said the running adapter must be replaced: done before the next prompt, never under a turn. */
+  let restartPending = false;
   const repair = (when: 'spawn' | 'turn' = 'turn') => {
     try {
-      deps.repairConfig?.(when);
+      if (deps.repairConfig?.(when) === true && when === 'turn') restartPending = true;
     } catch {
       /* the managed layer is the lock; a repair that failed does not stop a turn */
     }
@@ -132,6 +143,8 @@ export function createAgentSession(deps: AgentSessionDeps) {
   let detachedSince = now();
   let bridge: AcpBridge | null = null;
   let turnActive = false;
+  /** The model's reply has started (its first update): from here a tool call can exist, so no engine is recorded. */
+  let turnUpdating = false;
   /** A `sync` writeback is running: a prompt meanwhile is refused as busy (S2 run-2 R-B2). */
   let syncing = false;
   /** The `reads-reported` frame this sidecar is waiting for the relay to acknowledge, if any. */
@@ -141,7 +154,6 @@ export function createAgentSession(deps: AgentSessionDeps) {
   // Task 2.8 — what the agent opened, reported to the cell at the end of each turn.
   const reads = createReadTracker({ work: layout.work, design: join(layout.work, '.design') });
   const transcriptPath = join(layout.chat, 'transcript.jsonl');
-  const storePath = join(layout.chat, 'session.json');
 
   /** What the checkout did not load or the cell held, as the `held` rows the browser's confirm card reads. */
   function heldRows() {
@@ -221,6 +233,9 @@ export function createAgentSession(deps: AgentSessionDeps) {
             onNote: (note: { kind: string; message: string }) =>
               emit({ t: 'agent-note', chat: chatId, ...note }),
           }),
+      // S2 run 6 R6-S2: the agent's uid can rewrite `session.json` and the CLI's own transcript, so an adapter
+      // that restarts starts a NEW session; the person's visible history is the relay's, not the CLI's.
+      neverResume: true,
       studioBrief: `${buildStudioBrief({
         designRel: '.design',
         projectLabel: 'this project',
@@ -235,10 +250,18 @@ export function createAgentSession(deps: AgentSessionDeps) {
         repair('spawn');
       },
       onEngineReady: () => {
+        // Never while the model's turn is under way: a tool call can exist by then, and a record taken then could hold
+        // a process the agent started (S2 run 6 D6-6). The handshake is before the first update of a turn.
+        if (turnUpdating) return;
         try {
           engine = record(b.adapterPid, native);
         } catch {
           engine = null; // nothing recorded: the sweep then kills nothing below the CLI
+        }
+        try {
+          deps.onEngineRecorded?.(engine);
+        } catch {
+          /* a log line */
         }
       },
       // No folder grants in a cloud session: the agent reads the checkout and the bundled plugin only.
@@ -247,6 +270,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
       ownPorts: () => [],
       detachedFor: () => (sink ? 0 : now() - detachedSince),
       onUpdate: (update, seq) => {
+        turnUpdating = true;
         reads.feed(update);
         emit({ t: 'update', update, seq });
       },
@@ -278,9 +302,9 @@ export function createAgentSession(deps: AgentSessionDeps) {
       onBackground: (tasks) => emit({ t: 'background', tasks }),
       onUsage: (usage) => emit({ t: 'usage', usage }),
     });
-    // Resume state lives beside the checkout, never in it: it is never written back (A-N3).
+    // The transcript lives beside the checkout, never in it: it is never written back (A-N3). No session store:
+    // nothing is resumed from disk (`neverResume`).
     b.setTranscriptPath(transcriptPath);
-    b.setSessionStorePath(storePath);
     b.setMay(MAY_CLOUD);
     bridge = b;
     return b;
@@ -345,6 +369,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
     const text = typeof frame.text === 'string' ? frame.text : '';
     if (!text) return;
     turnActive = true;
+    turnUpdating = false;
     try {
       await checkout;
       if (status.state === 'failed')
@@ -354,14 +379,26 @@ export function createAgentSession(deps: AgentSessionDeps) {
           chat: chatId,
           message: `The project could not be copied for the agent: ${status.error}`,
         });
-      const b = ensureBridge();
+      let b = ensureBridge();
       const str = (k: string) =>
         typeof frame[k] === 'string' && frame[k] ? (frame[k] as string) : null;
-      b.setConfig(str('model'), str('effort'), str('mode'));
+      const pick = () => b.setConfig(str('model'), str('effort'), str('mode'));
+      pick();
       // The sidecar took this prompt: the Worker counts the person as active from this frame, not from the
       // prompt it saw pass (a prompt answered `busy` or `checkout-failed` spends nothing; S2 run 2 R-S3).
       emit({ t: 'turn-start' });
       await reapQuietly(); // sweep, then repair: a survivor cannot write back between the two (R5-S3)
+      if (restartPending) {
+        // The adapter's helper folder was swapped (R6-S3): a new adapter, whose spawn removes it and starts clean.
+        restartPending = false;
+        engine = null;
+        const old = bridge;
+        bridge = null;
+        await old?.stop().catch(() => {});
+        await sweepQuietly();
+        b = ensureBridge();
+        pick();
+      }
       const { stopReason, refusal } = await b.prompt(text, chatId);
       emit({ t: 'connected', sessionId: b.sessionId });
       if (stopReason === 'end_turn') await writeBack();
@@ -381,6 +418,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
       emit({ t: 'turn-end', stopReason: 'error' });
     } finally {
       turnActive = false;
+      turnUpdating = false;
       await reapQuietly();
     }
   }
@@ -434,6 +472,15 @@ export function createAgentSession(deps: AgentSessionDeps) {
     },
     get checkoutStatus() {
       return status;
+    },
+    /**
+     * The files the checkout placed under the design root (absolute), or null until it is filled: what the repair
+     * keeps when it sweeps instruction files the agent made (S2 run 6 R6-S1).
+     */
+    placedFiles(): ReadonlySet<string> | null {
+      if (!state) return null;
+      const design = join(layout.work, '.design');
+      return new Set([...state.files.keys()].map((rel) => join(design, rel)));
     },
     /** Resolves when the checkout is filled (or failed). */
     checkoutDone: checkout,
