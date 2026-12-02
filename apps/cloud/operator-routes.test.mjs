@@ -572,3 +572,160 @@ describe('a cross-tenant read is visible to the customer it touched', () => {
     assert.match(html, new RegExp(AUDIT_COPY['operator.accounts.viewed']));
   });
 });
+
+// -------------------------------------------------------------- agent usage
+
+describe('the agent usage page and its one switch', () => {
+  const MONTH = new Date().toISOString().slice(0, 7);
+
+  function seedUsage(sqlite) {
+    sqlite.exec(
+      `INSERT INTO agent_usage (account_id, month, seconds, sessions, alerted_at)
+         VALUES ('acct_1', '${MONTH}', ${12.5 * 3600}, 4, NULL)`
+    );
+  }
+
+  it('shows hours and sessions per account, and records that the list was opened', async () => {
+    const { env, sqlite } = fresh();
+    seedUsage(sqlite);
+    const res = await call(get('/operator/agents'), env, OPERATOR);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /a@example\.com/);
+    assert.match(html, /12\.5 h/);
+    assert.match(html, new RegExp(`Agent hours, ${MONTH}`));
+    assert.match(html, /action="\/operator\/agents\/acct_1\/switch"/);
+    assert.match(html, new RegExp(`value="${await tokenFor(env)}"`));
+    const looked = rows(sqlite, "SELECT * FROM audit_log WHERE action = 'operator.agents.viewed'");
+    assert.equal(looked.length, 1);
+    assert.equal(looked[0].actor, 'operator:op@example.com');
+  });
+
+  it('says so plainly when the usage cannot be read, instead of an empty table', async () => {
+    const { env, sqlite } = fresh();
+    sqlite.exec('DROP TABLE agent_usage');
+    const res = await call(get('/operator/agents'), env, OPERATOR);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /could not be read/);
+  });
+
+  it('a non-operator gets the same 404 as a wrong URL, on the page and on the switch', async () => {
+    const { env, sqlite } = fresh();
+    seedUsage(sqlite);
+    const page = await call(get('/operator/agents'), env, CUSTOMER);
+    assert.equal(page.status, 404);
+    const flip = await call(
+      post('/operator/agents/acct_1/switch', {
+        csrf: await tokenFor(env),
+        enabled: '0',
+        reason: 'nope',
+      }),
+      env,
+      CUSTOMER
+    );
+    assert.equal(flip.status, 404);
+    assert.equal(rows(sqlite, 'SELECT * FROM agent_account_flags').length, 0);
+  });
+
+  it('turns the agent off for an account: audited twice (the act and the reason), the report follows', async () => {
+    const { env, sqlite } = fresh();
+    seedUsage(sqlite);
+    const res = await call(
+      post('/operator/agents/acct_1/switch', {
+        csrf: await tokenFor(env),
+        enabled: '0',
+        reason: 'looping on a customer key',
+      }),
+      env,
+      OPERATOR
+    );
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/operator/agents?done=agent-off');
+    const [flag] = rows(sqlite, 'SELECT * FROM agent_account_flags');
+    assert.equal(flag.account_id, 'acct_1');
+    assert.equal(flag.agents_enabled, 0);
+    assert.equal(flag.updated_by, 'operator:op@example.com');
+    const act = rows(
+      sqlite,
+      "SELECT * FROM audit_log WHERE action = 'ai-agent.account-disabled' AND account_id = 'acct_1'"
+    );
+    assert.equal(act.length, 1);
+    const [why] = rows(sqlite, "SELECT * FROM audit_log WHERE action = 'operator.agents.switched'");
+    assert.equal(why.reason, 'looping on a customer key');
+    assert.equal(JSON.parse(why.detail).enabled, false);
+
+    const page = await (await call(get('/operator/agents?done=agent-off'), env, OPERATOR)).text();
+    assert.match(page, /The agent is off for that account/);
+    assert.match(page, /Turn on/);
+    assert.match(page, /name="enabled" value="1"/);
+  });
+
+  it('turns it back on', async () => {
+    const { env, sqlite } = fresh();
+    seedUsage(sqlite);
+    const token = await tokenFor(env);
+    await call(
+      post('/operator/agents/acct_1/switch', { csrf: token, enabled: '0', reason: 'off' }),
+      env,
+      OPERATOR
+    );
+    const res = await call(
+      post('/operator/agents/acct_1/switch', { csrf: token, enabled: '1', reason: 'fixed' }),
+      env,
+      OPERATOR
+    );
+    assert.equal(res.headers.get('location'), '/operator/agents?done=agent-on');
+    assert.equal(rows(sqlite, 'SELECT agents_enabled AS e FROM agent_account_flags')[0].e, 1);
+  });
+
+  it('refuses a missing or foreign CSRF token, and changes NOTHING', async () => {
+    const { env, sqlite } = fresh();
+    seedUsage(sqlite);
+    for (const fields of [
+      { enabled: '0', reason: 'x' },
+      { csrf: await tokenFor(env, 'sess_someone_else'), enabled: '0', reason: 'x' },
+    ]) {
+      const res = await call(post('/operator/agents/acct_1/switch', fields), env, OPERATOR);
+      assert.equal(res.status, 403);
+    }
+    assert.equal(rows(sqlite, 'SELECT * FROM agent_account_flags').length, 0);
+    assert.equal(rows(sqlite, "SELECT * FROM audit_log WHERE action LIKE 'ai-agent.%'").length, 0);
+  });
+
+  it('needs a reason, a clear on/off and an account that exists', async () => {
+    const { env, sqlite } = fresh();
+    const token = await tokenFor(env);
+    const noReason = await call(
+      post('/operator/agents/acct_1/switch', { csrf: token, enabled: '0', reason: '  ' }),
+      env,
+      OPERATOR
+    );
+    assert.equal(noReason.headers.get('location'), '/operator/agents?error=no-reason');
+    const unclear = await call(
+      post('/operator/agents/acct_1/switch', { csrf: token, enabled: 'maybe', reason: 'why' }),
+      env,
+      OPERATOR
+    );
+    assert.equal(unclear.headers.get('location'), '/operator/agents?error=agent-bad-switch');
+    const ghost = await call(
+      post('/operator/agents/acct_nobody/switch', { csrf: token, enabled: '0', reason: 'why' }),
+      env,
+      OPERATOR
+    );
+    assert.equal(ghost.status, 404);
+    const odd = await call(
+      post('/operator/agents/not-an-account/switch', { csrf: token, enabled: '0', reason: 'why' }),
+      env,
+      OPERATOR
+    );
+    assert.equal(odd.status, 404);
+    assert.equal(rows(sqlite, 'SELECT * FROM agent_account_flags').length, 0);
+  });
+
+  it('the page itself writes nothing but its own audit line', async () => {
+    const { env, sqlite } = fresh();
+    seedUsage(sqlite);
+    await call(get('/operator/agents'), env, OPERATOR);
+    assert.equal(rows(sqlite, 'SELECT * FROM agent_account_flags').length, 0);
+  });
+});

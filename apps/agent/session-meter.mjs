@@ -10,14 +10,16 @@
 //     core turns into the session's end with reason `key-rejected` and the control plane counts as a
 //     strike (A-N1).
 //
-// HOW TOKENS ARE COUNTED. The gate does not parse provider responses, so unless a record entry
-// carries `usage: { inputTokens, outputTokens }` the meter COUNTS BYTES AS A PROXY: request bytes
-// (the whole conversation is sent again with every request, which is exactly how input tokens are
-// billed) plus response bytes, each divided by `bytesPerToken` (4). That under-counts code a little
-// and over-counts cached input, and it is the right shape for what the ceiling is for: a runaway loop
-// shows up as bytes long before it matters whether a token was 3 bytes or 5. Exact usage is a gate
-// patch (parse `usage` from a JSON body and from the SSE `message_start` / `message_delta` events,
-// and put it on the log entry); this meter already prefers it when it arrives.
+// HOW TOKENS ARE COUNTED. The gate reads the provider's own `usage` off each response as it streams
+// past (`usage-scan.mjs`: Anthropic `message_start`/`message_delta`, OpenAI `response.completed`,
+// Gemini `usageMetadata`, or a JSON body) and puts `usage: { inputTokens, outputTokens }` on the record
+// entry: that is what is counted. When a response carries none (an error, a body past the scan caps, a
+// shape the scanner does not know) the meter COUNTS BYTES AS A PROXY: request bytes (the whole
+// conversation is sent again with every request, which is exactly how input tokens are billed) plus
+// response bytes, each divided by `bytesPerToken` (4). The proxy under-counts code a little and
+// over-counts cached input, and it is the right shape for what the ceiling is for: a runaway loop
+// shows up as bytes long before it matters whether a token was 3 bytes or 5. Admission still works
+// from the request bytes alone (the response is not known yet).
 //
 // WHAT IT NEVER HOLDS. Counts and timestamps. No header, body, path, key or token: it sees
 // what `egress-gate.mjs` already puts in its info/entry objects (provider, method, path, status,

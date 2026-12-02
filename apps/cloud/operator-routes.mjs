@@ -40,6 +40,7 @@
 //      read or written, and each lands in the audit log with that reason.
 
 import { notYours, pageAccessCall } from './access-forward.mjs';
+import { agentUsageReport, setAccountAgentsEnabled } from './agent-usage.mjs';
 import { boardMetrics, mostActiveAccounts, tenantMetrics, totalContent } from './analytics.mjs';
 import { SESSION_COOKIE } from './auth-routes.mjs';
 import { audit, enqueueReconcile } from './db.mjs';
@@ -71,6 +72,7 @@ import {
   newProjectSheet,
   operatorAccountPage,
   operatorAccountsPage,
+  operatorAgentsPage,
   operatorEventsPage,
   operatorFleetPage,
   operatorNewProjectPage,
@@ -477,6 +479,26 @@ export async function handleOperatorRoutes(
     );
   }
 
+  // --------------------------------------------------------- agent usage
+  // Hours and counts per account (agent-usage.mjs `agentUsageReport`, no content), and the page the
+  // one switch lives on. Opening it is recorded like every fleet-wide read.
+  if (url.pathname === '/operator/agents' && request.method === 'GET') {
+    const report = await agentUsageReport(env).catch((err) => {
+      console.error(`[operator] agent usage failed: ${err?.name ?? 'Error'}`);
+      return null;
+    });
+    record(env, ctx, { accountId: account.id, actor, action: 'operator.agents.viewed' });
+    return html(
+      operatorAgentsPage({
+        account,
+        report,
+        csrf: (await csrfFor(request, env)) ?? '',
+        notice: noticeFor(url),
+        error: ERRORS[url.searchParams.get('error')] ?? null,
+      })
+    );
+  }
+
   // ------------------------------------------------------- project detail
   const detail = url.pathname.match(/^\/operator\/projects\/([a-z0-9-]+)$/);
   if (detail && request.method === 'GET') {
@@ -652,6 +674,31 @@ export async function handleOperatorRoutes(
     });
     if (!made.ok) return again(made.error, made.status);
     return redirect(`/operator/accounts/${made.owner.id}?done=project-made`);
+  }
+
+  // ---- the agent switch for one account (POST)
+  const agentSwitch = url.pathname.match(/^\/operator\/agents\/([A-Za-z0-9_-]+)\/switch$/);
+  if (agentSwitch && request.method === 'POST') {
+    const [, accountId] = agentSwitch;
+    if (!ACCOUNT_ID.test(accountId)) return notFound();
+    const g = await gate();
+    if (g.refusal) return g.refusal;
+    const back = (query) => redirect(`/operator/agents?${query}`);
+    if (!g.reason) return back(`error=${g.problem}`);
+    const wanted = String(g.form.get('enabled') ?? '');
+    if (wanted !== '0' && wanted !== '1') return back('error=agent-bad-switch');
+    // Existence is checked AFTER the token and the reason, as every action here does.
+    if (!(await loadAccount(env.DB, accountId))) return notFound();
+    await setAccountAgentsEnabled(env, accountId, wanted === '1', { actor });
+    // The reason rides its own audit line: the switch's own entry names the act, not the why.
+    await record(env, null, {
+      accountId,
+      actor,
+      action: 'operator.agents.switched',
+      reason: g.reason,
+      detail: JSON.stringify({ enabled: wanted === '1', operator: account.id }),
+    });
+    return back(`done=${wanted === '1' ? 'agent-on' : 'agent-off'}`);
   }
 
   // ---- account-wide actions
@@ -1048,6 +1095,9 @@ async function accountProjects(env, accountId) {
 
 /** What a finished action says, by code — never a string from the URL. */
 const DONE = {
+  'agent-on': 'The agent is on for that account.',
+  'agent-off':
+    'The agent is off for that account. A session already running ends at its own limit.',
   'free-time': 'Free time given. The owner was sent one e-mail.',
   promo: 'Marked as Promo.',
   'promo-same': 'Already Promo with those settings. Nothing changed.',
@@ -1087,6 +1137,7 @@ function noticeFor(url) {
 
 /** What a refused action tells the operator, in their own page. */
 const ERRORS = {
+  'agent-bad-switch': 'That switch was not on or off. Nothing was changed.',
   'no-reason': 'A reason is required — it is recorded, and the customer can read it.',
   'reason-too-long': 'That reason is longer than 500 characters.',
   'free-paid':

@@ -47,6 +47,7 @@ import {
   PROVIDER_RESPONSE_HEADERS,
   PROVIDERS,
 } from './provider-allowlists.mjs';
+import { createUsageScanner } from './usage-scan.mjs';
 
 // ------------------------------------------------------------------ refusals
 
@@ -432,7 +433,10 @@ async function readCapped(request, max) {
 }
 
 /** Re-wrap a stream so its bytes are counted, optionally capped, and `onDone(bytes)` runs once at the end. */
-function countingStream(body, { limit = Infinity, onDone = () => {}, onLimit = () => {} } = {}) {
+function countingStream(
+  body,
+  { limit = Infinity, onDone = () => {}, onLimit = () => {}, onChunk = null } = {}
+) {
   const reader = body.getReader();
   let bytes = 0;
   let done = false;
@@ -458,6 +462,13 @@ function countingStream(body, { limit = Infinity, onDone = () => {}, onLimit = (
           finish();
           controller.error(new Error('too large'));
           return;
+        }
+        if (onChunk) {
+          try {
+            onChunk(r.value);
+          } catch {
+            // a scanner fault never reaches the client's stream
+          }
         }
         controller.enqueue(r.value);
       } catch (e) {
@@ -661,6 +672,9 @@ async function providerRequest(request, options, ctx) {
     ctx.bytes = errText.length;
     return new Response(errText, { status, headers: outHeaders });
   }
+  // Token usage is read off the bytes as they pass (usage-scan.mjs): no second copy of the stream,
+  // and it reaches `meter.record` only, never the log.
+  ctx.usageScan = createUsageScanner(provider, upstream.headers.get('content-type'));
   return streamBack(upstream, status, outHeaders, ctx);
 }
 
@@ -671,6 +685,7 @@ function streamBack(upstream, status, headers, ctx) {
   }
   ctx.streamed = true;
   const body = countingStream(upstream.body, {
+    onChunk: ctx.usageScan ? (chunk) => ctx.usageScan.push(chunk) : null,
     onDone: (n) => {
       ctx.bytes = n;
       ctx.finish();
@@ -773,6 +788,7 @@ export async function gate(request, options = {}) {
     requestBytes: 0,
     reason: undefined,
     streamed: false,
+    usageScan: null, // a provider response's usage scanner (usage-scan.mjs)
     finished: false,
     finish() {
       if (ctx.finished) return;
@@ -791,7 +807,10 @@ export async function gate(request, options = {}) {
         // a broken log sink must not break the request
       }
       try {
-        opts.meter?.record?.({ ...entry, session: opts.session, requestBytes: ctx.requestBytes });
+        const record = { ...entry, session: opts.session, requestBytes: ctx.requestBytes };
+        const usage = ctx.usageScan?.result();
+        if (usage) record.usage = usage; // exact tokens when the provider said; else the meter's byte proxy
+        opts.meter?.record?.(record);
       } catch {
         // same
       }
