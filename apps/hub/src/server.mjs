@@ -304,9 +304,9 @@ import { handleUploadSessions, UPLOADS_PREFIX } from './upload-sessions.mjs';
 import { countLinkedOidc } from './users.mjs';
 import { BACKUP_PREFIX, conversionGate, createV2Conversion } from './v2-convert.mjs';
 import { createWorkspaceAgent, slugFromDocName } from './workspace-agent.mjs';
-import { channelOfMatch, createAudienceLookup, openWriteProvenance } from './write-provenance.mjs';
 import { checkoutCanvasPathsIn } from './workspace-files.mjs';
 import { ensureWorkspaceId } from './workspace-identity.mjs';
+import { channelOfMatch, createAudienceLookup, openWriteProvenance } from './write-provenance.mjs';
 
 const HUB_VERSION = readOwnVersion();
 

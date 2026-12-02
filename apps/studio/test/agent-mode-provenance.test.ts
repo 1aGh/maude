@@ -1,7 +1,7 @@
 // Task 2.8 (S1 A-B2 chain C2, D-S11, A-S3) — what the cloud agent is told about WHO WROTE its files, the
 // instruction files it must not obey, the reads it reports, and the writes the cell holds for the person.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -12,6 +12,7 @@ import {
   hydrateCheckout,
   planWriteback,
 } from '../agent-mode/checkout.ts';
+import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
 import {
   describeWrite,
   isInstructionRel,
@@ -20,7 +21,6 @@ import {
   provenanceOf,
 } from '../agent-mode/provenance.ts';
 import { createReadTracker } from '../agent-mode/reads.ts';
-import { PLACEHOLDER_KEY } from '../agent-mode/env.ts';
 import { RELAY_HEADER } from '../agent-mode/relay-server.ts';
 import type { Frame } from '../agent-mode/session.ts';
 import { startAgentMode } from '../agent-mode.ts';
