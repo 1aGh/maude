@@ -325,9 +325,46 @@ export const AGENT_HOME_STARTUP = [
  *   `.git`      a repository config's `core.fsmonitor`, a hooks path or a filter driver runs a program the next time
  *               the vendor CLI (outside the bash sandbox) runs `git status` for its context, or Codex snapshots;
  *   `.env`, `.gemini`  Gemini's dotenv is read from the working folder before HOME's, with `.gemini/.env`;
- *   `.agents`   Codex's repository skills; `.codex`: its project config layer (a session folder it trusts).
+ *   `.agents`   Codex's repository skills; `.codex`: its project config layer (a session folder it trusts);
+ *   `.claude`   Claude's project scope. The ACP session reads the user layer only (`settingSources: ['user']`), so this
+ *               is inert there; nothing of the person's lives in it (the project's own is `.design/.claude`), so it goes.
  */
-export const AGENT_WORK_STARTUP = ['.git', '.env', '.gemini', '.agents', '.codex'] as const;
+export const AGENT_WORK_STARTUP = [
+  '.git',
+  '.env',
+  '.gemini',
+  '.agents',
+  '.codex',
+  '.claude',
+] as const;
+
+/**
+ * Instruction files a vendor CLI loads from the working folder AND every folder above it (S2 run 5 N3), written
+ * by an agent that was told to by a canvas it read: they would steer the NEXT turns as the person's own project
+ * instructions. Claude reads `CLAUDE.md` / `CLAUDE.local.md` on the way up from its working folder whatever
+ * `settingSources` says (acp/write-scope.ts), Codex `AGENTS.md` (and its override), Gemini `GEMINI.md` from its
+ * working folder up to the root, which it no longer stops short of now that the working folder has no `.git`
+ * (the removal above), and Claude's `.mcp.json` declares project MCP servers.
+ *
+ * REMOVED, not switched off: no CLI has a setting that turns off just these for the working folder and its
+ * parents and still loads the project's own, which are INSIDE the design root (`<work>/.design/`, placed by the
+ * checkout, never touched here) and must keep loading. The checkout puts nothing above the design root, so a file
+ * of this name in any folder the agent can write above it is the agent's own. Every ancestor the agent's uid can
+ * write is cleared (`agentInstructionFolders`); the rest of the way up to `/` is root-owned.
+ */
+export const AGENT_INSTRUCTION_FILES = [
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'GEMINI.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
+  '.mcp.json',
+] as const;
+
+/** The working folder and every folder above it that the agent's uid can write: the session folder, `.maude-agent`, HOME, HOME's parent. */
+export function agentInstructionFolders(layout: SessionLayout, home: string): string[] {
+  return [...new Set([layout.work, layout.root, dirname(layout.root), home, dirname(home)])];
+}
 
 /**
  * Process env that stops git reading ANY global or system config in the agent's tree, whatever a shell call
@@ -458,6 +495,7 @@ function removeAll(dir: string, rels: readonly string[]): void {
  */
 export function resetAgentWorkStartup(layout: SessionLayout, home: string): void {
   removeAll(layout.work, AGENT_WORK_STARTUP);
+  for (const dir of agentInstructionFolders(layout, home)) removeAll(dir, AGENT_INSTRUCTION_FILES);
   for (const dir of new Set([layout.root, dirname(layout.root), dirname(home)]))
     removeAll(dir, ['.env', '.gemini/.env']);
 }

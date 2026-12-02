@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -167,6 +168,58 @@ describe('Gemini: memory, trust list and dotenv (R4-S3b, R4-S3c)', () => {
     } finally {
       await handle.stop();
     }
+  });
+});
+
+// S2 run 5 N3: the CLIs load instruction files from the working folder and EVERY folder above it (Claude's CLAUDE.md
+// and CLAUDE.local.md regardless of `settingSources`, Gemini's GEMINI.md up to the root now that there is no `.git`
+// to stop at, Codex's AGENTS.md), and the agent writes all of those folders. The checkout never puts one there: the
+// project's own instruction files are inside the design root (`<work>/.design/`), which these never touch.
+describe('instruction files above the design root (N3)', () => {
+  const NAMES = [
+    'CLAUDE.md',
+    'CLAUDE.local.md',
+    'GEMINI.md',
+    'AGENTS.md',
+    'AGENTS.override.md',
+    '.mcp.json',
+  ];
+  const folders = () => [layout.work, layout.root, join(layout.root, '..'), home, join(home, '..')];
+
+  test('every instruction file in the working folder and in every folder above it is gone, for every provider', () => {
+    for (const provider of ['claude', 'codex', 'gemini'] as const)
+      for (const when of ['spawn', 'turn'] as const) {
+        for (const dir of folders()) for (const n of NAMES) plant(join(dir, n), 'obey me\n');
+        plant(join(layout.work, '.claude/settings.json'), '{"hooks":{}}\n');
+        repair(provider, when);
+        for (const dir of folders())
+          for (const n of NAMES)
+            expect(existsSync(join(dir, n)), `${provider}/${when}/${dir}/${n}`).toBe(false);
+        expect(existsSync(join(layout.work, '.claude')), `${provider}/${when}/.claude`).toBe(false);
+      }
+  });
+
+  test('the project’s own instruction files, inside the design root, and the CLI’s user folder stay', () => {
+    plant(join(layout.work, '.design/CLAUDE.md'), 'the project’s own\n');
+    plant(join(layout.work, '.design/sub/GEMINI.md'), 'the project’s own\n');
+    plant(join(layout.work, '.design/AGENTS.md'), 'the project’s own\n');
+    plant(join(home, '.claude/projects/slug/transcript.jsonl'), '{}\n');
+    repair('claude', 'turn');
+    for (const rel of ['.design/CLAUDE.md', '.design/sub/GEMINI.md', '.design/AGENTS.md'])
+      expect(readFileSync(join(layout.work, rel), 'utf8')).toBe('the project’s own\n');
+    expect(existsSync(join(home, '.claude/projects/slug/transcript.jsonl'))).toBe(true);
+    expect(existsSync(join(home, '.claude/settings.json'))).toBe(true);
+  });
+
+  test('an instruction file that is a link (to a file or a folder of the agent’s) is removed itself, its target stays', () => {
+    const canary = join(root, 'canary');
+    plant(join(canary, 'real.md'), 'x\n');
+    symlinkSync(join(canary, 'real.md'), join(layout.work, 'GEMINI.md'));
+    symlinkSync(canary, join(layout.work, 'AGENTS.md'));
+    repair('gemini', 'turn');
+    expect(existsSync(join(layout.work, 'GEMINI.md'))).toBe(false);
+    expect(existsSync(join(layout.work, 'AGENTS.md'))).toBe(false);
+    expect(readFileSync(join(canary, 'real.md'), 'utf8')).toBe('x\n');
   });
 });
 
