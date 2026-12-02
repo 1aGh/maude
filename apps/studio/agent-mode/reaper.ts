@@ -20,7 +20,8 @@
 // the cell's route list, the session lifetime) hold either way. Linux only: with no readable `/proc` it
 // does nothing, which is what a desktop or a test run wants.
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
+import { normalize } from 'node:path';
 
 export interface ProcInfo {
   pid: number;
@@ -32,6 +33,14 @@ export interface ProcInfo {
   name: string;
   /** The first words of `/proc/<pid>/cmdline` (argv); absent when unreadable. */
   cmd?: string[];
+  /**
+   * What `/proc/<pid>/exe` points at: the executable the kernel actually loaded. Unlike `cmd` and `Name:` (both
+   * set by the process: `exec -a`, `process.title`, a copied binary) this cannot be made to say something else
+   * (S2 run 4 R4-S2); absent when unreadable.
+   */
+  exe?: string;
+  /** The process started with a variable that makes a root-owned program load code of the agent's (`loaderEnv`). */
+  loader?: boolean;
 }
 
 /** One `/proc/<pid>/status` (a missing or torn file is `null`). */
@@ -60,9 +69,22 @@ export function readProcTable(procDir = '/proc'): ProcInfo[] {
       if (!info) continue;
       try {
         const argv = readFileSync(`${procDir}/${n}/cmdline`, 'utf8').split('\0').filter(Boolean);
-        if (argv.length) info.cmd = argv.slice(0, 6);
+        if (argv.length) info.cmd = argv.slice(0, 12);
       } catch {
         /* no cmdline: the process is judged by its status alone */
+      }
+      try {
+        info.exe = readlinkSync(`${procDir}/${n}/exe`);
+      } catch {
+        /* unreadable (a process of another uid, or gone): it is never taken for an image program */
+      }
+      try {
+        const names = readFileSync(`${procDir}/${n}/environ`, 'utf8')
+          .split('\0')
+          .map((kv) => kv.slice(0, Math.max(0, kv.indexOf('='))));
+        if (names.some((k) => LOADER_ENV.has(k))) info.loader = true;
+      } catch {
+        /* no environ: nothing to say against it */
       }
       out.push(info);
     } catch {
@@ -90,28 +112,85 @@ export function strayPids(
 }
 
 /**
- * What the vendor CLI keeps under itself for its own sandbox (Claude's network proxy bridge). Direct children
- * only: anything else under the CLI at a turn's end is something a tool call started.
+ * What the vendor CLI keeps under itself for its own sandbox (Claude's network proxy bridge). Judged by the
+ * executable the kernel loaded, never by `Name:` (the basename of whatever was exec'd: a copied `bash` named
+ * `socat` carries it), and only when it is the image's own root-owned socat; direct children only.
  */
-const CLI_HELPER_NAMES: ReadonlySet<string> = new Set(['socat']);
+const CLI_HELPER_EXES: ReadonlySet<string> = new Set(['/usr/bin/socat', '/usr/bin/socat1']);
 
 /** The folders of the image's own programs (root-owned, so the agent's uid cannot put a program there). */
 const IMAGE_PROGRAM_DIRS: readonly string[] = ['/opt/agent/', '/opt/maude/'];
-const JS_RUNTIMES: ReadonlySet<string> = new Set(['node', 'bun', 'maude-agent']);
+/** The image's JS runtime: the one node binary of the base image. The vendor launchers are `node` scripts. */
+const JS_RUNTIME_EXES: ReadonlySet<string> = new Set(['/usr/local/bin/node']);
+/**
+ * The compiled sidecar. It is a Bun when `BUN_BE_BUN` is set, which the agent can set (`BUN_BE_BUN=1 maude-agent
+ * x.ts`, and a script can then rewrite its own argv through `bun:ffi`), so it is never taken for part of the
+ * engine: the adapter is a `node` script in the image.
+ */
+const SIDECAR_EXE = '/opt/maude/bin/maude-agent';
+/**
+ * Variables that make a root-owned program load code the agent chose. The image's engine starts under `env -i`
+ * with none of them, so a process that has one is not the engine.
+ */
+export const LOADER_ENV: ReadonlySet<string> = new Set([
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'LD_AUDIT',
+  'NODE_OPTIONS',
+  'NODE_PATH',
+]);
+/**
+ * The only options a JS runtime may carry between itself and the script and still be the engine: Gemini
+ * re-launches itself as `node --max-old-space-size=N <script>`. Anything that loads or evaluates code
+ * (`-r`, `--require`, `--import`, `--loader`, `-e`, `--env-file`, ...) is not on it.
+ */
+const SAFE_RUNTIME_OPTION =
+  /^--(max-old-space-size|max-semi-space-size|stack-trace-limit)=\d+$|^--(no-warnings|no-deprecation|enable-source-maps|trace-warnings)$|^--disable-warning=[A-Za-z0-9_]+$/;
+
+/** A path the image owns: a root-owned file the agent's uid cannot write (not group- or world-writable). */
+export type OwnerCheck = (path: string) => boolean;
+export const rootOwned: OwnerCheck = (path) => {
+  try {
+    const st = statSync(path);
+    return st.isFile() && st.uid === 0 && (st.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+};
 
 /**
- * True for a process that is one of the image's own programs: its executable lives in the image's root-owned
- * folders, or it is a JS runtime running a script from them (the vendor launchers are `node` scripts, and a
- * native CLI is started through one: codex-acp > `node codex.js` > the native codex; Gemini re-launches itself
- * as `node --max-old-space-size=... gemini.js`). A tool call's shell and what it starts are never image programs.
+ * True for a process that is one of the image's own programs, decided from what the process cannot change about
+ * itself (S2 run 4 R4-S2). `exe` is `/proc/<pid>/exe`: the file the kernel loaded, whatever argv or `comm` say
+ * (`exec -a /opt/agent/x loop`, a binary copied to `/work/socat`). It must be root-owned and either under the
+ * image's folders (a native vendor CLI), or the image's node running a ROOT-OWNED script from them with nothing
+ * but plain options before it (the launchers: codex-acp > `node codex.js` > the native codex; Gemini re-launches
+ * itself as `node --max-old-space-size=... gemini.js`). The script path comes from argv, which a process can
+ * rewrite, but a rewritten argv is ONE string with spaces and no script argument, so it fails here; the path
+ * itself is then checked on disk, not by its prefix. A process started with a loader variable is not the engine.
+ * A tool call's shell and what it starts are never image programs.
  */
-export function isImageProgram(cmd: readonly string[] | undefined): boolean {
-  const argv0 = cmd?.[0];
-  if (!argv0) return false;
-  if (IMAGE_PROGRAM_DIRS.some((d) => argv0.startsWith(d))) return true;
-  if (!JS_RUNTIMES.has(argv0.split('/').pop() ?? '')) return false;
-  const script = cmd?.slice(1).find((a) => !a.startsWith('-'));
-  return !!script && IMAGE_PROGRAM_DIRS.some((d) => script.startsWith(d));
+export function isImageProgram(p: ProcInfo, owned: OwnerCheck = rootOwned): boolean {
+  const exe = p.exe;
+  if (!exe || p.loader || exe === SIDECAR_EXE || !exe.startsWith('/') || normalize(exe) !== exe)
+    return false;
+  if (JS_RUNTIME_EXES.has(exe)) {
+    if (!owned(exe)) return false;
+    const rest = (p.cmd ?? []).slice(1);
+    let i = 0;
+    while (i < rest.length && (rest[i] as string).startsWith('-')) {
+      if (!SAFE_RUNTIME_OPTION.test(rest[i] as string)) return false;
+      i++;
+    }
+    const script = rest[i];
+    return (
+      !!script &&
+      script.startsWith('/') &&
+      normalize(script) === script &&
+      IMAGE_PROGRAM_DIRS.some((d) => script.startsWith(d)) &&
+      owned(script)
+    );
+  }
+  return IMAGE_PROGRAM_DIRS.some((d) => exe.startsWith(d)) && owned(exe);
 }
 
 /**
@@ -122,26 +201,28 @@ export function isImageProgram(cmd: readonly string[] | undefined): boolean {
  * behind, a Codex unified-exec session, a pty child Gemini keeps). At a turn's end no tool call is in flight,
  * so everything below the CLI that is not part of the engine is a left-over.
  *
- * The engine is found by PID and by what it runs, never by the program's name (Codex and Gemini have no
- * process called `claude`): starting at the adapter, a child is the engine when it is one of the image's own
- * programs (`isImageProgram`), and so, recursively, is such a child of an engine process. That follows a
- * launcher chain of any depth (Codex: node launcher > native CLI; Gemini: itself > its re-launch) and stops at
- * the first thing a tool call started: its shell, which is not an image program, and everything below it.
- * A native-ACP agent (Gemini) IS the process Maude spawned: `native` makes the adapter the engine itself.
- * The result is ordered parents first, so a killed parent cannot fork once more before its children are
- * reached. Sparing a sandbox helper (socat) is by name, directly under an engine process only.
+ * The engine is found by PID and by what it runs, never by the program's name or argv (Codex and Gemini have
+ * no process called `claude`, and the agent writes both for its own processes): starting at the adapter, a child
+ * is the engine when it is one of the image's own programs (`isImageProgram`, from `/proc/<pid>/exe`), and so,
+ * recursively, is such a child of an engine process. That follows a launcher chain of any depth (Codex: node
+ * launcher > native CLI; Gemini: itself > its re-launch) and stops at the first thing a tool call started: its
+ * shell, which is not an image program, and everything below it. A native-ACP agent (Gemini) IS the process
+ * Maude spawned: `native` makes the adapter the engine itself. The result is ordered parents first, so a killed
+ * parent cannot fork once more before its children are reached. Sparing a sandbox helper is by executable (the
+ * image's socat), directly under an engine process only.
  *
  * Fails safe: with no adapter in the table, an adapter of another uid, or (adapter-JS) no engine process under
  * it, it kills nothing, because then the engine cannot be told from a task and the sweep must not guess.
  */
 export function cliTreeStrays(
   table: readonly ProcInfo[],
-  opts: { uid: number; adapter: number | null | undefined; native?: boolean }
+  opts: { uid: number; adapter: number | null | undefined; native?: boolean; owned?: OwnerCheck }
 ): number[] {
   if (opts.adapter == null) return [];
   const byPid = new Map(table.map((p) => [p.pid, p]));
   const adapter = byPid.get(opts.adapter);
   if (!adapter || adapter.uid !== opts.uid) return [];
+  const owned = opts.owned ?? rootOwned;
   const live = (p: ProcInfo) => p.uid === opts.uid && p.state !== 'Z';
   const kids = new Map<number, ProcInfo[]>();
   for (const p of table) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
@@ -149,7 +230,7 @@ export function cliTreeStrays(
   for (const queue = [adapter.pid]; queue.length; ) {
     const e = queue.shift() as number;
     for (const c of kids.get(e) ?? [])
-      if (live(c) && !engine.has(c.pid) && isImageProgram(c.cmd)) {
+      if (live(c) && !engine.has(c.pid) && isImageProgram(c, owned)) {
         engine.add(c.pid);
         queue.push(c.pid);
       }
@@ -157,6 +238,8 @@ export function cliTreeStrays(
   if (!opts.native && engine.size === 1) return [];
   // Everything below an engine process that is not itself engine, shallowest first.
   const out: { pid: number; depth: number }[] = [];
+  const isHelper = (c: ProcInfo) =>
+    !!c.exe && !c.loader && CLI_HELPER_EXES.has(c.exe) && owned(c.exe) && engine.has(c.ppid);
   const walk = (pid: number, depth: number, seen: Set<number>) => {
     for (const c of kids.get(pid) ?? []) {
       if (seen.has(c.pid)) continue;
@@ -165,8 +248,7 @@ export function cliTreeStrays(
         walk(c.pid, depth, seen);
         continue;
       }
-      if (live(c) && !(CLI_HELPER_NAMES.has(c.name) && engine.has(c.ppid)))
-        out.push({ pid: c.pid, depth });
+      if (live(c) && !isHelper(c)) out.push({ pid: c.pid, depth });
       walk(c.pid, depth + 1, seen);
     }
   };
@@ -182,6 +264,8 @@ export interface ReapOptions {
   native?: boolean;
   uid?: number;
   self?: number;
+  /** Test seam: what counts as owned by the image (default: a root-owned file the agent cannot write). */
+  owned?: OwnerCheck;
   kill?: (pid: number) => void;
   sleep?: (ms: number) => Promise<void>;
   /** Passes before giving up (a killed parent's children are orphans only on the next one). Default 20. */
@@ -213,7 +297,12 @@ export async function reapOrphans(opts: ReapOptions = {}): Promise<number[]> {
     const table = readProcTable(opts.procDir);
     const stray = [
       ...strayPids(table, { uid, self }),
-      ...cliTreeStrays(table, { uid, adapter: opts.adapterPid, native: opts.native }),
+      ...cliTreeStrays(table, {
+        uid,
+        adapter: opts.adapterPid,
+        native: opts.native,
+        owned: opts.owned,
+      }),
     ].filter((p, i, all) => !killed.includes(p) && all.indexOf(p) === i);
     if (!stray.length) break;
     for (const pid of stray) {

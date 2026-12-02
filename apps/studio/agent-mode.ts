@@ -37,18 +37,22 @@ import {
   sanitizedProcessEnv,
 } from './agent-mode/env.ts';
 import {
-  AGENT_GIT_ENV,
   agentCodexHome,
+  agentGitEnv,
   claudeUserEnv,
   ensureLayout,
   GateConfigMissingError,
   GEMINI_SYSTEM_SETTINGS,
-  installMaudeShim,
   PROVIDER_INTERNAL_HOST,
   ProviderNotWiredError,
   pointProviderAtGate,
+  rebuildMaudeShim,
   resetAgentHomeStartup,
+  resetAgentWorkStartup,
   resetClaudeUserConfig,
+  resetCodexHomeStartup,
+  resetGeminiStartup,
+  type SessionLayout,
   sessionLayout,
   WIRED_PROVIDERS,
 } from './agent-mode/provider.ts';
@@ -105,22 +109,41 @@ export interface AgentHandle {
   stop(): Promise<void>;
 }
 
+/** What the repair needs besides HOME: the session's folders, the real `maude` of the shim, Codex's home. */
+export interface AgentRepairScope {
+  layout: SessionLayout;
+  /** The real `maude` the shim hands other commands to; null writes no shim. */
+  realMaude: string | null;
+  /** Codex's `CODEX_HOME` (`agentCodexHome`); Codex only. */
+  codexHome?: string | null;
+}
+
 /**
- * What puts the agent's HOME back to what Maude wrote, for EVERY provider (S2 run 3 R3-S2): the shell start-up
- * files and global tool config a shell call could plant (`resetAgentHomeStartup`), and, for Claude, its user
- * layer on top (S2 run 2 R-S2: `resetClaudeUserConfig`, which keeps the CLI's live state file between turns).
+ * What puts everything the agent can write and a vendor CLI loads at start back to what Maude wrote, for EVERY
+ * provider (S2 run 3 R3-S2, run 4 R4-S3): the shell start-up files and global tool config a shell call could
+ * plant (`resetAgentHomeStartup`), the working folder's `.git` / `.env` / `.gemini` / `.agents` / `.codex`
+ * (`resetAgentWorkStartup`), the folder the agent's PATH starts with (`rebuildMaudeShim`), and per provider:
+ * Claude's user layer on top (S2 run 2 R-S2: `resetClaudeUserConfig`, which keeps the CLI's live state file
+ * between turns), Codex's home (skills, prompts, roles, `config.toml`) and Gemini's memory and trust list.
  * Run before every adapter spawn and around every turn (`session.ts`).
  */
 export function agentHomeRepair(
   provider: AgentProvider,
-  home: string
+  home: string,
+  scope?: AgentRepairScope
 ): (when: 'spawn' | 'turn') => void {
   return (when) => {
     resetAgentHomeStartup(home);
+    if (scope) {
+      resetAgentWorkStartup(scope.layout, home);
+      rebuildMaudeShim(scope.layout, scope.realMaude);
+    }
     if (provider === 'claude')
       resetClaudeUserConfig(home, claudeUserEnv(PROVIDER_INTERNAL_HOST.claude), {
         live: when === 'turn',
       });
+    if (provider === 'codex' && scope?.codexHome) resetCodexHomeStartup(scope.codexHome);
+    if (provider === 'gemini') resetGeminiStartup(home);
   };
 }
 
@@ -152,15 +175,19 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
   const home = homeFor(kept, config.session);
   kept.HOME = home;
   kept.XDG_CONFIG_HOME = join(home, '.config');
-  // No global or system git config for the agent or anything it starts (S2 run 3 R3-S2).
-  Object.assign(kept, AGENT_GIT_ENV);
-
   const layout = sessionLayout(home, config.session);
+  // No global or system git config for the agent or anything it starts (S2 run 3 R3-S2), the settings of a
+  // repository's own config that name a program pinned off, and no search for a repository above the session
+  // folder (S2 run 4 R4-S3).
+  Object.assign(kept, agentGitEnv(layout.root));
+  // Gemini's system settings, the layer that outranks everything the agent can write, pinned in the process env
+  // too: a dotenv never replaces a variable that is already set (S2 run 4 R4-S3c, measured on the pinned 0.66).
+  if (config.provider === 'gemini')
+    kept.GEMINI_CLI_SYSTEM_SETTINGS_PATH = opts.geminiSystemSettings ?? GEMINI_SYSTEM_SETTINGS;
+
   ensureLayout(layout);
-  const shimDir = installMaudeShim(
-    layout,
-    opts.realMaude !== undefined ? opts.realMaude : Bun.which('maude')
-  );
+  const realMaude = opts.realMaude !== undefined ? opts.realMaude : (Bun.which('maude') ?? null);
+  const shimDir = rebuildMaudeShim(layout, realMaude);
   if (shimDir) kept.PATH = `${shimDir}:${kept.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`;
 
   if (opts.applyToProcess !== false) {
@@ -235,7 +262,11 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     reportAckMs: opts.reportAckMs,
     // S2 run 2 R-S2 / run 3 R3-S2: the agent's HOME is put back before every adapter spawn and around every
     // turn, not once at boot (the agent can write it, and the CLI applies a change live). Every provider.
-    repairConfig: agentHomeRepair(config.provider, home),
+    repairConfig: agentHomeRepair(config.provider, home, {
+      layout,
+      realMaude,
+      codexHome: config.provider === 'codex' ? agentCodexHome(layout, opts.agentStateRoot) : null,
+    }),
   });
   const relay = startRelayChannel({
     port: opts.port ?? config.port,
