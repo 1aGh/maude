@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -13,7 +14,9 @@ import { hubAccessRefusal } from '../src/access-gate.mjs';
 import { createAgentControl, createRoleLookup } from '../src/agent-control.mjs';
 import { openAgentRevocations } from '../src/agent-revocations.mjs';
 import { addToken, tokensDbPath } from '../src/tokens.mjs';
-import { createAudienceLookup } from '../src/write-provenance.mjs';
+import { agentWriteHold, createAudienceLookup } from '../src/write-provenance.mjs';
+
+const require = createRequire(import.meta.url);
 
 const secret = 'hub-secret-for-link-guests';
 const project = 'proj-guests';
@@ -140,4 +143,77 @@ test('no lookup wired (a desktop-side hub, agents off) changes nothing', () => {
   });
   addToken(dataDir, { label: 'm', owner: person, role: 'member', expiresAt: Date.now() + 60_000 });
   assert.equal(control.handle({ op: 'mint', sid, subject: person }).status, 200);
+});
+
+// D5-3 (S2 run 5): a stored claim the lookup cannot read used to be skipped, i.e. "no audience". Now it
+// decides the gate, so an unreadable row must count as one (fail closed), the same way an unreadable store does.
+const INSERT_ROW =
+  'INSERT INTO tokens (label, hash, scope, dev, created_at, last_used_at, expires_at, owner, read_only, role, access) VALUES (?, ?, NULL, 0, ?, NULL, ?, ?, 0, NULL, ?)';
+let planted = 0;
+function plantRow(r, accessText, expiresAt = Date.now() + 3_600_000) {
+  const Database = require('better-sqlite3');
+  const db = new Database(tokensDbPath(r.dataDir));
+  try {
+    planted += 1;
+    db.prepare(INSERT_ROW).run(
+      `bad-${planted}`,
+      String(planted).padStart(64, 'h'),
+      Date.now(),
+      expiresAt,
+      guest,
+      accessText
+    );
+  } finally {
+    db.close();
+  }
+}
+
+for (const [name, text] of [
+  ['unparseable JSON', '{not json'],
+  ['a JSON null', 'null'],
+  ['an array', '[]'],
+  ['grants that is not a list', '{"v":1,"role":null,"grants":"ui/Poster.tsx"}'],
+  ['a grant with no canvas path', '{"v":1,"role":null,"grants":[{"r":"viewer"}]}'],
+]) {
+  test(`fail closed: a stored claim that is ${name} counts as an audience`, () => {
+    const r = rig();
+    r.signIn('m', 'member');
+    assert.equal(r.control.handle({ op: 'mint', sid, subject: person }).status, 200);
+    plantRow(r, text);
+    const second = r.control.handle({ op: 'mint', sid: 'ses-hhhhhhhh', subject: person });
+    assert.deepEqual(second, { status: 403, body: { ok: false, reason: 'link-guests' } });
+  });
+}
+
+test('an expired unreadable row is no audience, and a project-role claim is not one either', () => {
+  const r = rig();
+  r.signIn('m', 'member');
+  plantRow(r, '{not json', Date.now() - 1);
+  addToken(r.dataDir, {
+    label: 'role-claim',
+    owner: 'rita@example.com',
+    expiresAt: Date.now() + 60_000,
+    access: { v: 1, role: 'viewer' },
+  });
+  assert.equal(r.control.handle({ op: 'mint', sid, subject: person }).status, 200);
+});
+
+test('the copy hold holds (does not crash) on an unreadable claim row', () => {
+  const r = rig();
+  r.signIn('m', 'member');
+  plantRow(r, '{not json');
+  const audiences = createAudienceLookup({ dataDir: r.dataDir, tokensDbPath });
+  closers.push(() => audiences.close());
+  assert.equal(audiences.canvasOnlyAudiences().ok, false);
+  const refusal = agentWriteHold({
+    destinations: ['x.tsx'],
+    allCanvases: [],
+    agent: { sid, sub: person },
+    nonce: '',
+    provenance: { sessionReadsOf: () => ({ rels: [], wide: false, known: true }) },
+    audiences,
+    gate: r.control.gate,
+    verifyConfirmNonce: () => ({ ok: false }),
+  });
+  assert.equal(refusal.code, 'confirm-required');
 });
