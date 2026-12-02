@@ -297,6 +297,9 @@ export const AGENT_HOME_STARTUP = [
   '.curlrc',
   '.wgetrc',
   '.netrc',
+  // dotenv files the Gemini CLI loads at start (`~/.gemini/.env`, then `~/.env`): an endpoint or key override
+  '.gemini/.env',
+  '.env',
 ] as const;
 
 /**
