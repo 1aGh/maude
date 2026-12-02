@@ -10,6 +10,7 @@ import type { AcpBridge } from '../acp/bridge.ts';
 import { createCellClient } from '../agent-mode/cell-client.ts';
 import {
   cliTreeStrays,
+  engineGone,
   isImageProgram,
   type ProcInfo,
   parseStatus,
@@ -368,6 +369,126 @@ describe('cliTreeStrays: what is left under the vendor CLI at a turn end (S2 run
       expect(cliTreeStrays(table, { ...o, engine: { adapter: 77, pids: new Map() } })).toEqual([]);
       const bare = recordEngine(engineTree().slice(0, 3), o);
       expect(cliTreeStrays(table, { ...o, engine: bare })).toEqual([]);
+    });
+
+    // S2 run 6 D6-1 / R6-N1: the agent kills the vendor CLI; the adapter starts another (a new pid, so it is not in the
+    // record). The sweep then could not tell engine from task and killed nothing, for the rest of the session.
+    test('a record whose CLI is gone is stale: everything below the adapter goes, and the session is told (D6-1)', async () => {
+      const gone = engineTree().filter((p) => ![12, 13, 15].includes(p.pid));
+      const table = [
+        ...gone,
+        bash(20, 11),
+        proc(21, 20, { name: 'sleep' }),
+        proc(22, 11, { name: 'codex', start: '300' }), // what the adapter started in place of the CLI
+      ];
+      expect(sweep(table)).toEqual([20, 21, 22]);
+      expect(
+        engineGone(table, {
+          uid: UID,
+          adapter: 11,
+          engine: record(engineTree()),
+          owned: imageOwned,
+        })
+      ).toBe(true);
+      expect(
+        engineGone(engineTree(), {
+          uid: UID,
+          adapter: 11,
+          engine: record(engineTree()),
+          owned: imageOwned,
+        })
+      ).toBe(false);
+      // a record that never held a CLI, or none at all, says nothing
+      const bare = recordEngine(engineTree().slice(0, 3), {
+        uid: UID,
+        adapter: 11,
+        owned: imageOwned,
+      });
+      expect(engineGone(table, { uid: UID, adapter: 11, engine: bare, owned: imageOwned })).toBe(
+        false
+      );
+      expect(engineGone(table, { uid: UID, adapter: 11, engine: null, owned: imageOwned })).toBe(
+        false
+      );
+      // a native agent IS its CLI: nothing below it to lose
+      expect(
+        engineGone(table, {
+          uid: UID,
+          adapter: 11,
+          native: true,
+          engine: record(engineTree()),
+          owned: imageOwned,
+        })
+      ).toBe(false);
+    });
+
+    test('reapOrphans kills what is below the adapter of a stale record and says the engine is gone (D6-1)', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'reaper-gone-'));
+      try {
+        const put = (p: ProcInfo) => {
+          mkdirSync(join(dir, String(p.pid)), { recursive: true });
+          writeFileSync(
+            join(dir, String(p.pid), 'status'),
+            `Name:\t${p.name}\nState:\tS\nPid:\t${p.pid}\nPPid:\t${p.ppid}\nUid:\t${p.uid}\t${p.uid}\t${p.uid}\t${p.uid}\n`
+          );
+          if (p.cmd) writeFileSync(join(dir, String(p.pid), 'cmdline'), `${p.cmd.join('\0')}\0`);
+          if (p.exe) symlinkSync(p.exe, join(dir, String(p.pid), 'exe'));
+          const f = Array.from({ length: 17 }, () => '0').join(' ');
+          writeFileSync(
+            join(dir, String(p.pid), 'stat'),
+            `${p.pid} (${p.name}) S ${p.ppid} ${f} ${p.start ?? '5'} 0\n`
+          );
+        };
+        for (const p of engineTree().slice(1)) put(p);
+        const engine = recordEngine(readProcTable(dir), {
+          uid: UID,
+          adapter: 11,
+          owned: imageOwned,
+        });
+        for (const pid of [12, 13, 15]) rmSync(join(dir, String(pid)), { recursive: true });
+        put(bash(20, 11));
+        put(proc(22, 11, { name: 'codex', start: '300' }));
+        const killed: number[] = [];
+        let told = 0;
+        await reapOrphans({
+          procDir: dir,
+          owned: imageOwned,
+          uid: UID,
+          self: 10,
+          adapterPid: 11,
+          engine,
+          sleep: async () => {},
+          onEngineGone: () => void told++,
+          kill: (pid) => {
+            killed.push(pid);
+            rmSync(join(dir, String(pid)), { recursive: true });
+          },
+        });
+        expect(killed.sort((a, b) => a - b)).toEqual([20, 22]);
+        expect(told).toBeGreaterThan(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    // S2 run 6 D6-3: `undefined === undefined` made an identity without a start time match any process without one.
+    test('a recorded identity without a start time matches nothing, and a record that cannot be identified is not taken (D6-3)', () => {
+      const noStart = engineTree().map((p) => (p.pid === 13 ? { ...p, start: undefined } : p));
+      expect(recordEngine(noStart, { uid: UID, adapter: 11, owned: imageOwned })).toBeNull();
+      const hand = {
+        adapter: 11,
+        pids: new Map([
+          [12, { exe: NODE, start: '101' }],
+          [13, { exe: IMAGE_EXE }],
+        ]),
+      };
+      const sweepHand = cliTreeStrays(noStart, {
+        uid: UID,
+        adapter: 11,
+        engine: hand,
+        owned: imageOwned,
+      });
+      expect(sweepHand).toContain(13);
     });
 
     test('a native-ACP agent (Gemini): the recorded re-launch is engine, a pty child that execs into it is not', () => {
@@ -1028,6 +1149,40 @@ describe('the session sweeps at the end of a turn and on cancel', () => {
     await settle();
     expect(swept.length).toBeGreaterThan(0);
     for (const o of swept) expect(o).toMatchObject({ adapterPid: 4242, engine: rec });
+  });
+
+  // S2 run 6 D6-6: once the model's turn is under way a tool call can exist, and a record taken then could hold a
+  // process the agent started. The handshake is before the first update of a turn.
+  test('the engine is not recorded while a turn is under way, and is again between turns (D6-6)', async () => {
+    const asked: number[] = [];
+    const told: unknown[] = [];
+    const state: {
+      bridgeOpts?: { onEngineReady?: () => void; onUpdate?: (u: unknown, seq: number) => void };
+      adapterPid?: number | null;
+    } = { adapterPid: 7 };
+    const s = make(
+      async () => {},
+      async () => {
+        state.bridgeOpts?.onEngineReady?.(); // the handshake of a session made for this prompt: before any update
+        state.bridgeOpts?.onUpdate?.({ sessionUpdate: 'agent_message_chunk' }, 1);
+        state.bridgeOpts?.onEngineReady?.(); // a late call, with the turn under way
+        return { stopReason: 'end_turn', refusal: null };
+      },
+      {
+        recordEngine: (adapter) => {
+          asked.push(adapter ?? -1);
+          return null;
+        },
+        onEngineRecorded: (r) => void told.push(r),
+      },
+      state
+    );
+    await s.checkoutDone;
+    s.attach(() => {});
+    await s.onFrame({ t: 'prompt', text: 'hi' });
+    await settle();
+    expect(asked.length).toBe(1);
+    expect(told.length).toBe(1);
   });
 
   test('a record that cannot be taken never stops the session', async () => {

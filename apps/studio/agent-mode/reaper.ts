@@ -281,9 +281,68 @@ export function recordEngine(
   const adapter = table.find((p) => p.pid === opts.adapter);
   if (!adapter || adapter.uid !== opts.uid || adapter.state === 'Z') return null;
   const pids = new Map<number, EngineIdentity>();
-  for (const p of discoverEngine(table, adapter, opts.uid, opts.owned ?? rootOwned))
+  for (const p of discoverEngine(table, adapter, opts.uid, opts.owned ?? rootOwned)) {
+    // A process whose start time cannot be read cannot be told from a pid the kernel hands on (S2 run 6 D6-3): no
+    // record at all, which kills nothing below the CLI, rather than one that matches by luck.
+    if (p.pid !== adapter.pid && !p.start) return null;
     pids.set(p.pid, { exe: p.exe ?? '', ...(p.start ? { start: p.start } : {}) });
+  }
   return { adapter: adapter.pid, pids };
+}
+
+/** The recorded processes that are still the engine: same pid, same start time (a recorded one must HAVE one), same executable, still an image program. */
+function liveRecordedEngine(
+  byPid: ReadonlyMap<number, ProcInfo>,
+  record: EngineRecord,
+  adapter: ProcInfo,
+  uid: number,
+  owned: OwnerCheck
+): Set<number> {
+  const live = (p: ProcInfo) => p.uid === uid && p.state !== 'Z';
+  const engine = new Set<number>([adapter.pid]);
+  for (const [pid, id] of record.pids) {
+    const p = byPid.get(pid);
+    if (
+      p &&
+      pid !== adapter.pid &&
+      live(p) &&
+      p.exe === id.exe &&
+      id.start !== undefined &&
+      p.start === id.start &&
+      isImageProgram(p, owned)
+    )
+      engine.add(pid);
+  }
+  return engine;
+}
+
+/**
+ * True when the record held a vendor CLI below the adapter (identified by start time) and none of it is alive: the
+ * CLI died or was killed, and whatever runs below the adapter now cannot be told from the engine (S2 run 6 D6-1 /
+ * R6-N1). The sweep used to give up there and kill nothing for the rest of the session; now everything below the adapter
+ * is a stray and the session replaces the adapter. A native agent IS its CLI (nothing below it to lose); no record,
+ * another adapter's record or one that never held a CLI says nothing.
+ */
+export function engineGone(
+  table: readonly ProcInfo[],
+  opts: {
+    uid: number;
+    adapter: number | null | undefined;
+    native?: boolean;
+    owned?: OwnerCheck;
+    engine?: EngineRecord | null;
+  }
+): boolean {
+  if (opts.adapter == null || opts.native || !opts.engine) return false;
+  const byPid = new Map(table.map((p) => [p.pid, p]));
+  const adapter = byPid.get(opts.adapter);
+  if (!adapter || adapter.uid !== opts.uid || adapter.state === 'Z') return false;
+  if (opts.engine.adapter !== adapter.pid) return false;
+  const below = [...opts.engine.pids].filter(([pid]) => pid !== adapter.pid);
+  if (!below.length || below.some(([, id]) => id.start === undefined)) return false;
+  return (
+    liveRecordedEngine(byPid, opts.engine, adapter, opts.uid, opts.owned ?? rootOwned).size === 1
+  );
 }
 
 /**
@@ -331,21 +390,11 @@ export function cliTreeStrays(
     engine = new Set(discoverEngine(table, adapter, opts.uid, owned).map((p) => p.pid));
   } else {
     if (!opts.engine || opts.engine.adapter !== adapter.pid) return [];
-    engine = new Set<number>([adapter.pid]);
-    for (const [pid, id] of opts.engine.pids) {
-      const p = byPid.get(pid);
-      if (
-        p &&
-        pid !== adapter.pid &&
-        live(p) &&
-        p.exe === id.exe &&
-        p.start === id.start &&
-        isImageProgram(p, owned)
-      )
-        engine.add(pid);
-    }
+    engine = liveRecordedEngine(byPid, opts.engine, adapter, opts.uid, owned);
   }
-  if (!opts.native && engine.size === 1) return [];
+  // The engine the record names is gone (S2 run 6 D6-1): nothing below the adapter can be told from it, so all of it goes.
+  const wipe = opts.engine !== undefined && engineGone(table, opts);
+  if (!opts.native && engine.size === 1 && !wipe) return [];
   // Everything below an engine process that is not itself engine, shallowest first.
   const out: { pid: number; depth: number }[] = [];
   const isHelper = (c: ProcInfo) =>
@@ -377,6 +426,8 @@ export interface ReapOptions {
    * caller with no handshake (tests, a desktop run); the cloud session always passes it, null when none was taken.
    */
   engine?: EngineRecord | null;
+  /** Told once per sweep that the recorded engine is gone (`engineGone`): the adapter must be replaced. */
+  onEngineGone?: () => void;
   uid?: number;
   self?: number;
   /** Test seam: what counts as owned by the image (default: a root-owned file the agent cannot write). */
@@ -405,11 +456,29 @@ export async function reapOrphans(opts: ReapOptions = {}): Promise<number[]> {
   const started = now();
   const maxMs = opts.maxMs ?? 2000;
   const killed: number[] = [];
+  let told = false;
   // Until a pass finds nothing: a process that forks again as fast as it is killed outruns a fixed number of
   // passes (S2 run 3 R3-S1), so the loop's end is "nothing left", with a pass and a time cap as the backstop.
   for (let pass = 0; pass < (opts.passes ?? 20); pass++) {
     if (pass > 0 && now() - started >= maxMs) break;
     const table = readProcTable(opts.procDir);
+    if (
+      !told &&
+      engineGone(table, {
+        uid,
+        adapter: opts.adapterPid,
+        native: opts.native,
+        owned: opts.owned,
+        engine: opts.engine,
+      })
+    ) {
+      told = true;
+      try {
+        opts.onEngineGone?.();
+      } catch {
+        /* the sweep goes on */
+      }
+    }
     const stray = [
       ...strayPids(table, { uid, self }),
       ...cliTreeStrays(table, {

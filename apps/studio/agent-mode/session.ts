@@ -69,6 +69,8 @@ export interface AgentSessionDeps {
   /** Test seams of the default sweep: the sweep itself, and the recording of the engine (reaper.ts). */
   reapOrphans?: typeof reapOrphans;
   recordEngine?: (adapter: number | null, native: boolean) => EngineRecord | null;
+  /** Told what each recording took (null: nothing): the sidecar logs its size, and the image gate reads it (S2 run 6 D6-1). */
+  onEngineRecorded?: (record: EngineRecord | null) => void;
   /**
    * Puts the vendor CLI's user-level config folder back to what Maude wrote (provider.ts
    * `resetClaudeUserConfig`; Claude only). Runs before every adapter spawn, before every turn and at every
@@ -119,6 +121,11 @@ export function createAgentSession(deps: AgentSessionDeps) {
         // a native-ACP agent (Gemini) is its own CLI: its tool calls are children of the pid we spawned
         native,
         engine,
+        // The CLI the record named is gone (R6-N1): the sweep ended everything below the adapter, and a new adapter
+        // takes the next prompt, which records its own engine.
+        onEngineGone: () => {
+          restartPending = true;
+        },
       }));
   /** A repair said the running adapter must be replaced: done before the next prompt, never under a turn. */
   let restartPending = false;
@@ -136,6 +143,8 @@ export function createAgentSession(deps: AgentSessionDeps) {
   let detachedSince = now();
   let bridge: AcpBridge | null = null;
   let turnActive = false;
+  /** The model's reply has started (its first update): from here a tool call can exist, so no engine is recorded. */
+  let turnUpdating = false;
   /** A `sync` writeback is running: a prompt meanwhile is refused as busy (S2 run-2 R-B2). */
   let syncing = false;
   /** The `reads-reported` frame this sidecar is waiting for the relay to acknowledge, if any. */
@@ -241,10 +250,18 @@ export function createAgentSession(deps: AgentSessionDeps) {
         repair('spawn');
       },
       onEngineReady: () => {
+        // Never while the model's turn is under way: a tool call can exist by then, and a record taken then could hold
+        // a process the agent started (S2 run 6 D6-6). The handshake is before the first update of a turn.
+        if (turnUpdating) return;
         try {
           engine = record(b.adapterPid, native);
         } catch {
           engine = null; // nothing recorded: the sweep then kills nothing below the CLI
+        }
+        try {
+          deps.onEngineRecorded?.(engine);
+        } catch {
+          /* a log line */
         }
       },
       // No folder grants in a cloud session: the agent reads the checkout and the bundled plugin only.
@@ -253,6 +270,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
       ownPorts: () => [],
       detachedFor: () => (sink ? 0 : now() - detachedSince),
       onUpdate: (update, seq) => {
+        turnUpdating = true;
         reads.feed(update);
         emit({ t: 'update', update, seq });
       },
@@ -351,6 +369,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
     const text = typeof frame.text === 'string' ? frame.text : '';
     if (!text) return;
     turnActive = true;
+    turnUpdating = false;
     try {
       await checkout;
       if (status.state === 'failed')
@@ -399,6 +418,7 @@ export function createAgentSession(deps: AgentSessionDeps) {
       emit({ t: 'turn-end', stopReason: 'error' });
     } finally {
       turnActive = false;
+      turnUpdating = false;
       await reapQuietly();
     }
   }

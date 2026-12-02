@@ -271,6 +271,12 @@ export async function startAgentMode(opts: StartAgentOptions = {}): Promise<Agen
     plugins,
     makeBridge: opts.makeBridge,
     reportAckMs: opts.reportAckMs,
+    // The size of each engine recording, for the image gate: after a session is created the record must hold at least
+    // one engine process below the adapter (S2 run 6 D6-1). Counts only, no names.
+    onEngineRecorded: (r) =>
+      console.log(
+        `[agent] engine recorded: ${r ? `${r.pids.size - 1} below the adapter` : 'none'}`
+      ),
     // S2 run 2 R-S2 / run 3 R3-S2: the agent's HOME is put back before every adapter spawn and around every
     // turn, not once at boot (the agent can write it, and the CLI applies a change live). Every provider.
     repairConfig: agentHomeRepair(config.provider, home, {
