@@ -591,6 +591,128 @@ describe('the read tracker', () => {
     t.feed({ sessionUpdate: 'tool_call', toolCallId: 'f', kind: 'fetch', rawInput: { url: 'x' } });
     expect(t.take()).toMatchObject({ rels: [], wide: false });
   });
+
+  // ---- S2 run-3 R3-B1 (route 2): a rename carries the source's bytes to the destination with no read.
+
+  const patch = (...lines: string[]) => `*** Begin Patch\n${lines.join('\n')}\n*** End Patch\n`;
+  const edit = (id: string, extra: Record<string, unknown>) => ({
+    sessionUpdate: 'tool_call',
+    toolCallId: id,
+    kind: 'edit',
+    ...extra,
+  });
+
+  test('R3-B1: an apply_patch that moves a file counts the SOURCE as read (kind edit is not "no read")', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(
+      edit('p1', {
+        rawInput: {
+          input: patch(
+            `*** Update File: ${join(design(), 'ui/a.tsx')}`,
+            `*** Move to: ${join(design(), 'ui/shared.tsx')}`,
+            '@@',
+            '-a',
+            '+a'
+          ),
+        },
+      })
+    );
+    expect(t.take()).toMatchObject({ rels: ['ui/a.tsx'], wide: false });
+  });
+
+  test('R3-B1: the same, spelled with the patch as a bare string and a relative path', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(
+      edit('p2', {
+        rawInput: patch('*** Update File: .design/ui/b.tsx', '*** Move to: .design/ui/z.tsx'),
+      })
+    );
+    expect(t.take()).toMatchObject({ rels: ['ui/b.tsx'], wide: false });
+  });
+
+  test('R3-B1: a move whose source cannot be named (gone, outside, or not preceded by an Update) is WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(
+      edit('p3', {
+        rawInput: patch('*** Update File: .design/ui/gone.tsx', '*** Move to: .design/ui/x.tsx'),
+      })
+    );
+    expect(t.take().wide).toBe(true);
+    t.feed(edit('p4', { rawInput: patch('*** Move to: .design/ui/x.tsx') }));
+    expect(t.take().wide).toBe(true);
+    t.feed(
+      edit('p5', {
+        rawInput: patch('*** Update File: /etc/passwd', '*** Move to: .design/ui/x.tsx'),
+      })
+    );
+    expect(t.take().wide).toBe(true);
+  });
+
+  test('R3-B1: a patch it cannot parse is WIDE; a plain add / update / delete patch opens nothing', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(edit('q1', { rawInput: patch('*** Rename File: a -> b') }));
+    expect(t.take().wide).toBe(true);
+    t.feed(
+      edit('q2', {
+        rawInput: patch(
+          '*** Add File: .design/ui/new.tsx',
+          '+x',
+          '*** Update File: .design/ui/a.tsx',
+          '@@',
+          '-a',
+          '+aa',
+          '*** Delete File: .design/ui/b.tsx'
+        ),
+      })
+    );
+    expect(t.take()).toMatchObject({ rels: [], wide: false });
+  });
+
+  test('R3-B1: a structured rename (move_path, a destination key) and the move kind are WIDE', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(
+      edit('r1', {
+        rawInput: {
+          changes: { '.design/ui/a.tsx': { update: { move_path: '.design/ui/q.tsx' } } },
+        },
+      })
+    );
+    expect(t.take().wide).toBe(true);
+    t.feed(
+      edit('r2', { rawInput: { changes: { '.design/ui/a.tsx': { update: { move_path: null } } } } })
+    );
+    expect(t.take().wide, 'a null move_path is no move').toBe(false);
+    t.feed(
+      edit('r3', { content: [{ type: 'diff', path: 'x', newPath: 'y' }], rawInput: { path: 'x' } })
+    );
+    expect(t.take().wide).toBe(true);
+    t.feed({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'r4',
+      kind: 'move',
+      rawInput: { from: '.design/ui/a.tsx', to: '.design/ui/q.tsx' },
+    });
+    expect(t.take().wide).toBe(true);
+  });
+
+  test('R3-B1: a patch that streams in after the announcement is judged when it arrives', () => {
+    seed();
+    const t = createReadTracker({ work, design: design() });
+    t.feed(edit('s1', { rawInput: {} }));
+    t.feed({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 's1',
+      rawInput: {
+        input: patch('*** Update File: .design/ui/a.tsx', '*** Move to: .design/ui/y.tsx'),
+      },
+    });
+    expect(t.take()).toMatchObject({ rels: ['ui/a.tsx'], wide: false });
+  });
 });
 
 // ------------------------------------------------------------ the whole session, over a real socket

@@ -21,7 +21,12 @@
 //     harmless filter, carrying a string, array or object (`paths`, `include`, `dir_path`, `cwd` …), makes
 //     the call wide — it may be a base or a list the resolver cannot see;
 //   - a call that never streams any arguments is wide when the turn ends (an adapter that announces a tool
-//     and never says what it did).
+//     and never says what it did);
+//   - a RENAME carries its source's bytes to the destination with no read (R3-B1): an edit call is searched
+//     for `*** Move to:` (the source is recorded as read) and for a `move_path`-style key (wide), an ACP
+//     `move` kind is unknown (wide), and a patch with a directive this does not know is wide. The hub's hold
+//     reads moves from the proposal itself (write-provenance.mjs `proposalFootprint`); this is the half
+//     for the sidecar's own writeback. The Codex ACP rename shape is covered by guess, not by a recording.
 // A shell command is resolved to files only when it is one plain command word out of a short list of file
 // readers whose arguments are bare paths (`cat .design/ui/a.tsx`); every other shape — an argv array, a
 // quote, a variable, a pipe, a redirect, a glob, `cd`, a script, a word not on the list — is wide.
@@ -41,7 +46,9 @@ const KIND_AS_TOOL: Readonly<Record<string, string>> = Object.freeze({
   execute: 'Bash',
   edit: 'Edit',
   delete: 'Edit',
-  move: 'Edit',
+  // A rename carries the source's bytes to the destination with no read (S2 run-3 R3-B1): not an edit,
+  // and a name no list below knows, so it is unknown, and unknown is wide.
+  move: 'Move',
   think: 'TodoWrite',
   fetch: 'WebFetch',
   switch_mode: 'ExitPlanMode',
@@ -102,6 +109,32 @@ const NON_READING_TOOLS = new Set([
   'Glob',
   'LS',
 ]);
+
+/** Edit-class tools whose call may RENAME a file: its input is searched for a destination (R3-B1). */
+const PATCHING_TOOLS = new Set(['Edit', 'MultiEdit']);
+/** Keys of an edit call that name where a file is moved TO (a non-empty value is a rename). */
+const MOVE_KEYS = new Set([
+  'move_path',
+  'movePath',
+  'move_to',
+  'moveTo',
+  'moved_to',
+  'movedTo',
+  'new_path',
+  'newPath',
+  'new_file_path',
+  'newFilePath',
+  'rename_to',
+  'renameTo',
+  'destination',
+  'dest',
+  'dst',
+  'to',
+]);
+/** A string that is a Codex-style patch: the lines `*** <directive>` at the start of a line. */
+const PATCH_TEXT_RE = /^\*\*\* (?:Begin Patch|Update File:|Add File:|Delete File:|Move to:)/m;
+const PATCH_DIRECTIVE_RE = /^\*\*\* (.*)$/gm;
+const PATCH_PLAIN = new Set(['Begin Patch', 'End Patch', 'End of File']);
 
 /** Keys that each name ONE file or folder (a string); every candidate is resolved. */
 const PATH_KEYS = new Set([
@@ -305,6 +338,49 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
     for (const w of shellPathWords(command as string)) notePath(w);
   }
 
+  /**
+   * An edit call that may RENAME a file (S2 run-3 R3-B1 route 2). A patch with `*** Move to:` writes the
+   * source's bytes at the destination without opening it, and an ACP `edit` is otherwise "no read" — so the
+   * move's SOURCE counts as read (named when it resolves, else wide), a structured rename (a `move_path`
+   * style key with a value) is wide, and a patch whose directives are not the known ones is wide too: what
+   * this cannot parse it cannot vouch for.
+   */
+  function judgePatch(...parts: unknown[]): void {
+    const strings: string[] = [];
+    let budget = 2_000;
+    const walk = (v: unknown, depth: number): void => {
+      if (--budget < 0 || depth > 8) {
+        wide = true;
+        return;
+      }
+      if (typeof v === 'string') {
+        if (PATCH_TEXT_RE.test(v)) strings.push(v);
+      } else if (Array.isArray(v)) for (const x of v) walk(x, depth + 1);
+      else if (isRecord(v))
+        for (const [k, x] of Object.entries(v)) {
+          if (MOVE_KEYS.has(k) && !isInert(x) && x !== '') wide = true;
+          walk(x, depth + 1);
+        }
+    };
+    for (const p of parts) walk(p, 0);
+    for (const text of strings) {
+      let source: string | null = null;
+      for (const m of text.matchAll(PATCH_DIRECTIVE_RE)) {
+        const line = (m[1] as string).trimEnd();
+        const [, verb, arg] =
+          /^(Add File|Update File|Delete File|Move to):\s*(.*)$/.exec(line) ?? [];
+        if (verb === 'Update File') source = arg ?? null;
+        else if (verb === 'Move to') {
+          // The Update's file is what moves; nothing before it, or an unresolvable path, is wide.
+          if (source === null) wide = true;
+          else notePath(source);
+          source = null;
+        } else if (verb === 'Add File' || verb === 'Delete File') source = null;
+        else if (!PATCH_PLAIN.has(line)) wide = true; // a directive this does not know
+      }
+    }
+  }
+
   return {
     feed(update) {
       const u = update as {
@@ -313,6 +389,7 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
         kind?: string;
         rawInput?: unknown;
         locations?: unknown;
+        content?: unknown;
         _meta?: { claudeCode?: { toolName?: unknown } };
       } | null;
       if (!u || (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update')) return;
@@ -352,7 +429,11 @@ export function createReadTracker(opts: { work: string; design: string }): ReadT
         wide = true;
         return;
       }
-      if (NON_READING_TOOLS.has(tool)) return;
+      if (NON_READING_TOOLS.has(tool)) {
+        // An edit that does not open a file may still MOVE one (the bytes travel with no read).
+        if (PATCHING_TOOLS.has(tool)) judgePatch(u.rawInput, u.locations, u.content);
+        return;
+      }
       const isShell = SHELL_TOOL_RE.test(tool);
       if (!isShell && !READ_TOOLS.has(tool)) {
         // Not a file tool, not a shell, not known to open nothing: unknown. An unlisted name that carries
