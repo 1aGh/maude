@@ -19,7 +19,7 @@ import {
 import { createPokeVisibility } from '../access-files.mjs';
 import { verifyConfirmNonce } from '../agent-token.mjs';
 import { createRunsPoke, createRunsRoutes, RUNS_CAPABILITY, RUNS_ROUTE } from '../runs-routes.mjs';
-import { agentWriteHold } from '../write-provenance.mjs';
+import { agentProposalHold } from '../write-provenance.mjs';
 import { importBaseline } from './baseline.mjs';
 import { createKernel, MAX_UNDO_TARGETS } from './kernel.mjs';
 import { applyLane, LANE_NAMES, laneHash, readLane } from './lanes.mjs';
@@ -1189,42 +1189,14 @@ export function createAcceptedRevisions({
     }
   }
 
-  /** The canvases (design-root paths) a proposal body writes; null when the body is not readable. */
-  async function proposalDestinations(bytes) {
-    let p;
-    try {
-      p = JSON.parse(typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
-    } catch {
-      return null;
-    }
-    const ops = Array.isArray(p?.action?.operations) ? p.action.operations : [];
-    const rowOf = await rowsOf();
-    const out = new Set();
-    for (const op of ops) {
-      if (!op || typeof op !== 'object') continue;
-      if (op.op === 'doc.create' && typeof op.path === 'string') out.add(op.path);
-      else if (typeof op.doc === 'string') {
-        const path = rowOf(op.doc)?.path;
-        if (typeof path === 'string') out.add(path);
-      }
-    }
-    return [...out];
-  }
-
   /**
    * The cross-canvas copy hold (S1 D-S11): `null` = go on, else the refusal body (write-provenance.mjs
-   * `agentWriteHold` holds the rule and its limits).
+   * `agentProposalHold` holds the rule, the footprint of a proposal and their limits).
    */
   async function crossCopyHold({ bytes, who, request }) {
-    const dests = await proposalDestinations(bytes);
-    // A body this door cannot read the targets of is the kernel's to refuse, not ours to guess at.
-    if (!dests || dests.length === 0) return null;
-    const all = (await kernel.bootstrap()).docs
-      .filter((d) => d.retired !== true && typeof d.path === 'string')
-      .map((d) => d.path);
-    return agentWriteHold({
-      destinations: dests,
-      allCanvases: all,
+    return agentProposalHold({
+      bytes,
+      docs: (await kernel.bootstrap()).docs,
       agent: who.agent,
       nonce: String(request.headers?.['x-maude-confirm'] ?? ''),
       provenance,

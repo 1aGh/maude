@@ -40,6 +40,10 @@
 //     one first, then a proposal mid-turn) is evidence from the judged party and never closes a turn. Only
 //     the relay can. The sidecar's own writeback runs AFTER its report and the relay's `reported`, so it is
 //     judged against the real record.
+// A MOVE IS A WRITE AND A READ (S2 run-3 R3-B1). A move exposes content with no read: the hold judges every
+//   path a proposal makes live or changes (`proposalFootprint`: a move's `to.path`, the canvases a `dir.move`
+//   relocates, replayed in order), counts a move's SOURCE as read by the session, and holds a proposal it
+//   cannot read at all (an op it does not know, a doc it never saw) whatever the session read.
 // WHAT IT DOES NOT GUARANTEE. It is evidence of what the sidecar OBSERVED, not of what the model saw:
 // content a person pastes, or a read the sidecar missed AND did not mark wide, is invisible. A proposal the
 // agent posts after the turn was reported (a background process that outlived it, S2 run-2 R-S1) is
@@ -364,16 +368,25 @@ export function openWriteProvenance({
  *   reads: { known: boolean, rels: Set<string>, wide: boolean },
  *   audiences: Array<{ sees: (rel: string) => boolean, grants: string[] }>,
  *   allCanvases?: string[],            // for a wide read: what "everything" means
+ *   moveSources?: string[],            // canvases the proposal MOVES: read by the session, whatever it opened
+ *   everywhere?: boolean,              // the proposal writes somewhere it cannot name (undo, restore-all …)
  * }} input
  * @returns {{ held: boolean, destinations: string[], sources: string[], narrow: number }}
  */
-export function crossCopyExposure({ destinations, reads, audiences, allCanvases = [] }) {
-  const dests = [...new Set(destinations)].sort();
+export function crossCopyExposure({
+  destinations,
+  reads,
+  audiences,
+  allCanvases = [],
+  moveSources = [],
+  everywhere = false,
+}) {
+  const dests = [...new Set(everywhere ? [...destinations, '*'] : destinations)].sort();
   const readSet = new Set(reads.rels);
   const sources = new Set();
   let narrow = 0;
   for (const aud of audiences) {
-    const seesAny = dests.some((d) => aud.sees(d));
+    const seesAny = everywhere || dests.some((d) => aud.sees(d));
     if (!seesAny) continue;
     narrow += 1;
     const universe = reads.wide || !reads.known ? new Set([...allCanvases, ...readSet]) : readSet;
@@ -381,6 +394,9 @@ export function crossCopyExposure({ destinations, reads, audiences, allCanvases 
       if (dests.includes(y)) continue;
       if (!aud.sees(y)) sources.add(y);
     }
+    // A moved canvas's bytes ARE at the destination: counted even where the destination list names it
+    // too (a proposal that also writes the vacated path must not hide the move behind it).
+    for (const y of moveSources) if (!aud.sees(y)) sources.add(y);
   }
   const list = [...sources].sort();
   return { held: list.length > 0, destinations: dests, sources: list, narrow };
@@ -403,13 +419,27 @@ export function agentWriteHold({
   gate,
   audit = () => {},
   verifyConfirmNonce,
+  moveSources = [],
+  everywhere = false,
+  unreadable = false,
 }) {
   const lookup = audiences?.canvasOnlyAudiences?.() ?? { ok: false, audiences: [] };
   const reads = provenance.sessionReadsOf(agent.sid);
-  const exposure = lookup.ok
-    ? crossCopyExposure({ destinations, reads, audiences: lookup.audiences, allCanvases })
-    : // Who can read these canvases is unknown: hold, naming nothing the person could judge.
-      { held: true, destinations: [...new Set(destinations)].sort(), sources: [], narrow: 0 };
+  const named = [...new Set(everywhere ? [...destinations, '*'] : destinations)].sort();
+  const exposure = unreadable
+    ? // A proposal this door cannot read (an op it does not know): held whatever the session read.
+      { held: true, destinations: ['*'], sources: [], narrow: 0 }
+    : lookup.ok
+      ? crossCopyExposure({
+          destinations,
+          reads,
+          audiences: lookup.audiences,
+          allCanvases,
+          moveSources,
+          everywhere,
+        })
+      : // Who can read these canvases is unknown: hold, naming nothing the person could judge.
+        { held: true, destinations: named, sources: [], narrow: 0 };
   if (!exposure.held) return null;
   const action = describeCrossCopy(exposure);
   if (nonce) {
@@ -447,6 +477,160 @@ export function agentWriteHold({
     held: { kind: 'cross-canvas', destinations: exposure.destinations, sources: exposure.sources },
     error: 'This needs the person to confirm it first.',
   };
+}
+
+// ---------------------------------------------------------------- the footprint of a proposal (R3-B1)
+
+const under = (dir, p) => p === dir || p.startsWith(`${dir}/`);
+const isStr = (v) => typeof v === 'string' && v.length > 0;
+/** The ops that change no canvas bytes anywhere (a label, a kept-aside version, a folder, a clear-out). */
+const NO_FOOTPRINT_OPS = new Set(['dir.create', 'history.name', 'history.aside', 'trash.clear']);
+/** Ops whose targets only the kernel can resolve (an action log, the trash): a write to ANY canvas. */
+const EVERYWHERE_OPS = new Set(['history.undo', 'history.redo', 'trash.restore']);
+
+/**
+ * Every canvas path a proposal makes live or changes, and every canvas whose bytes it carries somewhere
+ * else — the hold's input (S2 run-3 R3-B1). The old hold looked at `doc.create.path` and the CURRENT
+ * path of a named doc, so a move (which exposes content with no read at all) landed unseen. Now:
+ *   destinations   created / edited / deleted paths, a move's `to.path`, and every path a `dir.move`
+ *                  relocates a canvas to (the ops are replayed in order over the manifest, so a second
+ *                  hop and a doc named after it are followed);
+ *   moveSources    the canvases a move carries: the session counts as having READ them (their bytes now
+ *                  sit at the destination), however it came by them;
+ *   everywhere     the proposal writes somewhere this door cannot compute (undo, redo, restore of every
+ *                  doc, a trash restore): every audience counts as seeing a destination;
+ *   unreadable     a body, an op or an operand this door cannot read — fail CLOSED, the hold applies
+ *                  whatever the session read. Only ops the kernel is known to refuse anyway were ever
+ *                  waved through before, and the kernel is not the judge of who can read what.
+ *
+ * @param {{ bytes: string | Uint8Array, docs: Array<{ doc: string, path?: string | null, retired?: boolean, movedTo?: string | null }> }} input
+ * @returns {{ unreadable: boolean, everywhere: boolean, destinations: string[], moveSources: string[] }}
+ */
+export function proposalFootprint({ bytes, docs }) {
+  const bad = { unreadable: true, everywhere: false, destinations: [], moveSources: [] };
+  let p;
+  try {
+    p = JSON.parse(typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
+  } catch {
+    return bad;
+  }
+  const ops = p?.action?.operations;
+  if (!Array.isArray(ops)) return bad;
+
+  /** doc → the path it was at (a retired one keeps its old path); `follow`: doc → where an edit lands now. */
+  const pathOf = new Map();
+  const follow = new Map();
+  /** The canvases live at this point of the replay, keyed so a later folder op still finds them. */
+  const live = new Map();
+  for (const d of docs ?? []) {
+    if (!d || !isStr(d.doc)) continue;
+    if (isStr(d.path)) pathOf.set(d.doc, d.path);
+    if (d.retired === true && isStr(d.movedTo)) follow.set(d.doc, d.movedTo);
+    if (d.retired !== true && isStr(d.path)) live.set(d.doc, d.path);
+  }
+  const dests = new Set();
+  const moveSources = new Set();
+  let everywhere = false;
+
+  /** A named doc's path, and where its edits land now; `null` = the door cannot tell (a name it never saw). */
+  const touch = (doc, { dest = true } = {}) => {
+    if (!isStr(doc) || !pathOf.has(doc)) return null;
+    if (dest) {
+      dests.add(pathOf.get(doc));
+      if (follow.has(doc)) dests.add(follow.get(doc));
+    }
+    return pathOf.get(doc);
+  };
+  /** Carry every live canvas under `from` to `to` (one folder hop); the moved ones are sources AND destinations. */
+  const hop = (from, to) => {
+    for (const [doc, path] of [...live]) {
+      if (!under(from, path)) continue;
+      const next = `${to}${path.slice(from.length)}`;
+      moveSources.add(path);
+      dests.add(next);
+      live.set(doc, next);
+      follow.set(doc, next);
+      if (!pathOf.has(doc)) pathOf.set(doc, path);
+    }
+  };
+
+  for (const op of ops) {
+    if (!op || typeof op !== 'object' || !isStr(op.op)) return bad;
+    const name = op.op;
+    if (name === 'lane.replace') {
+      if (touch(op.doc) === null) return bad;
+    } else if (name === 'doc.delete') {
+      if (touch(op.doc) === null) return bad;
+      live.delete(op.doc);
+    } else if (name === 'doc.create') {
+      if (!isStr(op.doc) || !isStr(op.path)) return bad;
+      dests.add(op.path);
+      pathOf.set(op.doc, op.path);
+      live.set(op.doc, op.path);
+    } else if (name === 'doc.move') {
+      // The source is NOT a destination: nothing is written there, and a path in `destinations` can
+      // never be named as the source of an exposure.
+      const from = touch(op.doc, { dest: false });
+      const to = op.to?.path;
+      if (from === null || !isStr(to)) return bad;
+      dests.add(to);
+      // The moved canvas's bytes now sit at `to`: whoever reads `to` reads it.
+      moveSources.add(live.get(op.doc) ?? from);
+      follow.set(op.doc, to);
+      live.delete(op.doc);
+      // The kernel's own name for the new document is not ours to compute; the caller's, when it gives one.
+      const named = isStr(op.to?.doc) ? op.to.doc : op.doc;
+      live.set(named, to);
+      pathOf.set(named, to);
+    } else if (name === 'dir.delete') {
+      if (!isStr(op.path)) return bad;
+      for (const [doc, path] of [...live]) {
+        if (!under(op.path, path)) continue;
+        dests.add(path);
+        live.delete(doc);
+      }
+    } else if (name === 'dir.move') {
+      if (!isStr(op.from) || !isStr(op.to)) return bad;
+      hop(op.from, op.to);
+    } else if (name === 'history.restore') {
+      const named = Array.isArray(op.docs) && op.docs.length > 0 ? op.docs : null;
+      if (!named) everywhere = true;
+      else for (const doc of named) if (touch(doc) === null) return bad;
+    } else if (EVERYWHERE_OPS.has(name)) {
+      everywhere = true;
+    } else if (name === 'dir.create') {
+      if (!isStr(op.path)) return bad;
+    } else if (!NO_FOOTPRINT_OPS.has(name)) {
+      return bad; // an op this door does not know
+    }
+  }
+  return {
+    unreadable: false,
+    everywhere,
+    destinations: [...dests],
+    moveSources: [...moveSources],
+  };
+}
+
+/**
+ * The proposals door's whole decision for ONE agent proposal body: its footprint, then the hold.
+ * `null` = go on, else the refusal body. `docs` is the manifest's document rows.
+ */
+export function agentProposalHold({ bytes, docs, ...rest }) {
+  const fp = proposalFootprint({ bytes, docs });
+  const allCanvases = (docs ?? [])
+    .filter((d) => d?.retired !== true && typeof d?.path === 'string')
+    .map((d) => d.path);
+  // Nothing a person could be exposed to (an empty proposal, a folder created): the kernel's alone.
+  if (!fp.unreadable && !fp.everywhere && fp.destinations.length === 0) return null;
+  return agentWriteHold({
+    destinations: fp.destinations,
+    allCanvases,
+    unreadable: fp.unreadable,
+    everywhere: fp.everywhere,
+    moveSources: fp.moveSources,
+    ...rest,
+  });
 }
 
 /** The cell's canonical words for a held cross-canvas write (what the browser shows and the nonce binds to). */

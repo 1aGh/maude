@@ -563,7 +563,7 @@ test('server.mjs and hub-integration wire the stamp, the hold and the doors', ()
   assert.match(SERVER, /handleAgentProvenanceRoutes\(/);
   assert.match(SERVER, /writeProvenance\?\.close\(\)/);
   assert.match(INTEGRATION, /stamp: \{/, 'the proposal is stamped by the cell');
-  assert.match(INTEGRATION, /agentWriteHold\(/, 'the cross-canvas hold runs before the kernel');
+  assert.match(INTEGRATION, /agentProposalHold\(/, 'the cross-canvas hold runs before the kernel');
   assert.match(INTEGRATION, /noteAcceptedWrites/, 'an accepted write is remembered by path');
   assert.equal(CONFIRM_HEADER, 'x-maude-confirm');
 });
