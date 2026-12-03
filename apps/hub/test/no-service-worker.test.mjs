@@ -33,14 +33,28 @@ after(async () => {
 
 const PAGES = ['/', '/admin', '/admin/app.js', '/health', '/studio/signin', '/x/sw.js'];
 
-test('a worker script fetch is 403 on every hub page', async () => {
+// G-D3 SF5 — not a refusal but the kill switch: a refusal leaves a worker installed before the
+// fix in place (a failed update keeps the old one); this body replaces it on its next update
+// check and unregisters it. No Clear-Site-Data: the person's own storage is untouched.
+test('every worker-script fetch on a hub page gets the self-unregistering kill switch', async () => {
+  const bodies = new Set();
   for (const p of PAGES) {
     const r = await fetch(`${base}${p}`, {
       headers: { 'service-worker': 'script', 'sec-fetch-dest': 'serviceworker' },
     });
-    assert.equal(`${p} ${r.status}`, `${p} 403`);
-    assert.match(await r.text(), /service worker/);
+    assert.equal(
+      `${p} ${r.status} ${r.headers.get('content-type')}`,
+      `${p} 200 text/javascript; charset=utf-8`
+    );
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.headers.get('clear-site-data'), null);
+    bodies.add(await r.text());
   }
+  assert.equal(bodies.size, 1, 'one body for every path');
+  const [body] = [...bodies];
+  assert.match(body, /self\.registration\.unregister\(\)/);
+  assert.match(body, /skipWaiting/);
+  assert.doesNotMatch(body, /respondWith|fetch\(/);
 });
 
 test('the same pages without the marker are not refused for it', async () => {
