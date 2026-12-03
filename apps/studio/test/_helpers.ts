@@ -111,6 +111,10 @@ export async function bootServer(
       // (sync/link-consent.ts). The harness IS the app that made it, so it says so the way the
       // desktop does for its own copies. A test of the gate itself passes `MAUDE_APP_BOUND_HUB: ''`.
       ...appBoundHub(root),
+      // T6 — a test that boots a cell child IS its proxy: it sends the `x-maude-*` vouch itself, with no
+      // hub to hand the child a secret. Honoured only under NODE_ENV=test (access/request.ts); a test of
+      // the secret itself (cell-upstream-vouch-secret) boots without it.
+      MAUDE_UPSTREAM_AUTH: 'off',
       ...extraEnv,
     },
     stdout: 'pipe',

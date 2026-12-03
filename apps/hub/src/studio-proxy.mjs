@@ -50,6 +50,7 @@ import { RENDER_TOKEN_TTL_MS } from './render-token.mjs';
 import { FLOOR_ROLE, isReadOnlyRole, maxRole } from './role-matrix.mjs';
 import { servicePage } from './studio-door.mjs';
 import { decide } from './studio-manifest.mjs';
+import { UPSTREAM_AUTH_HEADER, upstreamSecret } from './upstream-auth.mjs';
 
 /** Headers a client must never be able to speak. See property 2 above. */
 export const INJECTED_HEADER_PREFIX = 'x-maude-';
@@ -281,6 +282,8 @@ export function upstreamHeaders(
       /* not a URL — leave the Host unset, which the studio already tolerates */
     }
   }
+  // T6 (SF-1 (b)) — proof the vouch below is the hub's: the child drops every `x-maude-*` without it.
+  if (upstreamSecret()) out[UPSTREAM_AUTH_HEADER] = upstreamSecret();
   out[`${INJECTED_HEADER_PREFIX}role`] = role;
   // The DERIVED capability, not just the label. The studio must not re-derive
   // what `viewer` means — that would be a second copy of the role model, in

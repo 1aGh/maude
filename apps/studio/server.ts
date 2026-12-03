@@ -21,8 +21,11 @@ import { frameRefusal, frameSubjectOf, runAsShell, runInFrame } from './access/f
 import {
   accessForDesktop,
   acpRefusal,
+  armUpstreamAuth,
+  gateUpstreamVouch,
   lanesClosedFromProxy,
   notInScopeResponse,
+  resolveUpstreamAuth,
   runWithAccess,
   setAccessFallback,
 } from './access/request.ts';
@@ -514,6 +517,25 @@ const MAX_REQUEST_BODY = ASSET_MAX_VIDEO_BYTES + 8 * 1024 * 1024;
 const FETCH_ROUTES_FORBIDDEN_IN_WORKSPACE = ['/_ws/acp'];
 const FETCH_ROUTES_SANDBOXED = ['/_canvas-shell.html', '/_canvas-runtime/'];
 const WORKSPACE = isWorkspaceMode();
+// T6 (cell-build-worker-isolation, SF-1 (b)) — in a cell the hub's `x-maude-*` vouch counts only on
+// a request carrying the per-spawn secret the hub wrote on our stdin (access/request.ts). Read once,
+// here; outside a cell nothing is read and nothing is gated.
+if (WORKSPACE) {
+  const upstream = resolveUpstreamAuth();
+  armUpstreamAuth(upstream);
+  if (upstream.mode === 'closed') {
+    console.error(
+      `[studio] workspace mode — no upstream secret (${upstream.reason}): every request is unvouched`
+    );
+  } else if (upstream.mode === 'off') {
+    console.warn('[studio] workspace mode — test harness: upstream vouch NOT authenticated');
+  }
+}
+/** T6 — drop an unproven vouch before anything reads it (a cell only). Always null: a `??` link. */
+function upstreamGate(req: Request): null {
+  if (WORKSPACE) gateUpstreamVouch(req);
+  return null;
+}
 // #206 — a terminal-started server (server-up / `maude design serve`) steps down for the app's
 // sidecar on this root (shell/cli-yield.ts). Read once and removed: a role is this process's, not
 // its children's (scrubAgentEnv drops it from the agent as well).
@@ -552,6 +574,7 @@ function withSession<T extends unknown[]>(
   // #206 — a CLI server stepping down for the app's sidecar refuses new writes (shell/cli-yield.ts)
   // sec-loopback-bearer §7 — a desktop-started server needs its key from every main-origin caller
   return (req, ...rest) =>
+    upstreamGate(req) ??
     serviceWorkerKillSwitch(req) ??
     mainOriginKeyRefusal(req) ??
     yieldRefusal(req) ??
@@ -642,6 +665,7 @@ function startServer(port: number, hostname = V4_LOOPBACK): BunServer {
     maxRequestBodySize: MAX_REQUEST_BODY,
     routes: SERVER_ROUTES,
     async fetch(req, srv) {
+      upstreamGate(req); // T6 — first: every header read below is the gated one
       // G-D2 C1 — no service worker on the main origin either (see serviceWorkerRefusal; the
       // routes half is in `withSession`).
       const swKilled = serviceWorkerKillSwitch(req);
@@ -912,10 +936,11 @@ function serviceWorkerKillSwitch(req: Request): Response | null {
 
 /** The interactive canvas listener's gate: no service worker, never a top-level page. */
 function canvasRefusal(req: Request): Response | null {
-  return serviceWorkerRefusal(req, 'canvas') ?? canvasTopLevelRefusal(req);
+  return upstreamGate(req) ?? serviceWorkerRefusal(req, 'canvas') ?? canvasTopLevelRefusal(req);
 }
 
 function captureRefusal(req: Request): Response | null {
+  upstreamGate(req);
   if (!isLoopbackHost(req.headers.get('host')))
     return new Response('local request required (DNS-rebinding guard)', { status: 403 });
   if (req.headers.get('upgrade'))
