@@ -17,6 +17,8 @@
 // rotating the master rotates every cell and no per-tenant secret store has to
 // exist. The master itself never enters a container.
 
+import { cacheSafeResponse, conditionalsToDrop } from '../hub/src/cache-policy.mjs';
+
 /** The port the cell image listens on. Matches its EXPOSE / PORT. */
 export const CELL_PORT = 1234;
 
@@ -1012,4 +1014,28 @@ export function isNavigation(request) {
     return !dest || dest === 'document' || dest === 'iframe';
   }
   return /\btext\/html\b/.test(h.get('accept') ?? '');
+}
+
+/**
+ * G-D4 SF-2 (2026-12-03) — one MAIN-origin hop through the cell DO, with the caching decided
+ * here, outside the container: `send` carries the request down (container or tunnel), and the
+ * answer comes back under the hub's own rule (`apps/hub/src/cache-policy.mjs`) applied again —
+ * a page `no-store`, a script/style at a path that is not content-addressed `no-cache` with no
+ * validator from below and no conditional sent down, a 304 only against the Worker's own tag over
+ * the bytes it passed. So a compromised hub cannot plant a long-lived or replayable copy either
+ * (B1′ one layer out). A socket upgrade and every write precondition pass untouched.
+ */
+export async function mainOriginFetch(request, send) {
+  const drop = conditionalsToDrop({
+    method: request.method,
+    path: new URL(request.url).pathname,
+    get: (name) => request.headers.get(name),
+  });
+  let down = request;
+  if (drop.length) {
+    // GET/HEAD only: there is no body for the copy to lose.
+    down = new Request(request);
+    for (const name of drop) down.headers.delete(name);
+  }
+  return cacheSafeResponse(request, await send(down));
 }

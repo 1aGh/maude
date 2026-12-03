@@ -27,6 +27,7 @@ import {
   isCellStateProbe,
   isNavigation,
   isValidTenantId,
+  mainOriginFetch,
   needsStartupState,
   RESTART_PATH,
   safeReturnPath,
@@ -341,8 +342,7 @@ export class MaudeCell extends Container {
     if (!needsStartupState(this.ctx.container)) {
       try {
         this.renewActivityTimeout?.();
-        if (!this.#tunnelMode(tenantId)) return await this.containerFetch(request);
-        return await this.#proxyThroughTunnel(request);
+        return await this.#forward(request, canvas, tenantId);
       } catch (err) {
         console.warn(
           `[cell] ${tenantId} running-container proxy failed, falling back to a start: ${err?.message ?? err}`
@@ -356,11 +356,20 @@ export class MaudeCell extends Container {
     // config fetch and one credential resolve (the 2026-09-03 storm guard).
     const started = await this.#ensureStarted(tenantId, hostname);
     if (started.refuse) return started.refuse;
-    if (this.#tunnelMode(tenantId)) {
-      this.renewActivityTimeout?.();
-      return await this.#proxyThroughTunnel(request);
-    }
-    return this.containerFetch(request);
+    if (this.#tunnelMode(tenantId)) this.renewActivityTimeout?.();
+    return await this.#forward(request, canvas, tenantId);
+  }
+
+  /**
+   * One proxied request: the container, or the tunnel. A MAIN-origin answer comes back under the
+   * Worker's own cache rule (G-D4 SF-2, `mainOriginFetch`) — outside the container, so neither a
+   * compromised studio child nor a compromised hub sets how long a browser keeps it. The canvas
+   * origin is the canvas lane's (`worker.mjs`) and passes as it came.
+   */
+  async #forward(request, canvas, tenantId) {
+    const send = (r) =>
+      this.#tunnelMode(tenantId) ? this.#proxyThroughTunnel(r) : this.containerFetch(r);
+    return canvas ? send(request) : mainOriginFetch(request, send);
   }
 
   /** The start in flight, if any — ONE per object, shared by every caller. */
