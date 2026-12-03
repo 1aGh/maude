@@ -47,7 +47,17 @@ export const RESERVED_IDS = new Set([
   // hostname every project's canvases are served from, which is the largest
   // possible version of this class of bug.
   'canvas',
+  // G-D2 S1/S9 (2026-12-03) — the export render service, `render.<zone>` (DDR-230).
+  'render',
 ]);
+
+/**
+ * G-D2 S1/S9 — label PREFIXES the platform routes for something other than a project's own
+ * address: `view-<p>` (the retired gallery), `canvas-<p>` (project p's canvas origin, Cloud Phase
+ * 27 — the cells Worker refuses it as a tenant), `t-<p>` (a project's tunnel host). A project
+ * named `canvas-acme` would otherwise BE acme's canvas hostname.
+ */
+export const RESERVED_ID_PREFIXES = Object.freeze(['view-', 'canvas-', 't-']);
 
 /**
  * Turn what a human calls their project into the id that becomes its address.
@@ -74,7 +84,7 @@ export function validProjectId(id) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) return false;
   if (id.length < 3 || id.length > 40) return false;
   if (RESERVED_IDS.has(id)) return false;
-  if (id.startsWith('view-')) return false;
+  if (RESERVED_ID_PREFIXES.some((prefix) => id.startsWith(prefix))) return false;
   return true;
 }
 
