@@ -38,6 +38,25 @@ for bin in chromium chromium-browser google-chrome firefox; do
 done
 log "containment ok — no browser, no renderer"
 
+# The hub's data is the hub's alone (V1 gate). The image ships /data 0700, but a volume can arrive
+# with other modes, and the DB files inside are created world-readable (umask 022) — the directory
+# is what keeps a canvas build (uid canvasbuild) out of them.
+DATA="${DATA_DIR:-/data}"
+if [ -d "$DATA" ]; then
+  chmod 0700 "$DATA" || die "cannot make $DATA private (0700) — a canvas build could read the hub database"
+fi
+
+# Canvas builds run as `canvasbuild` through the file-capped helper (V1 T2). Prove it works here:
+# a runtime that drops capabilities or sets no-new-privileges makes every build fail CLOSED — the
+# cell still serves, it never builds as node. The status line is what the Cloudflare canary reads.
+BUILD_AS="${MAUDE_BUILD_AS:-/usr/local/libexec/maude/run-as-builder}"
+log "process: $(grep -E '^(NoNewPrivs|CapBnd|Seccomp):' /proc/self/status 2>/dev/null | tr -s '\t\n' '  ')yama=$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo absent)"
+if "$BUILD_AS" --reap 2>/dev/null; then
+  log "build isolation ok — canvas builds run as canvasbuild (no network, no capabilities)"
+else
+  echo "[cell] WARNING: build isolation unavailable ($BUILD_AS --reap failed) — every canvas build will fail closed" >&2
+fi
+
 # NB: no apostrophe in the :? message — inside ${VAR:?word} the word is subject
 # to expansion, and a lone quote there is a parse error the shell reports as an
 # unexpected EOF hundreds of lines later.
@@ -110,10 +129,14 @@ PORT="${PORT:-1234}"
 # the platform's DO→port link is not on the user-facing path. The tunnel is
 # supervision-light on purpose: if cloudflared dies the hub keeps running,
 # and the router's health probe (over the tunnel) is what notices.
+#
+# The token reaches cloudflared as TUNNEL_TOKEN in its ENVIRONMENT, never on its argv:
+# /proc/<pid>/cmdline is readable by every uid in the container (measured cross-uid, V1 T5), while
+# /proc/<pid>/environ is readable only by the process's own uid.
 if [ -n "${MAUDE_TUNNEL_TOKEN:-}" ]; then
   log "starting cloudflared tunnel (outbound ingress)"
   (while :; do
-     cloudflared tunnel --no-autoupdate run --token "$MAUDE_TUNNEL_TOKEN" 2>&1 | sed 's/^/[tunnel] /'
+     TUNNEL_TOKEN="$MAUDE_TUNNEL_TOKEN" cloudflared tunnel --no-autoupdate run 2>&1 | sed 's/^/[tunnel] /'
      echo "[cell] cloudflared exited; restarting in 3s"
      sleep 3
    done) &

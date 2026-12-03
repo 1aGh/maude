@@ -207,3 +207,26 @@ T1 does not depend on any other task. T3 depends on T2, T7 on T2–T5, and T8 de
 
 Open question with a default: is Cloudflare's kernel Yama-enabled? It does not change the decision, because `environ` is readable
 either way. *Default: assume no.*
+
+## 7. T8 runbook — the Cloudflare canary (owner-run)
+
+T2–T5 and T7 landed with the file-capped helper. Locally (Docker Desktop, arm64) the probe is red on today's image (12 of 15
+rows; 14 with `--security-opt seccomp=unconfined`, where io_uring opens) and green on the new one (15 of 15, also unconfined).
+Under `--security-opt no-new-privileges` every build fails closed (helper exit 65), as intended. What is unmeasured is Cloudflare.
+
+1. Deploy the release that carries the helper to ONE canary cell only (the owner's own project), never the fleet.
+2. Read that cell's boot log. The entrypoint prints one line for exactly this:
+   `[cell] process: CapBnd: … NoNewPrivs: … Seccomp: … yama=…`, then either `build isolation ok` or
+   `WARNING: build isolation unavailable`. Record `CapBnd` (bit 6 = setgid, bit 7 = setuid must be set), `NoNewPrivs`
+   (must be 0) and the Yama value in this note.
+3. Open a canvas in that cell. It must render. If it shows the error card with "canvas builds are unavailable", the helper is
+   refused there.
+4. Decide:
+   - `build isolation ok`, and the canvas renders: the helper ships. Close V1.
+   - `NoNewPrivs: 1`, or `CapBnd` without setuid/setgid: the file capabilities are dead on Cloudflare. Switch to the broker in §2.
+     The entrypoint starts as root, runs the broker as `canvasbuild` via `setpriv`, and drops to `node` before `exec node hub`.
+     The broker installs the same seccomp filter (`run-as-builder.c` `build_filter`).
+     Until then, cells build no canvases (they fail closed). Roll the canary back if that is not acceptable.
+5. Optional: the full probe in the canary. It needs `docker exec`, which a Cloudflare container does not offer. So the boot line
+   plus a rendered canvas is the canary's evidence; the probe stays the local image-lane gate
+   (`scripts/cell-build-isolation-probe.sh <image>`).
