@@ -1,495 +1,561 @@
-# Cloud AI: the per-project grant (spike note, rev 3, 2026-12-03)
+# Cloud AI: the per-project grant (spike note, rev 4, 2026-12-03)
 
 Plan `feature-cloud-cell-agent-byok` · DDR-253 · relay contract `cloud-agent-relay-contract.md` · reviews S1/S2
-(`.ai/logs/security-reviews/2026-12-0{1,2}-s*-cloud-cell-agent*`), G-D1 and **G-D2**
-(`2026-12-03-g-d{1,2}-project-grant-{defender,attacker}.md`). Design note only, nothing built.
-Rev 1 `d1e8acda1`, rev 2 `453d5dc48`. §12 maps every G-D2 finding to where rev 3 answers it.
+(`.ai/logs/security-reviews/2026-12-0{1,2}-s*-cloud-cell-agent*`), G-D1, G-D2 and **G-D3**
+(`2026-12-03-g-d{1,2,3}-project-grant-{defender,attacker}.md`). This is a design note only; nothing in it is built.
+Earlier revs: 1 `d1e8acda1`, 2 `453d5dc48`, 3 `2f9b2576a`. §13 maps every G-D3 item to where rev 4 answers it.
 
 ## 0. Owner decisions (Michal, 2026-12-03, in chat) and the design in five lines
 
-**Owner decisions, recorded:**
+**Owner decisions:**
 - **OD1. Grant lifetime.** 30 days since last use, renewed on use.
-- **OD2. Spend.** "It seems pointless to limit on our side; let the user limit it in the provider's settings." So:
-  - no token budgets, no daily hour or start caps, no per-account token ceilings;
-  - the money bound is the provider's own spend limit;
-  - the Allow page and Account › AI keys tell the person to set one;
-  - only structural rules stay (§4).
-- **OD3. No daily e-mail.** "Running now" with **End** stays in Account › AI keys. The cookie-bomb chain (G-D2 attacker C2) must be
-  answered without e-mail (§6).
-- **OD4. The pre-existing holes are being fixed now, in a separate change.** In this note they are **prerequisites** (§1): grant work
-  cannot start before they land.
+- **OD2. Spend.** "It seems pointless to limit on our side; let the user limit it in the provider's settings." That means:
+  - no token budgets, no daily caps, no per-account ceilings;
+  - only structural rules stay (§4);
+  - the copy names each provider's real hard lever (§10, G-D3 D-SF4).
+- **OD3. No daily e-mail.** "Running now" with **End** stays in Account › AI keys. The guaranteed **Turn off** works without e-mail (§6).
+- **OD4. Pre-existing holes are prerequisites.** A separate change, owned by the hardening worker, fixes them. Grant work starts only
+  after they land (§1).
 
-**The design:**
-1. **Consent, once per project.** The person clicks once on a plane page and the plane stores a grant row. A grant is not a bearer
-   string and starts nothing on its own.
-2. **Proof, every Send.** The panel's credentialed `fetch` to `cloud.maude.sh/agent/p/<project>` is accepted only from that
-   project's exact cell main origin, with the plane's `__Host-` session cookie. It returns an opaque 60 s, single-use proof that
-   is bound in D1 to account id + project + provider + a plane-minted session id. The same path answers the status word.
-3. **The ticket stays server-side.** The cells Worker turns proof + subject into today's single-use ticket (`AiGrantDoor.ticketFor`,
-   bound to the cells Worker only). It refuses unless the proof's **plane account id** equals the account id the cell's
-   plane-issued session carries. `AiKeyHandout.redeem` is still the one place the key leaves the plane.
-4. **One live session per account + project, decided in D1 at redeem.** A new start replaces the old one. This is correctness
-   (no lockout, no duplicates), not a spend limit.
-5. **Every way to stop it shares fate with the way to start it.** Turn off and End live on the same URL path as the proof, so a
-   cookie bomb that hides Off also stops new starts (§6).
+**The design in five lines:**
+1. **Consent, once per project.** One click on a plane page. The grant is a D1 row, not a bearer string, and it starts nothing on its own.
+2. **Proof, on every Send.**
+   - The panel's credentialed CORS fetch goes to `cloud.maude.sh/agent/p/<project>`.
+   - The plane accepts it only from that project's exact cell main origin, carrying the plane's `__Host-` cookie.
+   - The answer is an opaque, single-use proof, valid 60 s, bound in D1 to account id + project + provider + a plane-minted session id.
+3. **The ticket stays server-side.** The cells Worker turns the proof into today's single-use ticket (`AiGrantDoor.ticketFor`).
+   `AiKeyHandout.redeem` is still the one place the key leaves the plane.
+4. **One live session per account + project, decided in D1 at redeem.** A new start replaces the old one.
+5. **Stopping never depends on the browser the attacker controls.** "Turn off from another device" is the guaranteed lever. A root-path
+   Off is the in-browser lever of last resort (§6).
 
-## 1. Prerequisites: grant work starts only after these land (separate change, another worker)
+## 1. Prerequisites (hardening worker, already briefed). Grant work starts only after all of them land.
 
-| # | Hole (pre-existing) | Required state | Why the grant depends on it |
-| --- | --- | --- | --- |
-| **P1** | Main origin accepts service workers. Only canvas and capture refuse them (`apps/studio/server.ts:875-890`); the hub proxy does not. | Studio main listener **and** hub proxy answer `Service-Worker: script` with 403. One-time cleanup of any worker already registered on main origins is verified in Chromium and WebKit. | G-D2 attacker B1/C1: one script run on the main origin would otherwise register a worker that fetches proofs on every visit, indefinitely. |
-| **P2** | The studio page has no `script-src` (`studioPageCsp`, `apps/studio/http.ts:433-447`). | Strict `script-src` (nonce/hash + `'strict-dynamic'`, no `'unsafe-inline'`, not bare `'self'` while P3 is open), plus `connect-src 'self' https://cloud.maude.sh`. | Narrows main-origin XSS, which is the main R1 actor. |
-| **P3** | The static lane serves repo `.js` as executable JavaScript on the main origin (`apps/studio/static-lane.ts:14,181-185`). | Repo `.js/.mjs` on the main origin are served as `text/plain` (or not at all); they execute only on the canvas origin. | A design file, written by a co-member or by the AI, must not be a same-origin script (worker or XSS payload). |
-| **P4** | Plane session cookie lacks `__Host-`; parsers take the first match and `.trim()` names (`apps/cloud/auth-routes.mjs:126-128`, `account-pages.mjs:1674`, `invites.mjs:812`, `operator-routes.mjs:140`, `mentions.mjs:294`). | `__Host-maude_session` (`Path=/`, `Secure`, `SameSite=Lax` pinned, never `None`), hard cut-over (legacy names ignored and never upgraded). One **byte-exact** parser: split on `;`, strip only ASCII SP/HTAB, ignore names that are not RFC 6265 tokens, refuse a **duplicate `__Host-` name** with 401. Legacy names are ignored without a 401 and cleared best-effort. | G-D1 X2 and G-D2 attacker S2 (Cookie Chaos whitespace bypass): otherwise Turn off can act on the wrong account. This protects today's pages too. |
-| **P5** | `validProjectId` reserves `view-` but not `canvas-`, `t-` or `render` (`apps/cloud/checkout.mjs:72-80`). `agentReturnOrigin` uses a looser regex (`ai-key-handout.mjs:84,100`). | Shared grammar. `canvas-`/`t-` prefixes and `render` are reserved. `cellOriginFor` refuses any id the cells Worker would not accept as a tenant. | The proof's exact-Origin rule needs "origin ⇔ project" to be one-to-one (G-D2 defender S9, attacker S1). |
+| # | Required state | Closes |
+| --- | --- | --- |
+| **P1** Service workers | See P1 detail below. | G-D2 A-B1/C1; G-D3 D-SF5 (P1), A-N5 |
+| **P2** Studio page CSP (`studioPageCsp`, `http.ts:433-447`) | `script-src` uses a nonce or hash plus `'strict-dynamic'`, **permanently**, and is never `'self'`. Also `worker-src` (`'none'` unless the shell needs a worker, then only hashed bundle paths), `object-src 'none'`, `base-uri 'none'`, and `connect-src 'self' https://cloud.maude.sh`. | D-SF5 (P2), A-S2 |
+| **P3** No repo-derived JavaScript on the main origin | An **allowlist**: only files under `CLIENT_DIR`/`DIST_DIR` may carry a JavaScript MIME on the main origin. No project-tree file may, whatever its extension. That includes `.js/.mjs` (`static-lane.ts:14-15`), and transpiled `.tsx/.ts/.jsx`: the main listener refuses `serveCanvasTsx` (`http.ts:7727`) and historical canvas builds (`http.ts:1440`); they belong to the canvas origin. Pin: `GET /.design/x.tsx` on the main origin does not answer as JS. | D-SF5 (P3), A-S2 |
+| **P4** Plane cookie | `__Host-maude_session` (`Path=/`, `Secure`, `SameSite=Lax`, never `None`). Hard cut-over: legacy names are ignored and never upgraded. One **byte-exact** parser: split on `;`, strip only ASCII SP/HTAB, **never lower-case**, and ignore any name that is not an RFC 6265 token. A duplicate `__Host-` name gets a 401; a duplicate legacy name is ignored. Today's parsers: `auth-routes.mjs:126-131`, `account-pages.mjs:1674`, `invites.mjs:812`, `operator-routes.mjs:140`, `mentions.mjs:294`. | G-D1 X2, G-D2 A-S2 |
+| **P5** Project ids | One shared grammar. `canvas-`/`t-` prefixes and `render` are reserved (`checkout.mjs:72-80`, and `agentReturnOrigin`'s regex `ai-key-handout.mjs:100`). `cellOriginFor` refuses non-tenant ids. **One-shot sweep:** existing ids that are now reserved are listed, and proofs for them fail closed. | G-D2 D-S9/A-S1, G-D3 D-N8 |
+| **P6** Cache policy, owned by the hub and the studio | See P6 detail below. | G-D3 A-B1 (fix 1) |
 
-**Gates on the grant's own track** (not owned by the other worker): G0 logging (§7), G8 partial-key redaction (§7), V1 build-worker
-isolation (§3).
+**P1 detail (service workers):**
+- The studio main listener, the hub proxy **and the cells Worker** (ahead of the hub) answer every `Service-Worker: script` request on
+  `<p>.cloud.maude.sh` with **one of** two cleanups:
+  - a fixed, `no-store`, self-unregistering script (`self.registration.unregister()`). The browser's next update check replaces and kills
+    any already-installed worker, whatever its URL;
+  - or a 403 with `Clear-Site-Data: "storage"`. Only browsers holding a registered worker ever send that request.
+- Verified in Chromium and WebKit with a worker installed before P1.
 
-**Where R1 stands once P1–P5 land.** A main-origin compromise no longer persists past its cause. Its reach is "while it controls
-a live tab, plus ≤ 4 h for the last session it started" (§3).
+**P6 detail (cache policy):**
+- The **hub sets `Cache-Control` on every main-origin response it proxies** from the studio child. It never passes the child's own value
+  through:
+  - HTML gets `no-store`;
+  - JS/CSS get `no-cache`, unless the path is content-hashed **and** the hub verified the hash of the bytes it proxies.
+- The studio sets the same values itself (belt).
+- Test: the child answers `max-age=31536000, immutable`; the browser receives `no-store`.
+
+**On the grant's own track, each a hard gate before `agentsEnabled`:**
+- **G0**, logging (§7);
+- **G8**, provider error bodies rebuilt (§7);
+- **V1**, build-worker isolation;
+- **C2**, `__Host-maude_studio` (§9). Required, not a belt: X1's closure rests on cookie integrity plus `aid` integrity (G-D3 D-N2).
+
+**V1 detail.** The build worker runs as the studio child's uid (`canvas-build-sandbox.ts:666-674`, `infra/cell/Dockerfile:70`), so it
+could kill the child and take its loopback port. V1 means either:
+- it runs as its own uid with no signal reach, or
+- the hub authenticates its upstream.
+
+V1 is proven by a port-takeover test that fails. **Rev 3's "until V1 closes" hedge is removed** (G-D3 D-N3).
 
 ## 2. Flows
 
-**2.1 Turn on (once per project).**
-- Panel state `allow` → **Turn on AI** opens `https://cloud.maude.sh/agent/p/<project>` as a top-level navigation. That page
-  replaces `agent-start-page.mjs:71`, and `/agent/start?project=` redirects there with a 303.
-- The page shows the project name **and id**, the owner, and "your keys it may use". It also carries the spend-limit line (§10).
-- Its form posts to the same path with `op=allow` and keeps every A-S5 gate:
-  - `topLevelPostGate` (`ai-key-handout.mjs:495`);
-  - form content type (`:502-506`);
-  - `postAllowed` CSRF (`:513`);
-  - plus `recentSignIn` (`ai-keys.mjs:57,378`).
-- It re-checks:
-  - Can edit (`:182`), with `projects.delete_since` treated as inert;
-  - the canvas-only audience (`agent-audience.mjs:38`);
-  - a verified e-mail (`email_verified_at`);
-  - a saved key.
-- It writes the grant (`providers` = the providers with a saved key now), audits `ai-grant.create`, and sends one consent receipt
-  e-mail. The receipt shows the id beside the name and contains no link that acts. It is not daily.
-- It answers 303 → `<cell origin>/#ai-on`. The hash is a hint only.
+### 2.1 Turn on (once per project)
 
-**2.2 Send (every start, zero clicks).**
-1. The panel sends `POST /agent/p/<project>` with `{op:'proof', provider}`, `credentials:'include'` and `application/json`
-   (this forces a preflight).
-2. The plane gates the request, before any D1 read:
-   - `Origin === cellOriginFor(pathProject)` exactly, never pattern-matched;
-   - `Sec-Fetch-Site: same-site` and `Sec-Fetch-Mode: cors`, **fail-closed if absent** (stricter than `sameSiteGate`, which admits
-     a missing header, `edge.mjs:168`);
+**Entry.** Panel state `allow` → **Turn on AI**. The panel opens `https://cloud.maude.sh/agent/p/<project>` top-level, with
+`rel=noopener`. `/agent/start?project=` 303s there only for a P5-valid id; the query is never echoed (D-SF8).
+
+**Dispatch on the shared path, before anything else (G-D3 D-SF2, A-S4).** On `Sec-Fetch-Mode`:
+
+| `Sec-Fetch-Mode` | Branch | What it serves | Rules |
+| --- | --- | --- | --- |
+| `navigate` | HTML and form | GET: the page. POST: `op ∈ {allow, off, end, reset}`. | POST needs `application/x-www-form-urlencoded` exactly, `topLevelPostGate` (`ai-key-handout.mjs:495`) and `postAllowed` (`:513`). Answers **never** carry ACAO. |
+| `cors` | JSON | `op ∈ {proof, off, end}` and the status GET only. | POST needs `application/json` exactly (an urlencoded or `text/plain` POST from the cell Origin is a simple request with no preflight → 403). |
+| anything else (`no-cors`, `same-origin`, absent) | — | nothing | one uniform 4xx (A-N2) |
+
+- **`allow` and `reset` exist only on the navigate branch.**
+
+**The page itself.**
+- Can-edit is checked first, so a non-member never sees the name or owner (`agent-start-page.mjs:108-118`, A-N2).
+- It shows the project name, its id, the owner, "your keys it may use", and the per-provider spend line (§10). It also says "You can
+  turn this off from any device in Account › AI keys" (D-SF1).
+- Plane `/agent/p/*` pages send `Cross-Origin-Opener-Policy: same-origin` (D-N6).
+
+**`op=allow`.**
+- Adds `recentSignIn` (`ai-keys.mjs:57,378`).
+- Re-checks Can edit (with `delete_since` inert), the audience (`agent-audience.mjs:38`), `email_verified_at`, and that a key exists.
+- Writes the grant (`providers` = the providers with a saved key now) and audits it.
+- Sends **one consent receipt e-mail**: id + name + provider, the "turn off from any device" sentence, no acting link, no last4.
+- Answers 303 → `<cell origin>/#ai-on` (a hint only).
+
+### 2.2 Send (every start, zero clicks)
+
+1. **Panel.** `POST /agent/p/<project>` with `{op:'proof', provider}`, `credentials:'include'` and `application/json`.
+2. **Plane gates, before any D1 read.**
+   - `Origin === cellOriginFor(pathProject)` exactly;
+   - `Sec-Fetch-Site: same-site` and `Sec-Fetch-Mode: cors`, refused if absent;
    - exactly one `__Host-maude_session`.
 
-   The `sameSiteGate` exemption (`edge.mjs:164-170`, applied `worker.mjs:271`) covers **only** `OPTIONS` and JSON `POST` on the
-   exact regex `^/agent/p/<id>$`, after the Origin check. The preflight additionally requires `Access-Control-Request-Method: POST`
-   and request headers ⊆ {`content-type`}; it sends no Private-Network allow and `Max-Age` ≤ 600.
+   The `sameSiteGate` exemption (`edge.mjs:164-170`, applied `worker.mjs:271`) covers only `OPTIONS` and JSON `POST` on
+   `^/agent/p/<P5 id>$`, after the Origin check. The preflight additionally requires `Access-Control-Request-Method: POST` and request
+   headers ⊆ {`content-type`}. It allows no Private-Network access and sets `Max-Age` ≤ 600. Every answer carries `Vary: Origin` and
+   `no-store`; ACAO is built from our string, and a refusal carries none.
+3. **Plane checks.** Can edit, the audience (if seen, it revokes, §5), a live grant covering the provider, a saved key, `startRefusal`
+   (`agent-usage.mjs:196`), a verified e-mail, and a **runtime trigger-presence check** (§5). Then the proof budget is spent: 10/min per
+   account + project, after the gates. It is racy (`spendBudget`, `ai-key-handout.mjs:157-175`) and is a throttle, not a bound (D-N4).
+4. **Mint.** `sessionId` (`ses_…`) and an opaque proof `mpf_<32 random bytes>`. Row `ai_start_proofs`: `id = sha256(proof)`,
+   `account_id`, `project_id`, `provider`, `session_id UNIQUE`, `issued_at`, `expires_at`, `used_at`.
+5. **Relay.** Panel → `POST /_api/agent/start {provider, sessionId, proof}`. The relay requires:
+   - `application/json`, `Sec-Fetch-Site: same-origin` (refused if absent), `cellOriginOk` (`relay.ts:174`) and `roleCanSummon`;
+   - a session that carries a plane account id (§8).
 
-   Every answer carries `Vary: Origin` and `Cache-Control: no-store`. ACAO is built from our string and never reflected, and a
-   refusal carries no ACAO.
-3. The plane runs the checks: Can edit, the audience (seeing one **revokes**, §5), a live grant covering `provider`, a saved key,
-   `startRefusal` (kill, per-account switch, bad-key limiter, fair use; `agent-usage.mjs:196`), and a verified e-mail. Only then
-   does it spend the proof budget (10/min per **account + project**, after the gates, G-D2 D-N5).
-4. It mints `sessionId` (`ses_…`, as `issueTicket` does at `:210`) and an **opaque** proof `mpf_<32 random bytes>`. Row
-   `ai_start_proofs`: `id = sha256(proof)`, `account_id`, `project_id`, `provider`, `session_id UNIQUE`, `issued_at`, `expires_at`,
-   `used_at`. Answer: `{access:'ready', proof, sessionId}`. No claims leave the plane.
-5. Panel → `POST /_api/agent/start {provider, sessionId, proof}`. The relay requires:
-   - `application/json`;
-   - `Sec-Fetch-Site: same-origin`, refused if absent (the hub forwards `sec-fetch-*`, `studio-proxy.mjs:265-271`);
-   - `cellOriginOk` (`relay.ts:174`) and `roleCanSummon`;
-   - a session that carries a **plane account id** (H1), with `authority.mint({sid, subject, aid})`, keeping the hub audience refusal.
+   Then `authority.mint({sid, subject})`. The **hub takes `aid` from the same session record as `subject`**, not from a relay argument
+   (`authority.ts:121`, D-N1). The relay forwards `POST agent.internal/sessions/start {sessionId, provider, agentToken, subjectAccountId,
+   proof}`. A failed start revokes the agent token (`relay.ts:669-676`).
+6. **Cells Worker** (`agent-outbound.mjs:56`).
+   - It refuses a body carrying `ticket`, and a missing binding answers `unavailable`.
+   - It calls `AI_GRANT.ticketFor({project: agentIdentity() tenant (:66-75), subjectAccountId, provider, sessionId, proof})`, injects the
+     ticket, strips `proof` and the id, and forwards to `AGENT`.
+   - **It rebuilds the answer** to the container from `{ok, sessionId, reason}`, with `reason` matching `^[a-z-]{1,40}$`, instead of passing
+     `res.body` through (`:108-114`, D-SF7).
+   - The RPC cannot know its caller; `ticketFor` trusts the cells Worker's `project`.
+7. **`ticketFor`.**
+   - It burns the proof first: `UPDATE … SET used_at WHERE id=? AND used_at IS NULL AND expires_at>?`, requiring `changes===1`.
+   - It then requires `project`, `session_id`, `provider` and **`account_id === subjectAccountId`** to match. It re-runs the grant, audience
+     and Can-edit checks, then `issueTicket(…, sessionId, a, g)`.
+   - It answers only `{ok, ticket}` or a fixed reason ∈ `used|expired|mismatch|revoked|unavailable` (D-N9).
+   - It reads the **primary** if D1 read replication is ever enabled (A-N7).
+8. **`apps/agent`.**
+   - The claim check stays as today (`session-core.mjs:310-317`).
+   - Ticket `a` must equal the agent token's `aid`. The agent cannot verify that token (HMAC under a hub key, `agent-token.mjs:73`), so
+     this is a **consistency belt**. The control is `ticketFor`'s account-id match against the cookie-bound proof (D-N1, A-N1).
+   - Then `redeem(ticket, {sessionCheck: 1})`.
+9. **`redeem`.** It burns the ticket, then runs the §4 batch, which includes the `ai-key.handout` audit row. **Only after `changes===1`**
+   does it decrypt and return the key. A refused start never decrypts and leaves no false "handout" audit (D-N7). If the decrypt fails
+   after the batch, `closeRows` closes the row with reason `no-key`.
 
-   It then sends `POST agent.internal/sessions/start {sessionId, provider, agentToken, subjectAccountId, proof}`. If the start
-   fails, the relay revokes the agent token, as today.
-6. The **cells Worker** (`agent-outbound.mjs:56`):
-   - refuses a body carrying `ticket`;
-   - answers `unavailable` if the binding is missing;
-   - calls `AI_GRANT.ticketFor({project: <its agentIdentity() tenant, :66-75>, subjectAccountId, provider, sessionId, proof})`;
-   - on `ok`, injects `ticket`, strips `proof` and `subjectAccountId`, and forwards to `AGENT`.
+### 2.3 Status
 
-   The RPC cannot know its caller. `ticketFor` trusts the `project` the cells Worker passes (G-D2 D-N11), and T15 pins that no public
-   path reaches `agentOutbound` or `AI_GRANT`.
-7. **`ticketFor`** first burns the proof: `UPDATE ai_start_proofs SET used_at=? WHERE id=? AND used_at IS NULL AND expires_at>?`,
-   requiring `changes===1`, as `redeemTicket:320-328` does. It then requires:
-   - `row.project_id === project`;
-   - `row.session_id === sessionId`;
-   - `row.provider === provider`;
-   - **`row.account_id === subjectAccountId`**.
+`GET /agent/p/<project>` on the CORS branch reports on the cookie's own account only:
+`ready|allow|key|link-guests|disabled|signin|off|unreachable|unavailable`, plus `providers` when `ready`.
+- The cell has no status path to the plane.
+- The panel ANDs the word with the relay's `canSummon`/`blocked` (`relay.ts:563-593`).
+- If the status fetch fails at the edge (400 or 431, a header-size refusal), the panel shows the "turn off from another device" line
+  (§10, A-N9).
 
-   It re-runs the grant, audience and Can-edit checks, then calls `issueTicket(…, sessionId, a, g)`.
-8. **`apps/agent`** runs the claim check as today (`session-core.mjs:310-317`) and refuses unless ticket `a` equals the agent token's
-   `aid`. Then `redeem`, with `{sessionCheck: 1}`.
-9. **`redeem`** burns the ticket, then runs one batch (§4), and returns the key as today.
+### 2.4 Turn off, End
 
-**2.3 Status.** `GET /agent/p/<project>` as a CORS fetch, under the same gates, answers only about the cookie's own account:
-`ready|allow|key|link-guests|disabled|signin|off|unavailable`, plus `providers` when `ready`. The cell has no status path to the
-plane. The panel shows the AND of this word and the relay's `canSummon`/`blocked` (`relay.ts:563-593`). The plane cannot see
-design-library grants or live canvas-only sessions, so the cell's audience still counts.
+The same handlers are reached from five places. Every one is scoped `WHERE account_id = <cookie account>`:
+- the project page (navigate);
+- the cell panel (CORS: `off|end`);
+- Account › AI keys: every project with a grant and every open session ("Running now"). This **never requires having opened P on
+  that device** (D-SF1);
+- the root page `/?ai=off` (§6);
+- any other device or browser.
 
-**2.4 Turn off, End.** Three places reach the same plane handlers. All of them are scoped `WHERE account_id = <cookie account>`, so
-no id-only operation exists (IDOR, G-D2 D-N7):
-- **Per project:** `/agent/p/<project>` (navigate). It shows the grant, the running session, **End** and **Turn off AI in this
-  project**. The form posts `op=off|end`.
-- **From the cell panel:** a CORS `POST /agent/p/<project> {op:'end'|'off'}`, same gates. Stopping is the safe direction.
-- **Account-wide:** Account › AI keys lists the projects and "Running now" (every open `agent_sessions` row on the account), each
-  row with **End** and **Turn off**.
+Turn off sets `revoked_at`. End runs `closeRows`. `keyStatus({session})` then ends the session within 60 s.
 
-Turn off sets `revoked_at`. End closes the row through `closeRows` (§4). `keyStatus({session})` ends the session within 60 s.
+### 2.5 No key, idle restart, sign-in
 
-**2.5 No key** → `key`. The panel shows one line and **Add key**, which opens `/account/ai-keys?next=/agent/p/<project>` (rebuilt,
-never echoed). After saving, the person is on the project page; one click there, once.
+- **No key.** Status `key` → **Add key** → `/account/ai-keys?next=/agent/p/<project>` (rebuilt, never echoed).
+- **Idle restart.** The next Send repeats 2.2, invisibly, with a divider. The panel never auto-retries.
+- **Plane session gone.** Status `signin` → **Sign in**, a top-level navigation.
+- **Re-consent after a billing change.** After a billing state change (`suspended → active`, `checkout-routes.mjs:354,659`) the project
+  shows `allow` again (D-N10). The copy is in §10.
 
-**2.6 Idle restart.** After 10 min idle (`session-config.mjs:94`), a key replacement, the 4 h lifetime or `session-lost`, the next
-Send runs 2.2 again, invisibly, with a divider. The panel never auto-retries (D-N14: two tabs would ping-pong).
-
-**2.7 Plane session gone** → `signin`. The panel shows **Sign in**, a top-level navigation with `next` back to the cell.
-
-## 3. Who can still do what (R1, restated per G-D2 defender S4 and attacker B1, with P1–P5 landed)
+## 3. Who can still do what (with P1–P6, V1 and C2 landed)
 
 | Actor | Can | Cannot |
 | --- | --- | --- |
-| Co-member canvas (canvas origin) | nothing new | set a `__Host-` cookie; reach the plane (canvas CSP `connect-src 'self' https://staticimgly.com`, `http.ts:468`; exact Origin + CORS); reach `/_api/agent/*` (`CANVAS_ONLY_REFUSED`, `access/request.ts:156-189`); register a worker (P1) |
-| Hybrid local account with any e-mail (G-D1 D-B1, G-D2 A-S3) | nothing | produce a matching account id: local sessions carry no plane account id (H1), so the relay refuses, and `ticketFor` compares ids, not e-mails |
-| Build worker, stolen `MAUDE_AGENT_CONTROL_TOKEN`, SSRF to `agent.internal` | mint agent tokens (the existing `agent-control.mjs` residual, again harmless without a proof) | start a session; learn any status. **V1:** the build worker is the same uid as the studio child (`canvas-build-sandbox.ts:666-674`, `infra/cell/Dockerfile:70`). If it can kill the child and bind its loopback port before respawn, it **becomes** the main origin. V1 must show that the hub authenticates its upstream, or run the worker as its own uid. Until then, it is an R1 actor. |
-| **R1 actor:** code execution anywhere in P's cell container (hub, the studio child, which serves the shell **and** is the relay; the build worker unless V1 closes it) or a main-origin XSS | while **any** tab of P is open, including background and pinned tabs (no user activation can be proven server-side): fetch proofs and start sessions as that person in P on a provider P's grant covers; drive them over `/acp`; keep the **last** one alive up to 4 h after the tab closes (prompt frames count as activity, `session-core.mjs:503-511`); intercept a proof in transit (single use, 60 s, bound to one session id); keep the 30-day grant sliding by using it | get the key or a ticket (the cells Worker's start answer is `{ok, sessionId}`, T14); act in another project; run two sessions in P at once (§4); survive the fix of its cause: no worker (P1), no repo script (P3), and a fresh image plus tab reload leave nothing behind; hide from "Running now"; outlast **Reset AI in this project** (§5) |
-| Compromised cells Worker | mint a ticket for a proof it is handed | mint without a proof; reach the key |
-| Compromised agent Worker | as today (redeem tickets it is given; `keyStatus` names any account, `ai-key-handout.mjs:404`) | use the session-keyed check as a grant oracle |
+| Co-member canvas | nothing new | set a `__Host-` cookie; reach the plane (canvas CSP `connect-src 'self' https://staticimgly.com`, `http.ts:468`; exact Origin); reach `/_api/agent/*` (`CANVAS_ONLY_REFUSED`, `access/request.ts:156-189`); get its file run as main-origin script (P3) |
+| Hybrid local account, any e-mail | nothing | carry a plane account id (§8); match a proof |
+| Build worker (V1 closed), stolen control token, SSRF to `agent.internal` | mint agent tokens (`agent-control.mjs` residual) | start a session; read a status; reach the studio child's port |
+| **R1 actor:** code execution in P's hub or studio child (the shell server and the relay), or a main-origin XSS | while **any** P tab is open (background tabs too): fetch proofs and start one session at a time as that person, in P, on P's granted providers; drive it; keep the last one alive for up to 4 h after the tab closes; intercept a proof in transit; slide the 30-day grant; make in-browser Off levers unreachable **in that browser** (§6); forge a P project token with any `aid`, which is harmless because the proof is the authority (A-N1) | get the key or a ticket (SF7); act in another project; run two sessions in P; hide from Running now on another device; create a grant (`allow` is navigate-only, the click is on the plane) |
+| **Persistence after the cause is fixed** | studio child compromise: none (P1 no worker, P3 no repo script, P6 the hub pins cache). **Hub** compromise: it is the pinning point, so it could serve a long-cached shell. That lasts until the person's cache entry expires, or until Reset's `Clear-Site-Data` runs (reliable in Chromium and Firefox; **WebKit, which includes the desktop WKWebView, is not reliable**, A-N4) | — |
+| Compromised cells Worker | mint tickets for proofs it is handed; revoke every project's grants through `revokeForAudience` (the safe direction, D-N5) | mint without a proof; bind `AiKeyHandout` (T15) |
+| Compromised agent Worker | as today | grant oracle (session-keyed) |
 | Plane, KEK or deploy token | everything, as today | — |
-
-**Money (OD2).** Under R1 there is no Maude-side spend limit. The bound on the person's money is their provider's spend limit, which
-the Allow page and Account › AI keys tell them to set. Two Maude-side bounds remain, and neither is a spend limit:
-- one session at a time per project (§4);
-- the existing fair-use cap of 200 sidecar-hours a month per account (DDR-253 §8, plan Task 2.6, `agent-usage.mjs:60`). That is a
-  prior decision about **our** container cost. It stays hidden, and it still stops a runaway R1 actor after 200 hours in a month,
-  as a side effect.
-
-The existing per-session `tokenCeiling` of 100 M (`session-config.mjs:112-117`) stays as Task 2.6's runaway-loop guard. Rev 2's
-lower grant ceiling is withdrawn.
 
 ## 4. What redeem enforces (structural only, per OD2)
 
-**One open session per account + project, race-free.**
+**One open session per account and project.**
 - A partial unique index: `agent_sessions(account_id, project_id) WHERE ended_at IS NULL`.
-- The migration that adds it first closes any duplicate open rows through `closeRows` (D-N13).
+- The migration closes duplicate open rows through `closeRows` before it builds the index.
 
-`redeem` runs these statements in **one `DB.batch`** (one transaction) after the ticket burn. Every statement carries the same
-predicate `LIVE(g)`:
+**One `DB.batch` after the ticket burn.**
 
-```
-LIVE(g) := EXISTS (SELECT 1 FROM ai_project_grants WHERE id=:g AND revoked_at IS NULL AND expires_at > :now)
-```
+`LIVE(g)` := the grant row is not revoked, has not expired, and its `epoch` equals the project's current epoch (§5).
 
-1. `closeRows` for the open row of (account, project) `AND LIVE(g)`:
-   - the `agent_usage` upsert adding its clamped seconds;
-   - then the `UPDATE agent_sessions SET ended_at, seconds, end_reason='superseded'`.
-
-   This is the same math as `closeSession` (`agent-usage.mjs:271-300`) and closes G-D2 defender S1. It matters without caps
-   because the fair-use cap and the usage view read those seconds.
+1. `closeRows` for the open row `AND LIVE(g)`: the `agent_usage` upsert of clamped seconds, then an `UPDATE` with
+   `end_reason='superseded'`. This is the same math as `closeSession`, `agent-usage.mjs:271-300`.
 2. `INSERT INTO agent_sessions (…, grant_id) SELECT … WHERE LIVE(g)`.
-3. Slide the grant: `UPDATE ai_project_grants SET last_used_at=:now, expires_at=:now+30d WHERE id=:g AND revoked_at IS NULL`.
+3. The handout audit row, conditional on step 2's predicate.
+4. Slide the grant: `last_used_at = now`, `expires_at = now + 30 d` (OD1).
 
-The handler requires `changes===1` on statement 2 before the key leaves. A Turn off or a trigger revocation between `ticketFor` and
-`redeem` therefore refuses, and because 1 and 2 share the predicate, a refused start never ends the person's live session (G-D2
-D-S2, A-S4). Two concurrent redeems serialize: the later one supersedes the earlier. That is the "new start replaces old" rule, with
-no lockout (G-D1 D-S7).
+Then `changes===1` on step 2, then decrypt.
+- A Turn off between `ticketFor` and redeem refuses, and leaves the live session untouched.
+- Concurrent redeems serialize, and the later one supersedes the earlier.
+- **Before grants are switched on**, old-path (`g`-less) tickets go through the **same** batch with `LIVE` dropped, so the two paths
+  never collide on the index (A-N3).
+- **`keyStatus({session})`** answers `ended` when the row is closed or its grant is no longer live.
 
-**`keyStatus({session})`** answers `ended` when that row is closed or its grant is revoked or expired. `apps/agent` passes
-`this.#meta.sessionId` (`session-core.mjs:747-752`). **Old-caller refusal (G-D2 D-S5):**
-- `redeem` refuses a ticket that carries `g` unless the caller passes `{sessionCheck: 1}`;
-- `keyStatus` without `session` answers `ended` for any account + project whose open row has a `grant_id`;
-- so an old agent Worker can never keep a grant session alive.
+**Old-caller refusal.** These keep T7 red-first (D-N11):
+- `redeem` refuses a `g`-ticket without `{sessionCheck:1}`;
+- `keyStatus` without `session` answers `ended` for a grant-minted open row.
 
-**No per-account concurrency cap.** A cap across projects would only bound an attacker holding several projects' containers or the
-cells Worker at once, which means bounding volume, which is a spend cap. OD2 says no. An R1 actor in P is already held to one
-session in P by the index. Fleet capacity (`max_instances`) is our availability concern and stays with the existing fair-use cap and
-ops.
+**Bounds that are not money:**
+- One session per project.
+- The prior fair-use cap: 200 sidecar-hours a month per account (DDR-253 §8, Task 2.6; it bounds our container cost).
+- Per turn, from Task 2.6 runaway guards: `TURN_MAX_MS` 20 min and the 100 M estimated-token ceiling (`session-config.mjs:100,114`).
+
+**No per-account concurrency cap.** It would bound volume only, which is a spend cap, and OD2 rules those out.
 
 ## 5. Revocation
 
-**Triggers (primary).** Created in the grant migration:
-- `AFTER INSERT ON project_members` → revoke any grant for that (account, project);
-- `AFTER DELETE ON project_members`;
-- `AFTER UPDATE OF role ON project_members WHEN OLD.role IS NOT NEW.role` → revoke. A downgrade followed by an upgrade **cannot
-  revive**: every role change needs fresh consent (G-D2 attacker N10, the defender's same ask);
-- `AFTER UPDATE OF account_id ON projects` (old and new owner);
-- `AFTER UPDATE OF state, delete_since ON projects WHEN` the value changed → revoke all grants of the project;
-- `AFTER UPDATE OF password_hash, email, google_sub, email_verified_at ON accounts WHEN OLD.x IS NOT NEW.x` → revoke every grant of
-  the account;
-- `AFTER INSERT` on the rows `hasCanvasAudience` counts (`canvas_grants`, `share_links`, `project_invites`, the exact predicates of
-  `agent-audience.mjs:45-67`) → revoke all grants of the project. **When a canvas-only audience appears, grants end. Removing the link
-  later does not bring AI back without fresh consent** (rev 2 kept them inert; G-D2 A-N10).
+**The per-project epoch** (`ai_project_epochs`). A grant stores the epoch it was created under. **Reset AI in this project** bumps the
+epoch, which ends every grant **and** arms `Clear-Site-Data` (§6). Reset is available to the project owner and the operator.
 
-**Belts.**
-- Seeing an audience at proof, `ticketFor` or `keyStatus` revokes too.
-- Audiences only the cell sees (design-library grants, live canvas-only sessions) reach the plane through a **second, revoke-only**
-  door method, `AiGrantDoor.revokeForAudience({project})`, with the project from the cells Worker's identity. The worst a compromised
-  cell can do with it is turn off AI in its own project.
-- The use-time `canEditProject` re-check stays as the backstop.
+**Triggers.** All of them live in one `atomic: true` migration (`migrate.mjs:688-699`, A-S5), never in `schema.sql`.
 
-**Trigger durability (G-D2 D-S3, A-S5).** SQLite drops a table's triggers on `DROP TABLE`, and this repo rebuilds tables that way
-(`migrate.mjs:325-345`). Three tests guard it:
-- (a) a migration-chain test: after the **full** chain, `sqlite_master` lists every trigger above, and fixture writes revoke;
-- (b) a lint test: a migration that drops `project_members`, `projects`, `accounts` or an audience table must re-create its triggers
-  in the same version;
-- (c) a grep test banning `REPLACE INTO` / `INSERT OR REPLACE` on those tables (a REPLACE delete fires no DELETE trigger with
-  `recursive_triggers` off; none exists today), plus a pin that project purge stays an UPDATE (`project-admin.mjs:989`).
+- **Membership:**
+  - `AFTER INSERT ON project_members` → revoke grants for that (account, project);
+  - `AFTER DELETE ON project_members` → revoke that account's grants in the project. **If** the removed account holds a `canvas_grants`
+    row in the project, revoke **every** grant in the project: that person has just become a canvas-only audience (D-SF3, A-S3).
+  - `AFTER UPDATE OF role ON project_members WHEN OLD.role IS NOT NEW.role` → revoke. A downgrade followed by an upgrade never revives.
+- **Projects:**
+  - `AFTER UPDATE OF account_id ON projects` → revoke **all** grants in the project (D-SF3 widens it);
+  - `AFTER UPDATE OF state, delete_since ON projects` when changed → revoke all grants in the project.
+- **Accounts:** `AFTER UPDATE OF password_hash, email, google_sub, email_verified_at ON accounts WHEN OLD.x IS NOT NEW.x` → revoke all
+  grants of that account.
+- **Audiences (D-SF3, A-S3):** `AFTER INSERT` **and** `AFTER UPDATE` on `share_links`, `project_invites` and `canvas_grants`, **when the
+  NEW row is canvas-scoped**, with the time terms dropped so the check fails toward revoke → revoke all grants in the project. This covers:
+  - `links.mjs:146` (team → anyone);
+  - `links.mjs:132` (a link's expiry extended);
+  - `access-forward.mjs:687` (an invite extended);
+  - inserts.
 
-D1 trigger support is unproven in this repo (no `CREATE TRIGGER` exists yet). **G1 step 1** proves it on local and staging D1. If it
-fails, the fallback is explicit hooks at every writer below, plus a writer-grep test.
+  **Removing a link never brings AI back.**
+
+**Belts:**
+- An audience seen at proof time, in `ticketFor` or in `keyStatus` revokes.
+- The cell-only audiences use `AiGrantDoor.revokeForAudience({project})`, which is revoke-only.
+- `canEditProject` is re-checked at use time.
+
+**Durability (D-S3, A-S5):**
+- (a) A migration-chain test: every trigger exists in `sqlite_master` after the full chain, and fixture writes revoke.
+- (b) A lint: any migration that drops or rebuilds `project_members`, `projects`, `accounts`, an audience table **or
+  `ai_project_grants`** must re-create the triggers in the same version.
+- (c) A grep test banning `REPLACE INTO` / `INSERT OR REPLACE` on those tables, plus a pin that purge stays an UPDATE.
+- (d) **A runtime check.** The proof endpoint, `ticketFor` and `keyStatus` confirm that the expected trigger names exist (cached per
+  isolate). If any is missing, they answer `unavailable`, failing closed.
+- (e) **A restore runbook.** After any D1 Time Travel restore, revoke every grant (one re-consent each), because a restore un-revokes grants.
+- G1 step 1 proves that D1 runs triggers at all. The fallback is explicit hooks at each writer below, plus the writer-grep test.
+
+**Revocation paths:**
 
 | Path | Where | Grant | Live session |
 | --- | --- | --- | --- |
 | Invite accept / join | `access-forward.mjs:284`, `invites.mjs` | INSERT/UPDATE trigger | n/a |
-| People page remove / role | `project-routes.mjs:395-405` (live revoke `:415`, `membership.mjs:68,90`) | trigger | cell per frame; `keyStatus` ≤ 60 s |
-| API remove / role | `access-forward.mjs:863,869` | trigger | same |
-| Ownership transfer | `access-forward.mjs:1098-1112` | trigger | same |
-| Project-wide link members | `links.mjs:99,169` | trigger | same |
-| Canvas-only link, grant or invite created | `links.mjs`, `canvas_grants`, `project_invites` | **revoke** (audience trigger + belts) | cell at once; plane ≤ 60 s; the R5-S1 residual stays |
-| Paused, or scheduled for deletion | `canEditProject` (`:194`) + `delete_since` inert, and the trigger on `delete_since` | inert / revoke | ≤ 60 s |
-| Password reset | `auth-routes.mjs:437` → `accounts.mjs:148`, then `:453` | trigger | ≤ 60 s |
-| Sign out (this browser) | `auth-routes.mjs:487-501` | none; new proofs stop in that browser | runs to idle or End |
+| People page | `project-routes.mjs:395-405` (`:415`, `membership.mjs:68,90`) | trigger | cell per frame; ≤ 60 s |
+| API members, owner transfer | `access-forward.mjs:863,869,1098-1112` | trigger | ≤ 60 s |
+| Link members | `links.mjs:99,169` | trigger | ≤ 60 s |
+| Canvas-only audience appears (insert **or update**), canvas-granted member removed | `links.mjs:125,132,146`, `access-forward.mjs:687`, `canvas_grants` | revoke the project | cell at once; plane ≤ 60 s; R4 stays |
+| Paused / scheduled for deletion / billing change | `:194`, `delete_since`, `checkout-routes.mjs:354,659` | trigger | ≤ 60 s |
+| Password reset | `auth-routes.mjs:437,453` → `accounts.mjs:148` | trigger | ≤ 60 s |
+| Sign out (one browser) | `auth-routes.mjs:487-501` | none; proofs stop in that browser | idle or End |
 | Sign out everywhere (operator) | `operator-actions.mjs:843-868` | explicit revoke-all | ≤ 60 s |
-| E-mail change / Google link | none exists today (only anonymization, `account-pages.mjs:2126`) | trigger | — |
-| Account deletion | `account-pages.mjs:2064-2128` (anonymizes; **no cascade**) | explicit `DELETE` in that batch, and the trigger | fails closed |
-| Key removed | `ai-keys.mjs:262-280` | one `DB.batch`: delete the key, revoke grants with no provider left | D-S4 ≤ 60 s |
-| Key replaced | `putKey` (`ai-keys.mjs:191`) | kept (R2) | D-S4 ≤ 60 s; next Send restarts |
-| Turn off, End | §2.4 | `revoked_at` / `closeRows` | ≤ 60 s |
-| **Reset AI in this project** (project owner or operator) | new, on the project page | revoke every grant of the project | ≤ 60 s |
-| Expiry | 30 days unused (OD1) | `allow` | n/a |
-| `agentsEnabled`, `AI_AGENT_KILL`, `AGENT_KILL`, `AI_GRANT_KILL` | `agent-usage.mjs:95`, `ai-key-handout.mjs:148`, apps/agent env, new | refused | ≤ 60 s, or at once in the agent Worker |
+| E-mail change / Google link | none today (`account-pages.mjs:2126` anonymizes) | trigger | — |
+| Account deletion | `account-pages.mjs:2064-2128` (anonymizes, **no cascade**) | explicit `DELETE` + trigger | fails closed |
+| Key removed / replaced | `ai-keys.mjs:262-280` (one batch) / `:191` | revoke grants with no provider left / kept (R2) | ≤ 60 s |
+| Turn off, End, root Off | §2.4, §6 | `revoked_at` / `closeRows` | ≤ 60 s |
+| Reset AI in this project | owner / operator | epoch bump | ≤ 60 s, plus `Clear-Site-Data` |
+| D1 restore | runbook | revoke all | ≤ 60 s |
+| Expiry | 30 days unused | `allow` | n/a |
+| `agentsEnabled`, `AI_AGENT_KILL`, `AGENT_KILL`, `AI_GRANT_KILL` | `agent-usage.mjs:95`, `ai-key-handout.mjs:148`, agent env, new | refused | ≤ 60 s |
 
-## 6. Off that stays reachable (G-D2 attacker C2, without e-mail per OD3)
+## 6. Off that stays reachable, and Reset that cleans up (G-D3 D-SF1, A-S1, A-B1)
 
-The attack: any same-site page can set cookies with `Domain=maude.sh` (or `cloud.maude.sh`) on chosen paths until requests on those
-paths exceed the edge header limit. The edge then answers 400 before the Worker runs.
+### Rev 3's fate-sharing claim is withdrawn
 
-**The answer.**
-1. **Fate-sharing path.** Proof, status, per-project Turn off and End are all `/agent/p/<project>` (§2). Cookie scoping is by path
-   prefix only; method, body and query do not matter. So a bomb that makes Off unreachable for P also makes **new starts in P fail**.
-   The attacker cannot keep spending and block the stop at the same time. A bomb on `/` stops everything.
-2. **Byte-exact parsing (P4).** Whitespace-prefixed or non-token names are ignored, so a toss cannot become a duplicate that 401s the
-   real session.
-3. **End and Turn off from the cell panel** as well (CORS, same path). This helps against a bomb that hides `/account/*`, but not
-   against an R1 actor that controls the panel.
-4. **Account-wide** "Running now" on `/account/ai-keys` is a convenience; it is not the guaranteed lever.
+Two reasons:
+- **The R1 actor can set and delete its own bomb cookies.** It can unblock a path for the ~100 ms its proof fetch takes.
+- **Cloudflare normalizes `%61` → `a` before the Worker,** while browsers match cookie paths on the raw path. A proof fetch at
+  `/agent/p/%70…` therefore carries none of the cookies scoped to `/agent/p/<P>`.
 
-**What remains.**
-- A bomb on `/agent/p/<P>` while a session is live leaves that session running until its idle end, its 4 h lifetime, or a key rotation
-  at the provider, whichever comes first.
-- Under R1 the live session can be kept active, so the bound is the 4 h lifetime. In that window the person's levers are the provider
-  console, or clearing cookies for `maude.sh` in the browser.
-- The site-wide cookie bomb is pre-existing. The long-term fix is canvas origins on their own registrable domain; that is the C4
-  revisit already in DDR-253.
+So inside the attacked browser, **no in-browser lever is guaranteed against an R1 actor**. What holds:
 
-## 7. Key-leak analysis (rev 3)
+1. **Guaranteed: Turn off from another device or browser.** A cookie bomb lives in one cookie jar. On another device:
+   - Account › AI keys lists every project and every running session, and needs no prior visit to P;
+   - Turn off and End take effect within 60 s.
 
-| Place | Rev 3 | Why not |
+   It is named on the Allow page, in the consent receipt, in the panel's edge-failure line, and at the top of AI keys.
+2. **Last-resort in-browser lever: the root path.** `GET /?ai=off` renders "Turn off AI on your keys" with **Turn off everywhere** and
+   one row per project. The form posts to `/` (`op=off-all|off`, with the same navigate gates).
+   - A bomb that hides `/` must be scoped `Path=/`, so it also rides every proof request and every encoded twin path.
+   - Against a **non-R1** bomber this is a guaranteed lever.
+   - Against an R1 actor it works whenever the actor is not running at that moment, for example when the tab is closed.
+3. **The provider console**, and **clearing site data for `maude.sh`** in the browser (which also signs the person out).
+4. **Verify V2.** On staging, find out what the Worker sees for an encoded twin path. If the zone setting "normalize incoming URLs" can
+   be turned off without breaking routing, turn it off and refuse non-canonical paths under `/agent/`. Either way, items 1–3 do not depend
+   on it.
+
+### Reset, after an incident (A-B1 fix 2)
+
+- Reset bumps the epoch. For the next 30 days, the hub answers the **first** main-origin response per browser with
+  `Clear-Site-Data: "cache", "storage"`, tracked by a `__Host-maude_epoch` cookie on the cell origin. A cached poisoned shell must call
+  the relay, so it receives this.
+- **WebKit caveat.** WebKit (Safari 17+, partial, bug 264852) and the desktop WKWebView do not reliably honour it. On those browsers the
+  cache entry lives until it expires, or until the person clears site data. Prevention (P6) is the load-bearing half.
+- The Reset confirmation tells the owner to say this to members.
+
+## 7. Key-leak analysis (rev 4)
+
+| Place | Rev 4 | Why not |
 | --- | --- | --- |
-| Browser: plane pages | last4 on AI keys; ids, dates and names elsewhere | `listKeys` (`ai-keys.mjs:162`) |
-| Browser: cell main origin | an opaque proof for ≤ 60 s, plus a session id. No claims, no account id (G-D2 D-N4, A-N3). No ticket, no hand-off fragment. | a proof is not redeemable for a key and reveals nothing |
-| Canvas frames | nothing | §3 row 1 |
-| Status answer | an enum + providers, about the cookie's own account | T8 schema |
-| Cell container | the proof transits the relay once | the ticket is injected after the request leaves; the start answer carries no ticket (T14) |
-| Cells Worker | proof in, ticket out, for one call | no body logging, fixed words (avoid `apps/cells/worker.mjs:138,173` `err.stack` in new code) |
-| Agent DO, sidecar, model | unchanged | DDR-253 B0 |
-| Provider error bodies | 401/403 dropped whole (`egress-gate.mjs:654-657`); a whole-key echo in other bodies is redacted (`:668`) | **G8 is now a gate for `agentsEnabled`** (G-D2 D-N1): R1 lets an attacker drive sessions on the person's key, so a **partial** echo in a 4xx/429 body would reach that attacker. Redact key-shaped runs and `key.slice(0,12)`, with a test. |
-| D1 | grants, proofs, session columns; no key material, and the proof is stored only as its hash | — |
-| Logs (**gate G0**) | `invocation_logs = false` on `maude-cloud` and `maude-cells` (today they have no `[observability.logs]` block: `apps/cloud/wrangler.toml:176-178`, `apps/cells/wrangler.toml:219-221`) and on `maude-agent` (`:142-143`). No `[observability.traces]`, no `tail_consumers`, no `logpush`. The zone's Logpush and Log Explorer fields exclude `Cookie` and bodies. | T24 config test. One staging redeem, then a Logs search for the test key's substring, `mat_`, `mpf_`, `maude_session=` and `Cookie`. The replacement telemetry is the existing fixed-word `console` lines. |
-| Exception text | every new door wraps everything and answers fixed words | T8 injects throws |
-| E-mail | the consent receipt only: id + name + provider, no last4, no acting link (G-D2 A-N7) | to the account's own address |
+| Browser, plane pages | last4 on AI keys; ids, dates and names elsewhere | `listKeys` |
+| Browser, cell main origin | opaque proof ≤ 60 s + session id | not redeemable; no claims |
+| Canvas frames | nothing | §3 |
+| Status answer | enum + providers, own account only | T8 |
+| Cell container | the proof once | the ticket is injected after the container's request leaves it; the start answer is **rebuilt** (SF7, T14) |
+| Cells Worker | proof in, ticket out, one call | **T15:** `maude-cells` binds `AiGrantDoor` and never `AiKeyHandout` or `AgentUsage`; `maude-agent` never binds `AiGrantDoor`; neither entrypoint has `fetch`. Machine-checked over the three `wrangler.toml` files. Fixed words; no `err.stack` (`apps/cells/worker.mjs:138,173`). |
+| `redeem` → agent DO → egress header | unchanged; decrypt now **after** the batch | DDR-253 B0; `session-core.mjs:343`, never `#persist` |
+| Provider error bodies (**gate G8**, D-SF6) | On **every** status ≥ 400, the gate forwards a **synthesized** body: the status plus `error.type`/`error.code` when they match an allowlist per provider. The provider's free-text `message` is always dropped, and non-JSON bodies are dropped. | Tests: an OpenAI-style masked echo (`sk-…****abcd`), an 8-character infix, a non-JSON body, a 429 with text. Replaces the denylist (`egress-gate.mjs:659-672`). |
+| D1 | grants, proof hashes, epochs, sessions; no key material | — |
+| Logs (**gate G0**) | `[observability.logs] invocation_logs = false` on **`maude-cloud` and `maude-cells`**: open in code today (`apps/cloud/wrangler.toml:176-178`, `apps/cells/wrangler.toml:219-221`); already set on `maude-agent` (`:142-143`). No traces, `tail_consumers` or `logpush`. Zone log fields exclude `Cookie` and bodies. | T24 + one staging redeem, then a search for the key substring, `mat_`, `mpf_`, `maude_session=` and `Cookie` |
+| Exceptions | new doors catch everything and answer fixed words, because Workers RPC propagates thrown messages | T8 |
+| E-mail | consent receipt: id + name + provider | no last4, no acting link |
 
-## 8. Identity binding: plane account id (G-D2 attacker S3, defender N9) — task H1
+## 8. Identity binding (task H1): the plane account id, under the dedicated key only
 
-- The plane's project token gains `aid`, the account id (`cell-token.mjs:85`; `accessClaims`, `cloud-identity.mjs:232`).
-- The hub stores `aid` on the session **only** when it is created by the plane-token exchange. Local and legacy sessions have none.
-- The proxy forwards it as `x-maude-account`. The `x-maude-` prefix is stripped from client copies (`studio-proxy.mjs:18,337`).
-- The relay requires it; the agent token carries it; `ticketFor` and `apps/agent` compare **ids**. The e-mail is for display only.
-- Old tokens (no `aid`) fail closed. A person re-opening the project through Maude Cloud gets a new token, which is the normal flow
-  and at most 12 h away.
+- **Mint.** The plane's project token gains `aid` (`cell-token.mjs:85`, `accessClaims` `cloud-identity.mjs:232`).
+- **Verify (D-N2).** The hub honours `aid` **only when the token verified under `MAUDE_PROJECT_TOKEN_KEY`**, the dedicated
+  project-token key. It never honours it under the `HUB_SECRET` fallback in `projectTokenKey` (`cloud-identity.mjs:71-73`); operators
+  paste `HUB_SECRET` into browsers. A cell without the dedicated key gets no `aid`, so AI is off there.
+- **Store.** `aid` is stored on the hub session **only** by the plane-token exchange, and forwarded as `x-maude-account` (client copies
+  are stripped, `studio-proxy.mjs:18,337`).
+- **Agent token.** The hub's `mint` reads `aid` from the same session record as `subject`.
+- **Invariant, stated so nobody later relaxes it.** `aid` is a **consistency check**; the proof is the **authority**. An R1 actor in P
+  can mint a P token with any `aid` (the per-tenant key, `cell-config.mjs:799`). That buys nothing, because `ticketFor` compares against
+  the account id the plane bound to the cookie-holder's proof.
+- Old tokens without `aid` fail closed until the next open through the plane (≤ 12 h).
 
 ## 9. Interfaces, tasks, tests, supersedes
 
 ```js
-// plane, one path per project; CORS only from cellOriginFor(<project>) exactly
-GET  /agent/p/<project>   navigate → the project page | cors → {access, providers?}
-POST /agent/p/<project>   form (top-level, CSRF): op=allow|off|end|reset | cors JSON: {op:'proof'|'off'|'end', provider?}
-                          proof → {access:'ready', proof:'mpf_…', sessionId}
-// apps/cloud/ai-grant-door.mjs — WorkerEntrypoint, TWO public methods, no fetch
-ticketFor({project, subjectAccountId, provider, sessionId, proof}) → {ok:true, ticket} | {ok:false, reason}
+// plane, one path per project; dispatch on Sec-Fetch-Mode (§2.1)
+GET  /agent/p/<project>   navigate → page | cors → {access, providers?}
+POST /agent/p/<project>   navigate+form: op ∈ {allow, off, end, reset} | cors+JSON: op ∈ {proof, off, end}
+GET  /?ai=off  ·  POST /  op ∈ {off-all, off}   (navigate+form only)
+// apps/cloud/ai-grant-door.mjs — WorkerEntrypoint, two public methods, no fetch
+ticketFor({project, subjectAccountId, provider, sessionId, proof}) → {ok, ticket} | {ok:false, reason}
 revokeForAudience({project}) → {ok}
-// AiKeyHandout surface unchanged; redeem(ticket, {sessionCheck}); keyStatus({…, session})
-// relay: POST /_api/agent/start {provider, sessionId, proof}
+// AiKeyHandout surface unchanged: redeem(ticket, {sessionCheck}); keyStatus({…, session})
 ```
+
+**Tasks.** Each task in this table is hard-gated on P1–P6.
 
 | Task | Files owned | Done when |
 | --- | --- | --- |
-| **G0** logging gate | 3 × `wrangler.toml`, NEW `scripts/test/worker-observability.test.mjs` | T24 + the staging search recorded |
-| **G8** partial-key redaction | `apps/agent/egress-gate.mjs` | partial-echo test |
-| **V1** build-worker isolation | `canvas-build-sandbox.ts`, hub upstream check, Dockerfile | the port-takeover test is refused, or the worker runs as its own uid |
-| G1 grant store, proofs, triggers | `migrate.mjs`, NEW `ai-grants.mjs` | D1 triggers proven, T9, T9b |
-| G2 door + handout | NEW `ai-proof.mjs`, NEW `ai-grant-door.mjs`, `ai-key-handout.mjs`, `agent-usage.mjs` (`closeRows`), `edge.mjs` exemption, `worker.mjs`, `wrangler.toml` | T1–T8 |
-| G3 plane pages | `agent-start-page.mjs` → `/agent/p/<project>`, AI keys page (Running now, End, Turn off, `next`), `ai-keys.mjs` batch | T10–T12 |
-| H1 account-id binding | `cell-token.mjs`, `cloud-identity.mjs`, hub session store + `studio-proxy.mjs`, `agent-token.mjs` | T3, T17 |
-| G5 agent Worker | `session-core.mjs` (session in `keyStatus`, `sessionCheck`, `a` vs `aid`) | T16 |
-| G4 cells Worker | `agent-outbound.mjs`, `apps/cells/wrangler.toml` | T13–T15 |
-| C2 cell `__Host-maude_studio` (belt; X1 is already closed by the id binding) | §6-rev-2 hub list (`browser-auth.mjs:56,64-76,87,93,579,650`, `server.mjs:2697,4357`, `routes-v2/share.mjs:161`, `studio-proxy.mjs:148`, `cell-config.mjs:419,429`) + scripts/e2e (`scripts/dev/local-agent-smoke.mjs`, `scripts/dev/admin-e2e/hub-scenarios.mjs`, `scripts/v2-verify/p84-up.mjs`, `apps/desktop/e2e/{wdio.parity.conf.ts,share-roles/*,multiplayer/surface.e2e.ts}`) | T22; keep the legacy `maude_canvas*` names under `HUB_INSECURE_HTTP=1` (`studio-proxy.mjs:127-133`) |
-| G6 relay, G7 panel | `relay.ts`, `routes/agent-relay.ts`, relay contract; `cloud-chat-*`, bundle `--release` | T17–T21, `check-client-boots` |
-| G9 review | `/flow:validate --security`; re-run X1–X3 and C1–C2 red-first | no blocker |
+| **G0** logs | 3 × `wrangler.toml`, NEW `scripts/test/worker-observability.test.mjs` | T24 + staging search |
+| **G8** error bodies | `apps/agent/egress-gate.mjs` | synthesized-body tests |
+| **V1** build worker | `canvas-build-sandbox.ts`, hub upstream auth, Dockerfile | the port-takeover test fails |
+| **C2** `__Host-maude_studio` (**required**) | `browser-auth.mjs:56,64-76,87,93,579,650`, `server.mjs:2697,4357`, `routes-v2/share.mjs:161`, `studio-proxy.mjs:148`, `cell-config.mjs:419,429` + scripts/e2e lists; legacy `maude_canvas*` names kept under `HUB_INSECURE_HTTP=1` | T22, T23 |
+| G1 store, proofs, epochs, triggers | `migrate.mjs` (atomic), NEW `ai-grants.mjs` | D1 triggers proven; T9, T9b |
+| G2 door + handout | NEW `ai-proof.mjs`, `ai-grant-door.mjs`; `ai-key-handout.mjs` (batch before decrypt, `g` required once on); `agent-usage.mjs` `closeRows`; `edge.mjs`; `worker.mjs`; `wrangler.toml` | T1–T8 |
+| G3 plane pages | `/agent/p/<project>` (dispatch, COOP), `/?ai=off`, AI keys (Running now), `ai-keys.mjs` batch, Reset + CSD epoch, per-provider copy | T10–T12 |
+| H1 account id | `cell-token.mjs`, `cloud-identity.mjs` (dedicated-key-only `aid`), hub session + `studio-proxy.mjs`, `agent-control.mjs` mint | T3, T17 |
+| G5 agent | `session-core.mjs` | T16 |
+| G4 cells | `agent-outbound.mjs` (rebuilt answer), `apps/cells/wrangler.toml` | T13–T15 |
+| G6 relay, G7 panel | `relay.ts`, `routes/agent-relay.ts`, relay contract; `cloud-chat-*` (`takeTicketFromHash` **deleted**), bundle `--release` | T17–T21 |
+| **G10** retire the old issuer (D-SF8) | `ai-key-handout.mjs` (`/agent/session` → 410; `issueTicket` only via `ticketFor`; `redeem` refuses `g`-less tickets once grants are on), `agent-start-page.mjs` | T25 |
+| G9 review | `/flow:validate --security`; re-run X1–X3, G-D2 C1–C2, G-D3 C1–C2 red-first | no blocker |
 
 **Order:**
-1. P1–P5 (other worker).
-2. G0, G8, V1.
-3. Plane: G1, G2, G3, plus H1's mint side. `redeem` refuses `g`-tickets without `sessionCheck`.
-4. **G5 agent before G4 cells** (G-D2 D-S5).
-5. Hub H1, C2, G6, G7 in the cell image.
-6. G9.
-7. `agentsEnabled`.
+1. P1–P6.
+2. G0, G8, V1, C2.
+3. The plane (G1–G3, H1 mint).
+4. G5 (agent).
+5. G4 (cells).
+6. The cell image (H1 hub, G6, G7).
+7. Flip grants on, together with G10.
+8. G9.
+9. `agentsEnabled`.
 
 **Tests (red first):**
-- **Plane gates.**
-  - T1: the proof, status and preflight refuse (before any D1 read): a wrong Origin, `null`, `canvas-<p>`, `x-<p>`, `t-<p>`,
-    `render`, `<p>.cloud.maude.sh.evil`, an uppercase host, a missing or wrong `Sec-Fetch-*`, non-JSON, a duplicate `__Host-` cookie,
-    and a preflight asking for other methods or headers.
-  - T1b: `POST /agent/p/x` (form), `/account/*` and `/auth/login` with `Sec-Fetch-Site: same-site` stay 403.
-  - T2: viewer, non-member, no grant, a provider outside the grant, an unverified e-mail, `delete_since` → no proof row; the budget is
-    not spent.
-- **`ticketFor`.**
-  - T3: refuses another account id (including a hybrid local account with the same e-mail), a reused proof, the wrong
-    project/session/provider, an expired proof, and two concurrent burns (exactly one ticket).
-  - T4: the door's prototype has exactly `ticketFor` and `revokeForAudience`.
-- **Redeem.**
-  - T5: two concurrent redeems → one open row; the older is `superseded`, with seconds counted (2 h → +7200 in `agent_usage`).
-  - T6: Turn off between ticket and redeem → no row, and the person's live session stays untouched.
-  - T7: an old-shape `keyStatus` (no `session`) on a grant session never answers `active`; a `g`-ticket without `sessionCheck` is
-    refused.
-- T8: answer schemas; injected throws leak no `mat_`, `mpf_` or key bytes.
-- **Revocation.**
-  - T9: every §5 trigger, including downgrade → upgrade (no revival), INSERT, the audience insert, and a link removed after
-    (no revival).
-  - T9b: the migration-chain, DROP-TABLE-lint and REPLACE-ban tests.
-  - T10: account deletion and the one-batch key removal.
-- **Pages.**
-  - T11: `op=allow` needs `recentSignIn` plus the A-S5 suite.
-  - T12: End/Off scoped to the cookie account (an id belonging to someone else does nothing); Reset is owner-only.
-- **Cells Worker.**
-  - T13: a body with `ticket` → 400; a missing binding → `unavailable`.
-  - T14: the tenant comes from identity; `proof` and the id are stripped; no ticket in the answer.
-  - T15: binding invariants; no public path reaches `agentOutbound` or `AI_GRANT`.
-- T16: `apps/agent` refuses ticket `a` ≠ the token's `aid`.
-- **Relay.**
-  - T17: refuses non-JSON, a missing `Sec-Fetch-Site`, a canvas Origin, and a session without `aid`.
-  - T18: the hub's `link-guests` AND the plane's `ready` → `link-guests`.
-  - T19: no `hasKey`.
-- **Panel.**
-  - T20: `viewOf` for every word; a 410 then Send restarts once, with no auto-retry.
-  - T21: `#agent-ticket` is ignored; the banned words are absent.
-- **Cookies.**
-  - T22: a duplicate `__Host-` → 401; two legacy duplicates → still authenticated on `__Host-`; a U+00A0- or U+2000-prefixed name is
-    ignored.
-  - T23 (WebKit/desktop e2e): a canvas `Domain=` toss changes nobody's identity, and the plane cookie is sent on the cell's
-    credentialed fetch.
-- T24: the observability invariant.
+- **T1** The proof, status and preflight are refused before any D1 read for: a wrong Origin, `null`, `canvas-<p>`, `x-<p>`, `t-<p>`,
+  `render`, `<p>.cloud.maude.sh.evil`, an uppercase host, a missing or wrong `Sec-Fetch-*`, a duplicate `__Host-`, and a preflight
+  asking for other methods or headers.
+  - **T1c (dispatch):** CORS JSON `op:'allow'` and `op:'reset'` → 403 with no row. A CORS GET never yields `text/html` or a CSRF token. An
+    urlencoded or `text/plain` POST from the exact cell Origin → 403. `no-cors`/`same-origin` modes get the uniform 4xx. Navigate answers
+    carry no ACAO.
+  - **T1d:** an encoded twin path is either refused or documented (V2).
+  - **T1b:** other plane paths with `same-site` stay 403.
+- **T2** Viewer, non-member, no grant, wrong provider, unverified e-mail, `delete_since`, a reserved id, or a missing trigger → no proof.
+- **T3** `ticketFor` refuses another account id (including a local account with the same e-mail), a reused proof, wrong
+  project/session/provider, an expiry, and concurrent burns. Its reasons stay in the fixed set.
+- **T4** The door has exactly two methods.
+- **T5** Concurrent redeems → one open row; the superseded one is counted.
+- **T6** Turn off between ticket and redeem → no row, no decrypt, no handout audit, and the live session is untouched.
+- **T7** Old-shape callers are refused.
+- **T8** Answer schemas hold; injected throws leak nothing.
+- **T9** Every trigger, including each audience **UPDATE** path, the removal of a canvas-granted member, owner transfer, and
+  downgrade → upgrade.
+  - **T9b:** migration chain, the drop/rebuild lint (including `ai_project_grants`), the REPLACE ban, atomic rollback, and the runtime
+    trigger check failing closed.
+- **T10** Account deletion; the key-removal batch.
+- **T11** `op=allow` needs `recentSignIn`, the A-S5 suite and the navigate branch.
+- **T12** End and Off are IDOR-scoped. Account › AI keys and `/?ai=off` list and stop a project never opened on that device. Reset is
+  owner-only and bumps the epoch; `Clear-Site-Data` is sent once per browser.
+- **T13** The cells Worker refuses a body ticket and a missing binding.
+- **T14** The tenant comes from identity; the start answer is rebuilt (a ticket-bearing agent answer never reaches the container).
+- **T15** The binding topology (§7).
+- **T16** `a` vs `aid` belt.
+- **T17** The relay refuses non-JSON, a missing `Sec-Fetch-Site`, a canvas Origin and a missing `aid`; the hub honours `aid` only under
+  `MAUDE_PROJECT_TOKEN_KEY`.
+- **T18** Audience AND.
+- **T19** No `hasKey`.
+- **T20** `viewOf` covers every word, plus the edge-failure line; no auto-retry.
+- **T21** Banned words absent.
+- **T22** Cookie duplicates; whitespace names are ignored.
+- **T23** WebKit/desktop: the canvas toss is inert, and the plane cookie is sent on the cell fetch.
+- **T24** Observability invariant.
+- **T25** `/agent/session` → 410; a `g`-less ticket after the flip → refused; `#agent-ticket` has no handler.
 
 **Supersedes** (record as a DDR-253 amendment plus kgai decisions):
-- plan Task 2.5's control-plane hand-off;
-- decision `cloud-agent-ticket-bound-to-email-click-to-start` (mechanism replaced by the proof's account id = the session's `aid`;
-  intent kept);
+- Task 2.5's hand-off;
+- `cloud-agent-ticket-bound-to-email-click-to-start` (its mechanism; the intent is kept);
 - A-S5 as the per-session gate (kept for consent);
-- relay contract `/sessions/start {ticket}`;
+- the relay contract's `/sessions/start {ticket}`;
 - `relay.ts:583-587` `hasKey:null`;
-- the `agent-control.mjs` header residual (restated);
-- DDR-253 §4 *Delivery* (now: standing per-project consent + a per-start browser proof).
+- the `agent-control.mjs` residual (restated);
+- DDR-253 §4 *Delivery*.
 
-**Not superseded:**
-- the fair-use cap (DDR-253 §8, Task 2.6);
-- the 100 M runaway guard.
+**Not superseded:** the fair-use cap and the Task 2.6 runaway guards.
 
-**Withdrawn from rev 2 (by OD2 and OD3):**
-- the per-account cap of 2, the daily per-grant budget, the 5 M grant ceiling;
-- the daily e-mail;
-- the HMAC proof format (now opaque);
-- `/agent/proof` and `/agent/status` as separate paths.
+**Withdrawn in rev 4:** rev 3's §6 fate-sharing claim.
 
-## 10. Panel states and copy (CONTRACT §3/§4)
+## 10. Panel and page copy (CONTRACT §3/§4)
 
-| State | Panel | Action |
+| State / place | Copy | Action |
 | --- | --- | --- |
-| `ready` | the chat only; composer "Ask AI…" | — |
+| `ready` | the chat only; "Ask AI…" | — |
 | starting | "Starting AI…" | — |
-| after a restart | divider "AI started fresh. It doesn't remember the messages above." | — |
+| after a restart | "AI started fresh. It doesn't remember the messages above." | — |
 | `allow` | "AI here runs on your own AI key." | **Turn on AI** |
-| project page (plane) | "Turn on AI in Studio site?" · "Project studio-site, owned by Tereza. AI can use your Anthropic key while you work here." · **"Set a spend limit in your Anthropic account. Maude doesn't limit it."** | **Turn on AI** · Cancel |
-| Account › AI keys (top line) | "Your provider bills you directly. Set a spend limit there." | — |
+| `allow` after a billing change or reset | "AI is off in this project. Turn it on again to use it." | **Turn on AI** |
+| project page | "Turn on AI in Studio site?" · "Project studio-site, owned by Tereza. AI can use your keys below while you work here." · the provider line · "You can turn this off from any device in Account › AI keys." | **Turn on AI** · Cancel |
+| provider line: Anthropic | "Set a monthly spend limit for this key's workspace in the Anthropic Console. Maude doesn't limit it." | — |
+| provider line: OpenAI | "Use prepaid credit with auto-recharge off; that's what stops spending. Maude doesn't limit it." | — |
+| provider line: Gemini | "Google doesn't stop spending at a budget. Set a quota, or use a key in its own Google Cloud project. Maude doesn't limit it." | — |
+| AI keys (top) | "Use a separate key just for Maude. Your provider bills you directly." | — |
 | `key` | "Add your AI key to use AI here." | **Add key** |
 | `signin` | "Sign in to Maude Cloud to use AI." | **Sign in** |
-| superseded here | "AI stopped here because it started again in Studio site somewhere else. Your work is saved." | — |
-| key removed mid-run | "Your key was removed, so AI stopped. Your work is saved." | **Add key** |
-| turned off (by you, a role change, a link, a reset) | "AI is off in this project." | **Turn on AI** |
-| panel menu (any state with a grant) | — | **Turn off AI here** |
-| `disabled` | "AI is turned off for your account." | **Open Account** |
-| `link-guests` | existing NOTES.linkGuests (R5-S1 rewording still owed) | — |
-| `unavailable` | "AI can't be reached right now. Your work is saved." | **Retry AI** |
+| `unreachable` (edge 400/431 on status) | "Maude Cloud can't be reached from this browser. To stop AI, turn it off from another device in Account › AI keys." | — |
+| superseded | "AI stopped here because it started again in Studio site somewhere else. Your work is saved." | — |
+| key removed | "Your key was removed, so AI stopped. Your work is saved." | **Add key** |
+| panel menu | — | **Turn off AI here** |
+| `/?ai=off` | "Turn off AI on your keys" | **Turn off everywhere** |
+| `disabled` / `link-guests` / `unavailable` | as rev 3 | as rev 3 |
+
+**Verify V3, before shipping the provider lines:** check each provider's current hard spend control. The lines above are the reviewers'
+reading as of 2026-12-03.
 
 ## 11. Residuals the owner must accept
 
-- **R1.** Code execution anywhere in project P's cell container, or a main-origin XSS, can start and drive AI sessions as a person
-  who turned on AI in P.
-  - Scope of "anywhere in the container": the hub, the studio child, and the build worker until V1 closes.
-  - When: while any tab of P is open, including background tabs, and for up to 4 h after, for the last session.
-  - Limits: one session at a time, only in P, never the key, always visible in Running now, and gone once the cause is fixed (P1, P3).
-  - Today the same code also needs one click on a plane page.
-- **R2.** A replaced key for the same provider keeps the grant (DDR-253 §4).
-- **R3.** **No Maude-side money limit** (OD2). The person's provider spend limit is the only bound. Under R1 an attacker can spend up
-  to that limit before the person notices in Running now or at the provider. The fair-use cap bounds our container hours, not their
-  money.
-- **R4.** R5-S1 (judging the audience at share time) is still owed. The audience-revokes-grant rule removes the "remove the link and
-  AI is back" half.
+- **R1.** Code execution in P's hub or studio child, or a main-origin XSS, can start and drive AI sessions as a person who turned on AI
+  in P, but never create a grant for them.
+  - **When:** while any P tab is open, and for up to 4 h after, for the last session.
+  - **Limits:** one session at a time, only in P, never the key. Visible in Running now from any device.
+  - **Persistence:**
+    - after a studio-child compromise is fixed: none;
+    - after a **hub** compromise: a cached shell can live until its cache entry expires. Reset clears it in Chromium and Firefox, not
+      reliably in WebKit or the desktop app.
+  - **Comparison:** today the same code also needs one plane click per session.
+- **R2.** A replaced key for the same provider keeps the grant.
+- **R3.** No Maude-side money limit (OD2).
+  - The person's provider control is the bound: a hard workspace limit at Anthropic, prepaid credit at OpenAI. **For a postpaid Gemini key
+    there is no hard bound at the provider either** unless a quota or a separate project is set, and the copy says so.
+  - The actors are wider than R1: prompt injection from co-member content can steer one of the person's own turns for up to 20 min and
+    the 100 M-token runaway guard (A-N8).
+  - A stolen plane cookie plus an existing grant can spend without `recentSignIn` (A-N6), the same as today's click-through.
+- **R4.** R5-S1 (share-time audience check) is still owed. Every insert or update of an audience now revokes.
 - **R5.** P4's cut-over signs everyone out of the plane once.
-- **R6.** A cookie bomb on `/agent/p/<P>` during a live session leaves it running for up to 4 h (§6). The levers are the provider
-  console or clearing site cookies. The structural fix is a separate registrable domain for canvases.
+- **R6.** In the attacked browser an R1 actor can make every in-browser Off unreachable. The guaranteed levers are another device or
+  browser (≤ 60 s), the provider console, and clearing site data. Against a non-R1 bomber, `/?ai=off` is guaranteed too.
+- **R7.** A compromised cells Worker can revoke every project's grants (the safe direction; one re-consent each).
 
 **Open questions (recommendation first):**
-1. Accept R1, R3 and R6? *Yes.* Option B (§13) is the fallback.
-2. Consent receipt e-mail when AI is turned on (not daily): *keep.* It is the only signal that a stolen plane session granted
-   something.
-3. Who may use "Reset AI in this project": *the owner and the operator.*
-4. Context after an idle restart: *divider now; replay later.*
+1. Accept R1, R3 and R6 as restated? *Yes.* Option B (§12) is the fallback, and it removes R1's zero-click part.
+2. Reset: *owner + operator.*
+3. Consent receipt e-mail: *keep* (not daily).
 
-## 12. G-D2 findings: where each is answered
+## 12. Option B, costed
+
+Option B keeps tickets.
+- **How it works:** the panel sets a per-tab `sessionStorage` nonce, navigates to the plane page, and on return skips the confirm card.
+- **Security:** each session needs a plane click that main-origin code cannot make.
+- **Still needed:** P1–P6, §4 and §2.3.
+- **Cost:** 2 clicks and 2 page loads per session, again after every idle period.
+- **Recommendation:** A, with R1, R3 and R6 accepted; B if not.
+
+## 13. G-D3 findings: where each is answered
+
+**Defender should-fix:**
+
+| Finding | Answer |
+| --- | --- |
+| SF1 (fate-sharing fails against R1) | §6, R6, copy |
+| SF2 (shared-path dispatch) | §2.1 dispatch, T1c |
+| SF3 (audience appears by UPDATE) | §5 audience triggers, T9 |
+| SF4 (not every provider has a hard limit) | §10 provider lines, R3, V3 |
+| SF5 (P1–P3 not precise enough) | P1–P3 |
+| SF6 (G8 is a denylist) | G8 synthesized bodies |
+| SF7 (binding topology, start answer passed through) | T15 topology, rebuilt answer, T14 |
+| SF8 (old issuer still live) | G10, T25 |
+
+**Defender notes:**
+
+| Note | Answer |
+| --- | --- |
+| N1 (`aid` vs agent token) | the belt is named; the hub takes `aid` from the session |
+| N2 (dedicated key; C2 required) | dedicated-key `aid`; C2 required |
+| N3 (V1 hedge) | V1 is a hard gate |
+| N4 (proof budget races) | the budget is a throttle, not a bound |
+| N5 (`revokeForAudience` reach) | R7 |
+| N6 (opener handle) | COOP + `noopener` |
+| N7 (audit and decrypt before the batch) | batch → decrypt → audit order |
+| N8 (existing reserved ids) | P5 sweep |
+| N9 (`ticketFor` reasons) | fixed reasons |
+| N10 (billing-change re-consent) | copy |
+| N11 (old callers) | T7 red-first |
 
 **Attacker:**
-- **B1 / C1** (service-worker persistence): P1–P3 are prerequisites; R1 is restated (§3, §11); plus Reset (§5).
-- **S1** (project in path, reserved names): `/agent/p/<project>` + exact Origin (§2.2); P5.
-- **S2** (Cookie Chaos, cookie bomb): P4 byte-exact parsing (prerequisite) + the fate-sharing Off (§6).
-- **S3** (bind on account id): H1 (§8) + verified e-mail.
-- **S4** (spend): OD2 drops caps; one-session race fixed in SQL (§4).
-- **S5** (trigger holes): INSERT, REPLACE, purge and `WHEN` triggers + tests (§5).
-- **N1, N2:** §3. **N3:** opaque proof. **N4:** fail-closed Fetch Metadata. **N5:** `no-store`, `Vary`, no Private-Network allow.
-  **N6:** G0 covers zone logs. **N7:** receipt with id, no links. **N8:** Turn off beside End. **N9:** `SameSite=Lax` pinned (P4).
-  **N10:** the audience revokes.
 
-**Defender:**
-- **S1** (hours accounting): `closeRows`. **S2** (cap races): the one-session race in SQL; other caps withdrawn.
-- **S3** (trigger durability): durability tests. **S4** (R1 too narrow): R1 restated, V1.
-- **S5** (deploy order): G5 before G4 + old-caller refusal. **S6** (duplicate-cookie DoS): duplicates refused only on `__Host-`.
-- **S7** (per-account ceiling): withdrawn per OD2, named as R3. **S8** (same-site gate): exact `edge.mjs` exemption.
-- **S9** (reserved names): P5.
-- **N1:** G8 is a gate. **N2:** G0 scope. **N3:** burn-first on the hash. **N4:** opaque proof. **N5:** budget per account + project,
-  after the gates. **N6:** T23. **N7:** IDOR scoping. **N8:** `delete_since`. **N9:** H1. **N10:** the session id is checked in
-  `ticketFor`, and a failed start revokes the agent token.
-- **N11:** wording fixed (§2.2). **N12:** C2 lists; correction: the studio *does* read one cookie, the desktop-only `maude_k_*` in
-  `apps/studio/shell/api-key.ts:264`, which is out of scope. **N13:** duplicate rows closed before the index. **N14:** no auto-retry,
-  and the copy names the project.
-
-## 13. Option B, costed (keep tickets; the panel auto-continues)
-
-**How it works:**
-1. The panel's Start sets a per-tab `sessionStorage` nonce.
-2. It navigates to the plane.
-3. On return with `#agent-ticket`, a matching nonce younger than 2 min skips the confirm card.
-
-**Security:** identical to today. Every session needs one click on a plane page, which main-origin code cannot click
-(`frame-ancestors 'none'`).
-
-**What it still needs:** P1–P5, §4's supersede (lockout) and §2.3's CORS status.
-
-**Cost:** 2 clicks and 2 page loads per session, repeated after every 10-min idle, plus transcript persistence across the navigation.
-
-**Recommendation:** A, with R1, R3 and R6 accepted; B if not.
+| Finding | Answer |
+| --- | --- |
+| B1 (cached shell) | P6 cache pinning + Reset epoch `Clear-Site-Data` + R1 restated |
+| S1 (encoded twin path) | `/?ai=off` root lever, another device, V2 |
+| S2 (repo `.tsx` is JS on the main origin) | P2 never `'self'`; P3 covers transpiled sources |
+| S3 (audience triggers) | §5 |
+| S4 (op allowlist) | §2.1 dispatch, T1c |
+| S5 (triggers fail open) | atomic migration, runtime trigger check, restore runbook, lint covers `ai_project_grants` |
+| N1 (who mints `aid`) | §8 invariant |
+| N2 (page probing) | Can-edit first, uniform 4xx, COOP |
+| N3 (rollout collision) | shared batch before the flip; G10 at the flip |
+| N4 (WebKit `Clear-Site-Data`) | WebKit caveat |
+| N5 (stale workers) | P1 cleanup |
+| N6 (stolen plane cookie) | R3 |
+| N7 (read replicas) | primary reads |
+| N8 (injection actor) | R3 |
+| N9 (edge-failure line) | `unreachable` copy |
