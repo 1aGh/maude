@@ -552,6 +552,7 @@ function withSession<T extends unknown[]>(
   // #206 — a CLI server stepping down for the app's sidecar refuses new writes (shell/cli-yield.ts)
   // sec-loopback-bearer §7 — a desktop-started server needs its key from every main-origin caller
   return (req, ...rest) =>
+    serviceWorkerRefusal(req, 'studio') ??
     mainOriginKeyRefusal(req) ??
     yieldRefusal(req) ??
     runWithAccess(http.accessOf(req), () =>
@@ -641,6 +642,10 @@ function startServer(port: number, hostname = V4_LOOPBACK): BunServer {
     maxRequestBodySize: MAX_REQUEST_BODY,
     routes: SERVER_ROUTES,
     async fetch(req, srv) {
+      // G-D2 C1 — no service worker on the main origin either (see serviceWorkerRefusal; the
+      // routes half is in `withSession`).
+      const swRefused = serviceWorkerRefusal(req, 'studio');
+      if (swRefused) return swRefused;
       // sec-loopback-bearer §7 — first, before any WebSocket upgrade below (main listener only:
       // the canvas and capture listeners keep their own frame-capability model)
       const keyRefused = mainOriginKeyRefusal(req);
@@ -871,6 +876,10 @@ async function seesRoomCanvas(access: Access, slug: string): Promise<boolean> {
  * CSP `worker-src` falls back to `script-src 'self'`, so a canvas could otherwise register a worker
  * that outlives its frame and answers later frames on the shared origin. The browser marks the
  * worker script fetch (and its updates) with `Service-Worker: script`; no canvas needs one.
+ *
+ * G-D2 C1 (2026-12-03) — nor does the studio MAIN origin (`withSession` + the main `fetch`): one
+ * script execution there could register a repo file as a worker for `/` that answers every later
+ * visit and survives the fix and a rebuild. The studio itself registers none.
  */
 function serviceWorkerRefusal(req: Request, listener: string): Response | null {
   if (!req.headers.get('service-worker')) return null;
