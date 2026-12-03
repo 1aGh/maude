@@ -40,6 +40,23 @@ export const MIME: Record<string, string> = {
   '.ogg': 'audio/ogg',
 };
 
+/**
+ * G-D2 C1 (2026-12-03) — the repo files a browser would EXECUTE when typed as script. On the MAIN
+ * origin they go out as text: typed as JavaScript, a co-member's (or a prompt-injected AI's) repo
+ * file is a valid service-worker script and a `<script src>` any `'self'` policy admits — the
+ * persistence anchor of chain C1. Nothing on the main origin needs one as script: canvases run on
+ * the canvas origin and their imports are built in-process (access/closure.ts), never fetched; a
+ * legacy `.html` canvas page is an opaque sandbox (REPO_HTML_CSP) whose classic `<script src>` of
+ * a repo `.js` no longer runs (named regression, accepted for the main origin).
+ */
+const REPO_SCRIPT_EXTS = new Set(['.js', '.mjs']);
+
+/** The Content-Type of a served REPO file (`e` from `ext`); `mainOrigin` = not a canvas frame. */
+export function repoFileContentType(e: string, { mainOrigin }: { mainOrigin: boolean }): string {
+  if (mainOrigin && REPO_SCRIPT_EXTS.has(e)) return 'text/plain; charset=utf-8';
+  return MIME[e] || 'application/octet-stream';
+}
+
 export function ext(p: string): string {
   const i = p.lastIndexOf('.');
   return i === -1 ? '' : p.slice(i).toLowerCase();
@@ -86,10 +103,15 @@ export function cacheControlFor(absPath: string): { cacheControl: string; addEta
  * cache, ours or anyone's in front of us, fetch it again. `serveFile` ignores
  * the query, so the old URL keeps working for anything that still asks for it.
  */
-export async function serveIndexHtml(extraHeaders: Record<string, string> = {}): Promise<Response> {
+export async function serveIndexHtml(
+  extraHeaders: Record<string, string> = {},
+  { nonce }: { nonce?: string } = {}
+): Promise<Response> {
   const index = Bun.file(join(CLIENT_DIR, 'index.html'));
   if (!(await index.exists())) return new Response('Not found', { status: 404 });
   let html = await index.text();
+  // G-D2 C1 — the page's own scripts carry the response's nonce (studioPageCsp `script-src`).
+  if (nonce) html = html.replace(/<script\b/g, `<script nonce="${nonce}"`);
   for (const name of ['client.bundle.js', 'styles.css']) {
     const built = Bun.file(join(DIST_DIR, name));
     if (!(await built.exists())) continue;

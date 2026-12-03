@@ -28,7 +28,13 @@ describe('the main listener installs no service workers (boot)', () => {
     const main = `http://localhost:${port}`;
 
     // the fetch fall-through (repo files), the route table (`/_health`, `/`) and the client lane
-    for (const p of ['/.design/sw-cache.js', '/sw.mjs', '/_health', '/', '/_client/client.bundle.js']) {
+    for (const p of [
+      '/.design/sw-cache.js',
+      '/sw.mjs',
+      '/_health',
+      '/',
+      '/_client/client.bundle.js',
+    ]) {
       const r = await fetch(`${main}${p}`, { headers: SW });
       expect(`${p} ${r.status}`).toBe(`${p} 403`);
       expect(await r.text()).toContain('service worker');
