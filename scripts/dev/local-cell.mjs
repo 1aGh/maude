@@ -55,6 +55,8 @@ function arg(name, fallback = null) {
     : fallback;
 }
 const has = (name) => process.argv.includes(`--${name}`);
+/** The local cloud-agent harness (scripts/dev/LOCAL-AGENT.md). `MAUDE_LOCAL_AGENT=1` so up.sh kits pass it. */
+const agentOn = has('agent') || process.env.MAUDE_LOCAL_AGENT === '1';
 
 if (has('help')) {
   process.stdout.write(`local-cell — the sync stack on your laptop, from source
@@ -68,6 +70,11 @@ if (has('help')) {
                   before picture: with --no-watch this is the bug, live.
   --no-peer       skip the desktop-side project (cloud side only)
   --keep          do not delete the scratch dir on exit
+  --agent         also run the cloud AI chat locally (dev only): starts
+                  scripts/dev/local-agent.mjs (Bun + Docker, the real sidecar
+                  image) and points the cell's relay at it. Same as
+                  MAUDE_LOCAL_AGENT=1. A stub model answers unless
+                  MAUDE_DEV_AGENT_KEY is set. See scripts/dev/LOCAL-AGENT.md.
   --help
 
 Prepared for you on boot:
@@ -427,6 +434,10 @@ async function main() {
     ...(has('no-watch') ? { MAUDE_NO_WATCH: '1' } : {}),
     ...(has('no-events') ? { MAUDE_FILE_EVENTS: '0' } : {}),
   };
+  // The cell must never see a provider key: only the harness reads it (and drops it from its own env).
+  env.MAUDE_DEV_AGENT_KEY = undefined; // spawn() drops undefined values
+
+  const agent = agentOn ? await startLocalAgent(env, cellHome) : null;
 
   const hub = spawn('node', [join(REPO_ROOT, 'apps/hub/src/server.mjs')], {
     env,
@@ -474,6 +485,15 @@ async function main() {
       line(`      cat ${join(peerDesign, '_sync.json')} | jq .files      # the doručenka`);
     }
     line();
+    if (agent) {
+      line(`  THE AI CHAT (dev harness, ${agent.mode}) — sign in above, then either`);
+      line(
+        `      open http://127.0.0.1:${agent.controlPort}/agent/start   (a fresh single-use ticket)`
+      );
+      line('      or press Start in the AI panel (it goes to the same fake control plane).');
+      line(`      prove it end to end:  bun scripts/dev/local-agent-smoke.mjs --hub ${base}`);
+      line();
+    }
     line('  Assert the whole loop automatically:');
     line();
     line(`      node scripts/dev/journal-e2e.mjs --hub ${base} --token ${token} --repo ${repoDir}`);
@@ -482,7 +502,9 @@ async function main() {
     line();
   }, 2500);
 
-  const bye = () => {
+  const bye = async () => {
+    // The harness removes its sidecar containers on SIGTERM: let it finish before the cell goes.
+    if (agent) await agent.stop();
     hub.kill('SIGTERM');
     if (!keep) {
       setTimeout(() => {
@@ -505,6 +527,130 @@ async function main() {
     if (!keep && existsSync(root)) rmSync(root, { recursive: true, force: true });
     process.exit(code ?? 1);
   });
+}
+
+/* ------------------------------------------------- the local AI (dev only) */
+
+/**
+ * `--agent` / MAUDE_LOCAL_AGENT=1: start scripts/dev/local-agent.mjs (Bun + Docker) and point the cell's
+ * relay at it. Mutates `env` (the hub's): agents on, the relay's agent URL, and a "dashboard" (the fake
+ * control plane) so the AI panel's Start button has somewhere to go. Never touches the fleet.
+ */
+async function startLocalAgent(env, cellHome) {
+  const frontPort = Number(process.env.MAUDE_LOCAL_AGENT_PORT ?? port + 150);
+  const controlPort = frontPort + 1;
+  // A throwaway HOME (the harness reads no config of yours) with a `claude` that refuses on PATH, so
+  // nothing in it can reach your real Claude login or keychain. Docker keeps working through DOCKER_HOST.
+  const stubBin = join(cellHome, 'bin');
+  mkdirSync(stubBin, { recursive: true });
+  writeFileSync(
+    join(stubBin, 'claude'),
+    '#!/bin/sh\necho "local-cell: no claude here" >&2\nexit 1\n',
+    {
+      mode: 0o755,
+    }
+  );
+  let dockerHost = process.env.DOCKER_HOST ?? '';
+  if (!dockerHost) {
+    const { execFileSync } = await import('node:child_process');
+    try {
+      dockerHost = execFileSync(
+        'docker',
+        ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+        {
+          encoding: 'utf8',
+        }
+      ).trim();
+    } catch {
+      throw new Error(
+        '--agent needs Docker: `docker context inspect` failed (is Docker Desktop running?)'
+      );
+    }
+  }
+  const agentEnv = {
+    PATH: `${stubBin}:${process.env.PATH ?? ''}`,
+    HOME: cellHome,
+    XDG_CONFIG_HOME: join(cellHome, '.config'),
+    TMPDIR: process.env.TMPDIR ?? '/tmp',
+    DOCKER_HOST: dockerHost,
+    ...(process.env.MAUDE_DEV_AGENT_KEY
+      ? { MAUDE_DEV_AGENT_KEY: process.env.MAUDE_DEV_AGENT_KEY }
+      : {}),
+    ...(process.env.AGENT_KILL ? { AGENT_KILL: process.env.AGENT_KILL } : {}),
+    ...(process.env.MAUDE_LOCAL_AGENT_STRICT
+      ? { MAUDE_LOCAL_AGENT_STRICT: process.env.MAUDE_LOCAL_AGENT_STRICT }
+      : {}),
+  };
+  const child = spawn(
+    process.env.MAUDE_BUN ?? 'bun',
+    [
+      join(REPO_ROOT, 'scripts/dev/local-agent.mjs'),
+      '--hub',
+      `http://127.0.0.1:${port}`,
+      '--port',
+      String(frontPort),
+      '--control-port',
+      String(controlPort),
+      '--project',
+      env.MAUDE_TENANT_ID || 'local',
+      '--shell-origin',
+      `http://studio.cell.localhost:${port}`,
+      '--email',
+      ADMIN_EMAIL,
+      ...(process.env.MAUDE_LOCAL_AGENT_IMAGE
+        ? ['--image', process.env.MAUDE_LOCAL_AGENT_IMAGE]
+        : []),
+    ],
+    { env: agentEnv, stdio: 'inherit' }
+  );
+  let exited = null;
+  const gone = new Promise((res) =>
+    child.on('exit', (code) => {
+      exited = code ?? 1;
+      res(exited);
+    })
+  );
+  const deadline = Date.now() + 60_000;
+  let mode = null;
+  while (Date.now() < deadline && exited === null) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${controlPort}/status`, {
+        signal: AbortSignal.timeout(1000),
+      });
+      if (r.ok) {
+        mode = (await r.json()).mode;
+        break;
+      }
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (!mode) {
+    child.kill('SIGTERM');
+    throw new Error(
+      `the local agent harness did not come up${exited !== null ? ` (exit ${exited})` : ''}`
+    );
+  }
+  Object.assign(env, {
+    MAUDE_AGENTS_ENABLED: '1',
+    MAUDE_AGENT_URL: `http://127.0.0.1:${frontPort}`,
+    HUB_DASHBOARD_URL: `http://127.0.0.1:${controlPort}`,
+    PATH: `${stubBin}:${env.PATH ?? ''}`,
+  });
+  line(
+    `[local-cell] local AI harness up (${mode}) on 127.0.0.1:${frontPort} / control 127.0.0.1:${controlPort}`
+  );
+  return {
+    child,
+    mode,
+    controlPort,
+    async stop() {
+      if (exited !== null) return;
+      child.kill('SIGTERM');
+      await Promise.race([gone, new Promise((r) => setTimeout(r, 10_000))]);
+    },
+  };
 }
 
 main().catch((err) => {
