@@ -36,7 +36,7 @@ import type { AclCheck } from '../access/filters.ts';
 import type { AccessClaim } from '../access/scope.ts';
 import { canvasSlugFromRel } from '../canvas-slug.ts';
 import { allSpecs } from '../routes/index.ts';
-import { killProc, makeSandbox, nextPort } from './_helpers.ts';
+import { killProc, makeSandbox, nextPort, TEST_BUILD_AS } from './_helpers.ts';
 import { stubDeps } from './_route-stubs.ts';
 
 const STUDIO = join(import.meta.dir, '..');
@@ -373,6 +373,7 @@ async function spawnStudio(
       NODE_ENV: 'test',
       MAUDE_NO_AUTOBUILD: '1',
       MAUDE_MACHINE_FILE: join(root, '.design', '_state', 'machine.json'),
+      MAUDE_BUILD_AS: TEST_BUILD_AS,
       ...env,
     },
     stdout: 'pipe',
