@@ -385,10 +385,9 @@ interface RunResult {
   timedOut?: boolean;
 }
 
-/** Run `git <args>` in `dir`. `tokenRemote` (when given) replaces the `origin`
- *  URL's userinfo with the token for this one invocation via `-c` config so the
- *  PAT never lands in the on-disk remote URL or the process title's argv beyond
- *  the ephemeral child. `timeoutMs` (DDR-133) hard-kills a stalled child so the
+/** Run `git <args>` in `dir`. `env` merges over the process env — the only channel a
+ *  token may take (`tokenHeaderEnv`, G-D5 C3: never the argv, which every uid can read
+ *  from /proc). `timeoutMs` (DDR-133) hard-kills a stalled child so the
  *  network paths can never hang the UI / the unattended poll. */
 function runGit(
   dir: string,
@@ -1290,9 +1289,8 @@ async function pushSystem(
   // With a token, inject it via an ephemeral http.extraheader (never lands on
   // disk). Without one, fall through to the user's configured credential helper /
   // SSH agent — the phase-27 "I cloned with system git" publish path.
-  const args = tokenHeaderArgs(token);
-  args.push(...HARDENED_REMOTE_FLAGS, 'push', remote, branch || 'HEAD');
-  const r = await runGit(dir, args);
+  const args = [...HARDENED_REMOTE_FLAGS, 'push', remote, branch || 'HEAD'];
+  const r = await runGit(dir, args, tokenHeaderEnv(token));
   if (r.code === 0) return { ok: true };
   // 127 = no git binary on PATH (the ssh-remote-but-no-CLI case; ssh always routes here).
   if (r.code === 127)
@@ -1315,17 +1313,28 @@ function isSafeGitPositional(v: string): boolean {
   return SAFE_GIT_POSITIONAL.test(v);
 }
 
-/** Ephemeral `git -c http.<github>.extraheader=…` args carrying a token as HTTPS
- *  basic auth, or `[]` when no token (fall back to the user's credential helper). The
- *  header is per-invocation so the PAT never lands in the on-disk remote URL — AND it
- *  is SCOPED to `https://github.com/` (not the global `http.extraheader`): git attaches
- *  it only to a request whose curl-RESOLVED host is github.com, so a poisoned remote
- *  that WHATWG reads as github.com but curl dials elsewhere never receives the PAT
- *  (F1 defense-in-depth, on top of the isTrustedTokenHost strict-validate). */
-function tokenHeaderArgs(token: string | undefined): string[] {
-  if (!token) return [];
+/** Ephemeral `http.<github>.extraheader` config carrying a token as HTTPS basic auth, or
+ *  `undefined` when no token (fall back to the user's credential helper). The header is
+ *  per-invocation so the PAT never lands in the on-disk remote URL — AND it is SCOPED to
+ *  `https://github.com/` (not the global `http.extraheader`): git attaches it only to a
+ *  request whose curl-RESOLVED host is github.com, so a poisoned remote that WHATWG reads
+ *  as github.com but curl dials elsewhere never receives the PAT (F1 defense-in-depth, on
+ *  top of the isTrustedTokenHost strict-validate).
+ *
+ *  G-D5 C3 — through the child's ENVIRONMENT (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`, git ≥ 2.31),
+ *  never a `-c` argument: `/proc/<pid>/cmdline` is readable by every uid (in a cell, the
+ *  canvas build worker), `environ` only by the same uid. Appended after any GIT_CONFIG_*
+ *  entries the process env already carries. */
+function tokenHeaderEnv(token: string | undefined): Record<string, string> | undefined {
+  if (!token) return undefined;
   const auth = Buffer.from(`x-access-token:${token}`).toString('base64');
-  return ['-c', `http.https://github.com/.extraheader=Authorization: Basic ${auth}`];
+  const prior = Number.parseInt(process.env.GIT_CONFIG_COUNT ?? '0', 10);
+  const n = Number.isSafeInteger(prior) && prior > 0 ? prior : 0;
+  return {
+    GIT_CONFIG_COUNT: String(n + 1),
+    [`GIT_CONFIG_KEY_${n}`]: 'http.https://github.com/.extraheader',
+    [`GIT_CONFIG_VALUE_${n}`]: `Authorization: Basic ${auth}`,
+  };
 }
 
 function isNonFastForward(blob: string): boolean {
@@ -1437,9 +1446,8 @@ async function pullSystem(
   if (!isSafeGitPositional(remote) || (branch && !isSafeGitPositional(branch))) {
     return { ok: false, error: 'Invalid remote or draft name.' };
   }
-  const args = tokenHeaderArgs(token);
-  args.push(...HARDENED_REMOTE_FLAGS, 'pull', '--no-rebase', remote, branch || 'HEAD');
-  const r = await runGit(dir, args);
+  const args = [...HARDENED_REMOTE_FLAGS, 'pull', '--no-rebase', remote, branch || 'HEAD'];
+  const r = await runGit(dir, args, tokenHeaderEnv(token));
   if (r.code === 0) return { ok: true };
   if (r.code === 127)
     return {
@@ -1506,9 +1514,9 @@ export async function gitFetchRemote(
       // System git (auto-preferred when present — DDR-133): attach the token header
       // ONLY for a trusted-host HTTPS remote (else fall back to the user's own
       // credential helper); an ssh remote authenticates with the user's own key.
-      const args = trustedHttp ? tokenHeaderArgs(token) : [];
-      args.push(...HARDENED_REMOTE_FLAGS, 'fetch', '--prune', remote);
-      const r = await runGit(dir, args, undefined, FETCH_TIMEOUT_MS);
+      const args = [...HARDENED_REMOTE_FLAGS, 'fetch', '--prune', remote];
+      const env = trustedHttp ? tokenHeaderEnv(token) : undefined;
+      const r = await runGit(dir, args, env, FETCH_TIMEOUT_MS);
       if (r.timedOut)
         return {
           ok: false,
@@ -2154,9 +2162,8 @@ async function remoteAheadBehindSystem(
   }
   // Token only when the caller vetted a trusted HTTPS host; harden the transport
   // allowlist at the git layer too (defense-in-depth behind classifyRemoteUrl).
-  const args = token ? tokenHeaderArgs(token) : [];
-  args.push(...HARDENED_REMOTE_FLAGS, 'fetch', remote, branch);
-  const f = await runGit(dir, args, undefined, PROBE_TIMEOUT_MS);
+  const args = [...HARDENED_REMOTE_FLAGS, 'fetch', remote, branch];
+  const f = await runGit(dir, args, tokenHeaderEnv(token), PROBE_TIMEOUT_MS);
   if (f.timedOut) throw new Error('remote probe timed out');
   if (f.code !== 0) throw new Error(f.stderr.trim() || 'fetch failed');
   const counts = await runGit(dir, [
