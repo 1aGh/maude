@@ -59,7 +59,7 @@ describe('the routine check is one row, and real history survives it', () => {
     const { env } = fresh();
     const res = await handleOperatorRoutes(
       new Request('https://cloud.maude.sh/operator/projects/alligators', {
-        headers: { cookie: 'maude_session=s' },
+        headers: { cookie: '__Host-maude_session=s' },
       }),
       env,
       { account: OPERATOR, ctx: { waitUntil: (p) => p } }

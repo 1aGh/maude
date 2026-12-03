@@ -520,7 +520,7 @@ async function ticketRoute({ at = NOW } = {}) {
       'sec-fetch-mode': 'navigate',
       'sec-fetch-dest': 'document',
       'content-type': 'application/x-www-form-urlencoded',
-      cookie: `maude_session=${cookie}`,
+      cookie: `__Host-maude_session=${cookie}`,
     },
     body: new URLSearchParams({ csrf, project: 'alligators', provider: 'anthropic' }).toString(),
   });

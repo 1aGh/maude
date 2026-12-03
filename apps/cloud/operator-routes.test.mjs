@@ -57,7 +57,7 @@ const SESSION = 'sess_operator';
 
 const get = (path, headers = {}) =>
   new Request(`https://cloud.maude.sh${path}`, {
-    headers: { cookie: `maude_session=${SESSION}`, ...headers },
+    headers: { cookie: `__Host-maude_session=${SESSION}`, ...headers },
   });
 
 function post(path, fields, { session = SESSION } = {}) {
@@ -66,7 +66,7 @@ function post(path, fields, { session = SESSION } = {}) {
     method: 'POST',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
-      ...(session ? { cookie: `maude_session=${session}` } : {}),
+      ...(session ? { cookie: `__Host-maude_session=${session}` } : {}),
     },
     body,
   });

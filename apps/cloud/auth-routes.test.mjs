@@ -37,7 +37,7 @@ async function signup(env, { email = 'alice@example.com', password = PASSWORD } 
     env
   );
   const cookie = res.headers.get('set-cookie') ?? '';
-  return { res, session: /maude_session=([^;]+)/.exec(cookie)?.[1] };
+  return { res, session: /__Host-maude_session=([^;]+)/.exec(cookie)?.[1] };
 }
 
 test('signup sets a session, records consent, and lands signed in', async () => {
@@ -53,7 +53,7 @@ test('signup sets a session, records consent, and lands signed in', async () => 
 
   const who = await worker.fetch(
     new Request('https://cloud.test/auth/session', {
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -103,18 +103,18 @@ test('login round-trips; logout revokes the row, not just the cookie', async () 
     env
   );
   assert.equal(login.status, 303);
-  const session = /maude_session=([^;]+)/.exec(login.headers.get('set-cookie'))[1];
+  const session = /__Host-maude_session=([^;]+)/.exec(login.headers.get('set-cookie'))[1];
 
   await worker.fetch(
     new Request('https://cloud.test/auth/logout', {
       method: 'POST',
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
   const after = await worker.fetch(
     new Request('https://cloud.test/auth/session', {
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -206,7 +206,7 @@ test('a successful Google callback sets the session and clears the oauth jar as 
       assert.equal(res.headers.get('location'), '/');
       const cookies = res.headers.getSetCookie();
       assert.equal(cookies.length, 2, 'session set + oauth clear must be separate headers');
-      const session = cookies.find((c) => c.startsWith('maude_session='));
+      const session = cookies.find((c) => c.startsWith('__Host-maude_session='));
       assert.ok(session, 'session cookie present');
       assert.ok(!/Max-Age=0/.test(session), 'session cookie must not be born expired');
       const oauth = cookies.find((c) => c.startsWith('maude_oauth='));
@@ -272,7 +272,7 @@ test('grant mint: owner gets one, a stranger and a guest both get the SAME 404',
   const mine = await worker.fetch(
     new Request('https://cloud.test/api/projects/alligators/token', {
       method: 'POST',
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -287,7 +287,7 @@ test('grant mint: owner gets one, a stranger and a guest both get the SAME 404',
   const notMine = await worker.fetch(
     new Request('https://cloud.test/api/projects/alligators/token', {
       method: 'POST',
-      headers: { cookie: `maude_session=${other}` },
+      headers: { cookie: `__Host-maude_session=${other}` },
     }),
     env
   );
@@ -295,7 +295,7 @@ test('grant mint: owner gets one, a stranger and a guest both get the SAME 404',
   const ghost = await worker.fetch(
     new Request('https://cloud.test/api/projects/ghost/token', {
       method: 'POST',
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -389,7 +389,7 @@ test('a signed-in operator gets the way into the fleet from the dashboard', asyn
   env.OPERATOR_ACCOUNT_IDS = id;
 
   const res = await worker.fetch(
-    new Request('https://cloud.test/', { headers: { cookie: `maude_session=${session}` } }),
+    new Request('https://cloud.test/', { headers: { cookie: `__Host-maude_session=${session}` } }),
     env
   );
   const body = await res.text();
@@ -405,7 +405,7 @@ test('a signed-in customer gets no hint the fleet exists', async () => {
   const { session } = await signup(env);
 
   const res = await worker.fetch(
-    new Request('https://cloud.test/', { headers: { cookie: `maude_session=${session}` } }),
+    new Request('https://cloud.test/', { headers: { cookie: `__Host-maude_session=${session}` } }),
     env
   );
   const body = await res.text();

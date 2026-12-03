@@ -117,7 +117,7 @@ export async function signUp(env, sqlite, email, { verify = true } = {}) {
     }),
     env
   );
-  const session = /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  const session = /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
   assert.ok(session, `signup for ${email} gave a session`);
   const row = sqlite.prepare('SELECT id FROM accounts WHERE email = ?').get(email);
   if (verify) {
@@ -140,7 +140,7 @@ export const get = (path, who, headers = {}) =>
     new Request(`${ORIGIN}${path}`, {
       headers: {
         accept: 'text/html',
-        ...(who ? { cookie: `maude_session=${who.session}` } : {}),
+        ...(who ? { cookie: `__Host-maude_session=${who.session}` } : {}),
         ...headers,
       },
     }),
@@ -173,7 +173,7 @@ export async function post(
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${who.session}`,
+        cookie: `__Host-maude_session=${who.session}`,
         ...headers,
       },
       // `body`: a ready URLSearchParams, for a form with a repeated field.

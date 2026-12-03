@@ -206,7 +206,7 @@ describe('3 · an unverified, pre-registered account never captures a project', 
     // The attacker's session is over…
     const after = await worker.fetch(
       new Request(`${ORIGIN}/account`, {
-        headers: { cookie: `maude_session=${attacker.session}` },
+        headers: { cookie: `__Host-maude_session=${attacker.session}` },
       }),
       env
     );

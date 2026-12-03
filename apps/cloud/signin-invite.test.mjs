@@ -65,7 +65,7 @@ async function signup(env, email, { cookie = '', next = null } = {}) {
 const sessionOf = (res) =>
   res.headers
     .getSetCookie()
-    .map((c) => /^maude_session=([^;]+)/.exec(c)?.[1])
+    .map((c) => /^__Host-maude_session=([^;]+)/.exec(c)?.[1])
     .find(Boolean);
 
 const jpost = (path, body) =>
@@ -148,7 +148,7 @@ test('/activate from the app: state carried, Cancel back to the app, done page n
 
   const page = await worker.fetch(
     new Request(`${code.verification_url}&state=${STATE}`, {
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -162,7 +162,7 @@ test('/activate from the app: state carried, Cancel back to the app, done page n
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       },
       body: form({ code: code.user_code, state: STATE }),
     }),
@@ -189,7 +189,7 @@ test('a state that is not 32 lowercase hex never reaches markup (invariant 2)', 
   for (const bad of ['"><img src=x>', STATE.toUpperCase(), `${STATE}0`, 'abc']) {
     const page = await worker.fetch(
       new Request(`https://cloud.test/activate?code=ABCD-EFGH&state=${encodeURIComponent(bad)}`, {
-        headers: { cookie: `maude_session=${session}` },
+        headers: { cookie: `__Host-maude_session=${session}` },
       }),
       env
     );
@@ -256,7 +256,7 @@ test('the device-token reply carries landing after an invitation is redeemed at 
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}; maude_pending_invite=${id}`,
+        cookie: `__Host-maude_session=${session}; maude_pending_invite=${id}`,
       },
       body: form({ code: code.user_code, state: STATE }),
     }),
@@ -286,7 +286,7 @@ test('no invitation → the v1 token reply, byte-for-byte keys (no landing key)'
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       },
       body: form({ code: code.user_code }),
     }),

@@ -168,7 +168,7 @@ describe('the AI start is refused while there is a canvas audience', () => {
     return handleSessionTicket(
       new Request(`${ORIGIN}/agent/session`, {
         method: 'POST',
-        headers: { ...GOOD, cookie: `maude_session=${evaSession}` },
+        headers: { ...GOOD, cookie: `__Host-maude_session=${evaSession}` },
         body: body.toString(),
       }),
       env,
@@ -242,7 +242,7 @@ describe('the Start page says it before the person presses anything', () => {
   const url = `${ORIGIN}/agent/start?${new URLSearchParams({ project: 'alligators', provider: 'anthropic', return: CELL })}`;
   const get = (u) =>
     handleAgentStartPage(
-      new Request(u, { headers: { cookie: `maude_session=${evaSession}` } }),
+      new Request(u, { headers: { cookie: `__Host-maude_session=${evaSession}` } }),
       env,
       {
         account: { id: eva.id, email: eva.email },

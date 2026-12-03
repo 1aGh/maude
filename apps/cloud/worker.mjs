@@ -30,6 +30,7 @@ import { currentAccount, handleAuth } from './auth-routes.mjs';
 import { deriveCellSecret, mintProjectToken, secretsMatch } from './cell-token.mjs';
 import { changesFromStats, changesRecord } from './changes.mjs';
 import { handleCheckoutRoutes } from './checkout-routes.mjs';
+import { legacySessionClears, sessionClearCookie, sessionCookieDuplicated } from './cookies.mjs';
 import {
   audit,
   enqueueReconcile,
@@ -271,6 +272,16 @@ export default {
     if (!sameSiteGate(request, url)) {
       return harden(json({ error: 'That request did not come from Maude Cloud.' }, 403), { url });
     }
+    // G-D2 S2 / defender S6 — `__Host-maude_session` twice is no session at all: refused and
+    // cleared. No sibling can set a `__Host-` cookie, so this is a broken or tampered jar, never a
+    // lever (duplicates of the legacy name, which siblings CAN toss, are ignored, cookies.mjs).
+    if (sessionCookieDuplicated(request)) {
+      const refused = harden(json({ error: 'Your sign-in is unreadable. Sign in again.' }, 401), {
+        url,
+      });
+      refused.headers.append('set-cookie', sessionClearCookie());
+      return refused;
+    }
     const rule = costOf(url.pathname, request.method);
     if (rule) {
       const budget = await spend(env, request, rule);
@@ -282,7 +293,13 @@ export default {
     }
 
     const response = await this.route(request, env, url, ctx);
-    return harden(response, { url, html: isHtml(response) });
+    const out = harden(response, { url, html: isHtml(response) });
+    // G-D2 S2 — the hard cut-over: a legacy `maude_session` is never read, and every answer to a
+    // browser that still carries one clears it (the host-only cookie, plus a same-host Domain toss).
+    for (const clear of legacySessionClears(request, url.hostname)) {
+      out.headers.append('set-cookie', clear);
+    }
+    return out;
   },
 
   async route(request, env, url, ctx) {

@@ -9,7 +9,7 @@
  *   pnpm test:e2e:desktop:parity:cloud                    # a local cell stand-in → shell `cloud-viewer`
  *   MAUDE_E2E_PARITY_ROLE=owner pnpm test:e2e:desktop:parity:cloud   # …vouching an owner (or `member`)
  *   MAUDE_E2E_CLOUD_URL=https://x.cloud.maude.sh \
- *   MAUDE_E2E_CLOUD_COOKIE='maude_session=…' \
+ *   MAUDE_E2E_CLOUD_COOKIE='__Host-maude_session=…' \
  *     pnpm test:e2e:desktop:parity:cloud                  # a REAL deployment
  *
  * The spec checks the v2 shell parity contract (client/v2/shell/shell-parity.json) for the shell it finds

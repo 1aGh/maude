@@ -21,6 +21,13 @@ import {
   setPassword,
 } from './accounts.mjs';
 import { track } from './analytics.mjs';
+import {
+  cookieValue,
+  SESSION_COOKIE,
+  sessionClearCookie,
+  sessionSetCookie,
+  sessionToken,
+} from './cookies.mjs';
 import { dashboardPage, projectsPage } from './dashboard.mjs';
 import { audit, getProject } from './db.mjs';
 import { passwordResetEmail, sendEmail, verifyEmail } from './email.mjs';
@@ -50,8 +57,10 @@ import { can } from './project-access.mjs';
 
 // Exported since Cloud Phase 26: the operator surface derives its CSRF token
 // from the session this names, so the two must agree on the cookie by
-// reference rather than by a second string literal.
-export const SESSION_COOKIE = 'maude_session';
+// reference rather than by a second string literal. G-D2 S2 (2026-12-03):
+// `__Host-maude_session`, defined with its byte-exact reader in cookies.mjs.
+export { SESSION_COOKIE };
+
 const OAUTH_COOKIE = 'maude_oauth';
 
 function html(body, status = 200, extraHeaders = {}) {
@@ -87,7 +96,7 @@ function redirect(location, extraHeaders = {}) {
 async function signedInRedirect(env, request, account, location, { ctx = null, extra = [] } = {}) {
   const headers = new Headers({ location });
   const session = await createSession(env.DB, account.id);
-  headers.append('set-cookie', setCookie(SESSION_COOKIE, session.token));
+  headers.append('set-cookie', sessionSetCookie(session.token));
   for (const c of extra) headers.append('set-cookie', c);
   try {
     const pending = await redeemPendingInvite(env, request, account, { ctx });
@@ -123,15 +132,6 @@ export function isSameOriginPath(next) {
   return typeof next === 'string' && /^\/(?![/\\])[\x20-\x7e]*$/.test(next) && !next.includes('\\');
 }
 
-function cookieValue(request, name) {
-  const header = request.headers.get('cookie') ?? '';
-  for (const part of header.split(';')) {
-    const [k, ...rest] = part.trim().split('=');
-    if (k === name) return rest.join('=');
-  }
-  return null;
-}
-
 function setCookie(name, value, { maxAge = 30 * 24 * 3600, httpOnly = true } = {}) {
   return `${name}=${value}; Path=/; Max-Age=${maxAge}; SameSite=Lax; Secure${httpOnly ? '; HttpOnly' : ''}`;
 }
@@ -147,7 +147,8 @@ function clearCookie(name) {
  * "just read the cookie" is how one of them ends up not checking expiry.
  */
 export async function currentAccount(request, env) {
-  const token = cookieValue(request, SESSION_COOKIE);
+  // G-D2 S2 — exactly one `__Host-maude_session`, byte-exact (cookies.mjs); never the legacy name.
+  const token = sessionToken(request);
   const account = token ? await sessionAccount(env.DB, token) : null;
   // The shell offers the operator's way in from the avatar menu — to the
   // allowlisted operator and to nobody else. Decided HERE, from the allowlist,
@@ -457,7 +458,7 @@ export async function handleAuth(request, env, { ctx = null, account: given } = 
       action: 'password-reset',
     });
     const session = await createSession(env.DB, spent.accountId);
-    return redirect('/', { 'set-cookie': setCookie(SESSION_COOKIE, session.token) });
+    return redirect('/', { 'set-cookie': sessionSetCookie(session.token) });
   }
 
   if (method === 'GET' && pathname === '/auth/verify') {
@@ -484,7 +485,7 @@ export async function handleAuth(request, env, { ctx = null, account: given } = 
   }
 
   if (method === 'POST' && pathname === '/auth/logout') {
-    const token = cookieValue(request, SESSION_COOKIE);
+    const token = sessionToken(request);
     if (token) await revokeSession(env.DB, token);
     // Sign-out can be a step rather than an exit: an invitation addressed to
     // somebody else needs you to leave THIS session and come straight back to
@@ -498,7 +499,7 @@ export async function handleAuth(request, env, { ctx = null, account: given } = 
     } catch {
       /* no body — the ordinary sign-out button */
     }
-    return redirect(back ?? '/', { 'set-cookie': clearCookie(SESSION_COOKIE) });
+    return redirect(back ?? '/', { 'set-cookie': sessionClearCookie() });
   }
 
   if (method === 'GET' && pathname === '/auth/session') {

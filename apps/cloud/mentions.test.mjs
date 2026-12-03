@@ -288,7 +288,7 @@ describe('POST /internal/mentions — only the project’s own cell', () => {
     const res = await worker.fetch(
       new Request(`https://cloud.test${MENTIONS_PATH}`, {
         method: 'POST',
-        headers: { cookie: `maude_session=${jonas.session}`, 'content-type': 'application/json' },
+        headers: { cookie: `__Host-maude_session=${jonas.session}`, 'content-type': 'application/json' },
         body: JSON.stringify({ tenant: 'alligators', ...mention() }),
       }),
       env
@@ -332,7 +332,7 @@ describe('preferences — Settings › Notifications links here', () => {
       new Request(`https://cloud.test${EMAIL_PREFS_PATH}`, {
         ...init,
         headers: {
-          ...(session ? { cookie: `maude_session=${session}` } : {}),
+          ...(session ? { cookie: `__Host-maude_session=${session}` } : {}),
           ...(init.headers ?? {}),
         },
       }),
@@ -442,7 +442,7 @@ describe('the unsubscribe link', () => {
     const { env, token } = await mailed();
     assert.equal(await sessionAccount(env.DB, token), null);
     const asCookie = await visit(env, EMAIL_PREFS_PATH, {
-      headers: { cookie: `maude_session=${token}` },
+      headers: { cookie: `__Host-maude_session=${token}` },
     });
     assert.equal(asCookie.status, 303, 'the prefs page wants a real session');
     const asBearer = await visit(env, '/api/projects', {

@@ -38,6 +38,7 @@ import { getAccountByEmail, normalizeEmail } from './accounts.mjs';
 import { SESSION_COOKIE } from './auth-routes.mjs';
 import { appShell, publicPage, publicResponse } from './brand.mjs';
 import { deriveCellSecret, secretsMatch } from './cell-token.mjs';
+import { cookieValue } from './cookies.mjs';
 import { audit } from './db.mjs';
 import { pageCsp } from './edge.mjs';
 import { MENTION_EXCERPT_MAX, mentionEmail, oneLine, sendEmail } from './email.mjs';
@@ -290,14 +291,6 @@ const html = (body, status = 200) => new Response(body, { status, headers: PAGE_
 
 const redirect = (to) =>
   new Response(null, { status: 303, headers: { location: to, 'cache-control': 'no-store' } });
-
-function cookieValue(request, name) {
-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
-    const [k, ...rest] = part.trim().split('=');
-    if (k === name) return rest.join('=');
-  }
-  return null;
-}
 
 /** Notifications (Settings › Notifications): which e-mails Maude Cloud sends — one switch, for now. */
 export function emailPrefsPage({ account, mentions, csrf, saved = false }) {
