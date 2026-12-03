@@ -73,7 +73,7 @@ async function formSession(email, password) {
   });
   const cookie = (r.headers.getSetCookie?.() ?? [])
     .map((c) => c.split(';')[0])
-    .find((c) => c.startsWith('maude_session='));
+    .find((c) => c.startsWith('__Host-maude_session='));
   if (!cookie) throw new Error(`cloud sign-in ${email}: ${r.status}`);
   return cookie;
 }

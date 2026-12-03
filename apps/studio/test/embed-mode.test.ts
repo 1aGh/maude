@@ -48,6 +48,14 @@ describe('parseEmbedOrigins — a framing list fails closed', () => {
   });
 });
 
+/** The framing half of a studio page policy (G-D2 C1 added its script half; studioPageCsp). */
+function frameDirectives(csp: string): string {
+  return csp
+    .split('; ')
+    .filter((d) => d.startsWith('frame-'))
+    .join('; ');
+}
+
 describe('studioPageCsp — embedders only for the embed, and the embed frames only its canvas', () => {
   const MAIN = 'http://localhost:4399 http://127.0.0.1:4399';
   test('the full studio: no embedders; child frames only self + the canvas origin', () => {
@@ -252,7 +260,7 @@ describe('a booted studio frames with the allowlist', () => {
       for (const path of ['/', '/index.html', '/?open=ui/A.tsx']) {
         const res = await fetch(`http://localhost:${port}${path}`);
         expect(res.status).toBe(200);
-        const csp = res.headers.get('content-security-policy') ?? '';
+        const csp = frameDirectives(res.headers.get('content-security-policy') ?? '');
         expect(csp).toBe(
           `frame-ancestors 'self' http://localhost:${port} http://127.0.0.1:${port}; frame-src 'self' ${new URL(canvas).origin}`
         );
@@ -286,7 +294,7 @@ describe('a booted studio frames with the allowlist', () => {
     const proc = await bootServer(root, port, { MAUDE_EMBED_ORIGINS: '' });
     try {
       const res = await fetch(`http://localhost:${port}/`);
-      const csp = res.headers.get('content-security-policy') ?? '';
+      const csp = frameDirectives(res.headers.get('content-security-policy') ?? '');
       expect(csp).toMatch(
         new RegExp(
           `^frame-ancestors 'self' http://localhost:${port} http://127\\.0\\.0\\.1:${port}; frame-src 'self'( http://localhost:\\d+)?$`

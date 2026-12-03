@@ -1614,6 +1614,24 @@ export function createHub(config = {}) {
       const url = request.url;
       const method = request.method ?? 'GET';
 
+      // G-D2 C1 + G-D3 SF5 (2026-12-03) — no service worker on this origin. A cell's hub IS the
+      // project's main origin (its own pages, and the studio through the proxy): a worker
+      // registered there from one script execution would answer every later visit and outlive
+      // the fix. The browser marks a worker script fetch (and every update check) with
+      // `Service-Worker`; nothing Maude serves registers one. The answer is the kill switch, not
+      // a refusal: a failed update keeps an installed worker, this body replaces it and
+      // unregisters it. Narrow: no Clear-Site-Data. Before every route, so the proxied studio is
+      // covered too (the studio child answers the same, server.ts serviceWorkerKillSwitch).
+      if (request.headers['service-worker'] !== undefined) {
+        response.writeHead(200, {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        response.end(SERVICE_WORKER_KILL_SWITCH);
+        bailFromOnRequest();
+      }
+
       if (method === 'GET' && (url === '/health' || url.startsWith('/health?'))) {
         // /health is UNAUTHENTICATED and internet-reachable on a deploy (the
         // fly.toml + compose health check + `maude hub status` all hit it).
@@ -4845,6 +4863,12 @@ async function readJsonBody(request, { maxBytes = 64 * 1024, timeoutMs = 15_000 
  * Its requestHandler swallows falsy throws (`if (error) throw error;`) — this
  * is the framework's documented bail-from-onRequest contract.
  */
+/** G-D3 SF5 — the worker every worker-script fetch gets here: it takes over, then removes itself. */
+const SERVICE_WORKER_KILL_SWITCH =
+  '// Maude: this origin keeps no service workers. This one removes itself.\n' +
+  "self.addEventListener('install', () => self.skipWaiting());\n" +
+  "self.addEventListener('activate', (event) => event.waitUntil(self.registration.unregister()));\n";
+
 function bailFromOnRequest() {
   // eslint-disable-next-line no-throw-literal
   throw null;

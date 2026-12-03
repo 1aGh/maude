@@ -69,7 +69,7 @@ async function signedIn(env) {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 function post(path, session, fields) {
@@ -77,7 +77,7 @@ function post(path, session, fields) {
     method: 'POST',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
-      cookie: `maude_session=${session}`,
+      cookie: `__Host-maude_session=${session}`,
     },
     body: form(fields),
   });
@@ -85,7 +85,7 @@ function post(path, session, fields) {
 
 function get(path, session) {
   return new Request(`https://cloud.test${path}`, {
-    headers: session ? { cookie: `maude_session=${session}` } : {},
+    headers: session ? { cookie: `__Host-maude_session=${session}` } : {},
   });
 }
 
@@ -605,7 +605,7 @@ test('billing is the owner’s alone — a member sees the same 404 as a strange
     }),
     env
   );
-  const memberSession = /maude_session=([^;]+)/.exec(other.headers.get('set-cookie'))?.[1];
+  const memberSession = /__Host-maude_session=([^;]+)/.exec(other.headers.get('set-cookie'))?.[1];
   const memberId = sqlite
     .prepare("SELECT id FROM accounts WHERE email = 'member@example.com'")
     .get().id;

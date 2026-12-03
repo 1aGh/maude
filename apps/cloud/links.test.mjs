@@ -33,7 +33,7 @@ async function signUp(env, email) {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 async function fixture() {
@@ -69,7 +69,7 @@ async function fixture() {
 const get = (env, path, session) =>
   worker.fetch(
     new Request(`https://cloud.test${path}`, {
-      headers: { ...(session ? { cookie: `maude_session=${session}` } : {}), accept: 'text/html' },
+      headers: { ...(session ? { cookie: `__Host-maude_session=${session}` } : {}), accept: 'text/html' },
     }),
     env
   );
@@ -81,7 +81,7 @@ const redeem = (env, token, session) =>
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
         'sec-fetch-site': 'same-origin',
-        ...(session ? { cookie: `maude_session=${session}` } : {}),
+        ...(session ? { cookie: `__Host-maude_session=${session}` } : {}),
       },
       body: new URLSearchParams({ link: token }).toString(),
     }),

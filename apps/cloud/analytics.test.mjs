@@ -269,13 +269,13 @@ describe('the edge is the only collector, and it is unobtrusive', () => {
       env,
       { waitUntil: (p) => p }
     );
-    const session = /maude_session=([^;]+)/.exec(res.headers.get('set-cookie'))?.[1];
+    const session = /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie'))?.[1];
     return { env, sqlite, session, written };
   }
 
   const navigation = (path, session) =>
     new Request(`https://cloud.test${path}`, {
-      headers: { cookie: `maude_session=${session}`, accept: 'text/html' },
+      headers: { cookie: `__Host-maude_session=${session}`, accept: 'text/html' },
     });
 
   it('records the signup itself, with no address in the datapoint', async () => {
@@ -304,7 +304,7 @@ describe('the edge is the only collector, and it is unobtrusive', () => {
     written.length = 0;
     await worker.fetch(
       new Request('https://cloud.test/health', {
-        headers: { cookie: `maude_session=${session}` },
+        headers: { cookie: `__Host-maude_session=${session}` },
       }),
       env,
       { waitUntil: (p) => p }

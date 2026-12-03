@@ -74,7 +74,7 @@ async function signUp(env, sqlite, email, name) {
     }),
     env
   );
-  const session = /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  const session = /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
   assert.ok(session, `sign-up for ${email}`);
   sqlite.prepare('UPDATE accounts SET name = ? WHERE email = ?').run(name, email);
   const id = sqlite.prepare('SELECT id FROM accounts WHERE email = ?').get(email).id;
@@ -173,7 +173,7 @@ async function world() {
 function get(env, path, session, extra = {}) {
   return worker.fetch(
     new Request(`https://cloud.test${path}`, {
-      headers: { cookie: `maude_session=${session}`, accept: 'text/html', ...extra },
+      headers: { cookie: `__Host-maude_session=${session}`, accept: 'text/html', ...extra },
     }),
     env
   );
@@ -185,7 +185,7 @@ function post(env, path, session, fields, extra = {}) {
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
         ...extra,
       },
       body: form(fields),
@@ -623,7 +623,7 @@ describe('Delete the account', () => {
       confirm: '  Jonas@Example.com ',
     });
     assert.equal(res.status, 200);
-    assert.match(res.headers.get('set-cookie') ?? '', /maude_session=; .*Max-Age=0/);
+    assert.match(res.headers.get('set-cookie') ?? '', /__Host-maude_session=; .*Max-Age=0/);
     assert.match(await res.text(), /The account is deleted\./);
 
     // Signed out: the cookie session and the Mac.
@@ -668,7 +668,7 @@ describe('Delete the account', () => {
       env
     );
     assert.ok(
-      !/maude_session=mcs_/.test(login.headers.get('set-cookie') ?? ''),
+      !/__Host-maude_session=mcs_/.test(login.headers.get('set-cookie') ?? ''),
       'the old password signs nobody in'
     );
 
@@ -910,7 +910,7 @@ describe('AI keys', () => {
       }),
       env
     );
-    const fresh = /maude_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1];
+    const fresh = /__Host-maude_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1];
     assert.ok(fresh, 'a new sign-in');
     const res = await post(env, PATH, fresh, await saveFields(fresh, CANARY));
     assert.equal(res.status, 303);

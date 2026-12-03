@@ -76,7 +76,7 @@ function post(env, path, fields, headers = {}) {
 
 async function signup(env, { email = 'alice@example.com', password = PASSWORD } = {}) {
   const res = await post(env, '/auth/signup', { email, password, disclosure: 'yes' });
-  return { res, session: /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1] };
+  return { res, session: /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1] };
 }
 
 function fakeIdToken(claims) {
@@ -250,11 +250,11 @@ test('reset: the emailed link sets a new password, signs in, and kills old sessi
   // ...and did NOT spend the link by rendering it.
   const saved = await post(env, '/auth/reset', { t, password: NEW_PASSWORD });
   assert.equal(saved.status, 303);
-  assert.ok(/maude_session=/.test(saved.headers.get('set-cookie') ?? ''), 'signed in');
+  assert.ok(/__Host-maude_session=/.test(saved.headers.get('set-cookie') ?? ''), 'signed in');
 
   const old = await worker.fetch(
     new Request('https://cloud.test/auth/session', {
-      headers: { cookie: `maude_session=${stale}` },
+      headers: { cookie: `__Host-maude_session=${stale}` },
     }),
     env
   );

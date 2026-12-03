@@ -113,7 +113,7 @@ async function signedIn(env, email) {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 async function viewerProject() {
@@ -138,7 +138,7 @@ const mint = (env, session, headers = {}) =>
   worker.fetch(
     new Request('https://cloud.test/projects/alligators/handoff', {
       method: 'POST',
-      headers: { cookie: `maude_session=${session}`, accept: 'application/json', ...headers },
+      headers: { cookie: `__Host-maude_session=${session}`, accept: 'application/json', ...headers },
     }),
     env
   );
@@ -194,7 +194,7 @@ async function signedInFrom(env, email) {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 /** owner + an observer member + a member + a canvas-only member of ui/a.tsx. */
@@ -239,7 +239,7 @@ function stubHealth(rolesV2) {
 async function browserCode(env, session, query = '') {
   const res = await worker.fetch(
     new Request(`https://cloud.test/projects/alligators/browser${query}`, {
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -307,7 +307,7 @@ test('/projects/open is a mint door: Can view → 426 undeclared, 409 browser-do
       new Request('https://cloud.test/projects/open', {
         method: 'POST',
         headers: {
-          cookie: `maude_session=${session}`,
+          cookie: `__Host-maude_session=${session}`,
           'content-type': 'application/json',
           'sec-fetch-site': 'same-origin',
           ...headers,

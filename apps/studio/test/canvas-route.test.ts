@@ -77,7 +77,11 @@ describe('TSX canvas route', () => {
     try {
       const r = await fetch(`http://localhost:${port}/.design/ui/Hello.tsx`);
       expect(r.status).toBe(200);
-      expect(r.headers.get('content-type')).toMatch(/javascript/);
+      // G-D3 S2 — with the origin split on (the default), the MAIN origin answers a canvas build
+      // as text: the canvas runs on the canvas origin, and a repo module typed as JavaScript
+      // here would be a worker script or a 'self'-admitted script (main-origin-documents).
+      expect(r.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+      expect(r.headers.get('x-content-type-options')).toBe('nosniff');
       const etag = r.headers.get('etag');
       expect(etag).toBeTruthy();
       // Phase 24 (DDR-067) — the canvas etag is `<source-hash>-<bootId>-<epoch>`:

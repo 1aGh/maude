@@ -38,7 +38,7 @@ async function signup(env, { email = 'owner@example.com', password = PASSWORD } 
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 /** An owner with a project, plus their session cookie. */
@@ -60,7 +60,7 @@ async function inviteSomeone(env, session, email = 'teammate@example.com') {
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       },
       body: form({ do: 'invite', email, role: 'member' }),
     }),
@@ -134,7 +134,7 @@ test('the invite link signs a new person up AND lands them in the project', asyn
     env
   );
   assert.equal(accept.status, 303);
-  assert.match(accept.headers.get('set-cookie') ?? '', /maude_session=/);
+  assert.match(accept.headers.get('set-cookie') ?? '', /__Host-maude_session=/);
 
   const member = sqlite
     .prepare(
@@ -221,7 +221,7 @@ test('signed in as the invitee, one button joins', async () => {
 
   const res = await worker.fetch(
     new Request(`https://cloud.test/invite/${invite.id}`, {
-      headers: { cookie: `maude_session=${inviteeSession}` },
+      headers: { cookie: `__Host-maude_session=${inviteeSession}` },
     }),
     env
   );
@@ -230,7 +230,7 @@ test('signed in as the invitee, one button joins', async () => {
   const join = await worker.fetch(
     new Request(`https://cloud.test/invite/${invite.id}`, {
       method: 'POST',
-      headers: { cookie: `maude_session=${inviteeSession}` },
+      headers: { cookie: `__Host-maude_session=${inviteeSession}` },
     }),
     env
   );
@@ -251,7 +251,7 @@ test('signed in as the wrong person, the page says so instead of pretending', as
 
   const res = await worker.fetch(
     new Request(`https://cloud.test/invite/${invite.id}`, {
-      headers: { cookie: `maude_session=${strangerSession}` },
+      headers: { cookie: `__Host-maude_session=${strangerSession}` },
     }),
     env
   );
@@ -272,7 +272,7 @@ test('the owner opening their own invitation link is not accused of anything', a
 
   const res = await worker.fetch(
     new Request(`https://cloud.test/invite/${invite.id}`, {
-      headers: { cookie: `maude_session=${inviteeSession}` },
+      headers: { cookie: `__Host-maude_session=${inviteeSession}` },
     }),
     env
   );
@@ -314,7 +314,7 @@ test('signing out from an invitation comes back to it', async () => {
     new Request('https://cloud.test/auth/logout', {
       method: 'POST',
       headers: {
-        cookie: `maude_session=${strangerSession}`,
+        cookie: `__Host-maude_session=${strangerSession}`,
         'content-type': 'application/x-www-form-urlencoded',
       },
       body: form({ next: `/invite/${invite.id}` }),
@@ -458,7 +458,7 @@ test('the owner’s People page lists pending invitations and Can-view people (S
     .run(guest.id, ownerId);
   const res = await worker.fetch(
     new Request('https://cloud.test/projects/alligators/people', {
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );

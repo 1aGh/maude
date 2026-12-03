@@ -132,6 +132,8 @@ export default function Bare() {
 }
 `;
 
+const REPO_SCRIPT = 'self.addEventListener("fetch", () => {}); self.__repoScriptRan = 1;\n';
+
 /** The shell template wherever an installed maude puts it under a project. */
 const SHELL_COPIES = [
   'node_modules/@1agh/maude/plugins/design/templates/_shell.html',
@@ -150,6 +152,10 @@ function plant(root: string, designRoot: string, prefs: string) {
   writeFileSync(join(designRoot, 'v.mp4'), new Uint8Array(16));
   for (const name of ['p.htm', 'p.xhtml', 'p.xml'])
     writeFileSync(join(designRoot, name), PLANTED_HTML);
+  // G-D2 C1 — repo scripts: a worker (or a 'self'-admitted script) the main origin must not run.
+  writeFileSync(join(designRoot, 'sw-cache.js'), REPO_SCRIPT);
+  writeFileSync(join(designRoot, 'helper.mjs'), REPO_SCRIPT);
+  writeFileSync(join(root, 'tool.js'), REPO_SCRIPT);
   // V2-8.9 re-check 2 H-a — dot files outside the design root (never served).
   writeFileSync(join(root, '.mcp.json'), '{"secret":1}\n');
   mkdirSync(join(root, '.claude'), { recursive: true });
@@ -233,10 +239,55 @@ describe('no repo document executes on the main origin (V2-2.4b gate F1)', () =>
         expect(`${p} ${r.headers.get('content-security-policy')}`).toBe(`${p} null`);
       }
 
+      // G-D2 C1 — a repo `.js`/`.mjs` is text on the main origin, never an executable script (a
+      // service worker, or a `<script src>` a `'self'` policy would admit). Canvases run on the
+      // canvas origin; their imports are built in-process, never fetched from here.
+      for (const p of ['/.design/sw-cache.js', '/.design/helper.mjs', '/tool.js']) {
+        const r = await at(p);
+        expect(`${p} ${r.status} ${r.headers.get('content-type')}`).toBe(
+          `${p} 200 text/plain; charset=utf-8`
+        );
+        expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+      }
+
+      // G-D3 S2 — a repo canvas the main origin BUILDS is text too (the split is on here):
+      // canvases execute on the canvas origin only.
+      {
+        const r = await at('/.design/ui/Probe.tsx');
+        expect(`${r.status} ${r.headers.get('content-type')}`).toBe(
+          '200 text/plain; charset=utf-8'
+        );
+        expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+      }
+
       // The studio's own pages never go through the repo fall-through.
       const index = await at('/');
       expect(index.status).toBe(200);
-      expect(index.headers.get('content-security-policy') ?? '').not.toContain('sandbox');
+      const pageCsp = index.headers.get('content-security-policy') ?? '';
+      expect(pageCsp).not.toContain('sandbox');
+      // G-D3 B1 — never stored (a poisoned copy would outlive a rebuild)
+      expect(index.headers.get('cache-control')).toBe('no-store');
+      // G-D2 C1 — the studio page runs only the script it names: a per-response nonce, trust
+      // passed on by 'strict-dynamic'; no inline script, no host source ('self' would admit a
+      // repo script), no plugins.
+      const scriptSrc = pageCsp
+        .split(';')
+        .map((d) => d.trim())
+        .find((d) => d.startsWith('script-src '));
+      expect(scriptSrc ?? '').toMatch(/^script-src 'nonce-[A-Za-z0-9+/=]{22,}' 'strict-dynamic'/);
+      expect(scriptSrc ?? '').not.toMatch(/'unsafe-inline'|'unsafe-eval'|'self'|https?:|\*/);
+      // G-D3 SF5 — the shell runs no worker (background removal is single-threaded without
+      // cross-origin isolation, and unproxied), so none may start here; a service worker included.
+      expect(pageCsp).toContain("worker-src 'none'");
+      expect(pageCsp).toContain("object-src 'none'");
+      expect(pageCsp).toContain("base-uri 'none'");
+      const nonce = /'nonce-([^']+)'/.exec(scriptSrc ?? '')?.[1] ?? '';
+      const html = await index.text();
+      expect(html).toContain(
+        `<script nonce="${nonce}" type="module" src="/_client/client.bundle.js`
+      );
+      const again = (await at('/')).headers.get('content-security-policy') ?? '';
+      expect(again).not.toContain(nonce);
     } finally {
       await killProc(proc);
     }
@@ -298,6 +349,40 @@ describe('no repo document executes on the main origin (V2-2.4b gate F1)', () =>
         expect(`${rel} ${canvas} ${out.prefsWrite}`).not.toBe(`${rel} ${canvas} 200`);
         expect(`${rel} ${canvas} ${out.indexRead}`).not.toBe(`${rel} ${canvas} 200`);
         expect(JSON.parse(readFileSync(prefs, 'utf8')).theme).toBe('light');
+      }
+
+      // (c) G-D2 C1 — the studio page still boots under its script policy, and an injected
+      // inline handler (the DOM-XSS gadget) or a repo script does not run on it.
+      {
+        // biome-ignore lint/suspicious/noExplicitAny: playwright page surface
+        const page: any = await (await browser.newContext()).newPage();
+        // every violation the shell itself raises while it boots (none may)
+        await page.addInitScript(() => {
+          const seen: string[] = [];
+          (window as unknown as { __cspSeen: string[] }).__cspSeen = seen;
+          document.addEventListener('securitypolicyviolation', (e) =>
+            seen.push(`${e.effectiveDirective} ${e.blockedURI}`)
+          );
+        });
+        await page.goto(`${main}/`);
+        await page.waitForFunction(
+          () => (document.getElementById('root')?.childElementCount ?? 0) > 0,
+          null,
+          { timeout: 30_000 }
+        );
+        await page.waitForTimeout(1500);
+        expect(
+          await page.evaluate(() => (window as unknown as { __cspSeen: string[] }).__cspSeen)
+        ).toEqual([]);
+        const ran = await page.evaluate(async () => {
+          const w = window as unknown as Record<string, unknown>;
+          const host = document.createElement('div');
+          host.innerHTML = '<img src="data:," onerror="window.__inlineRan = 1">';
+          document.body.appendChild(host);
+          await new Promise((r) => setTimeout(r, 500));
+          return { inline: w.__inlineRan ?? 0 };
+        });
+        expect(ran).toEqual({ inline: 0 });
       }
     } finally {
       await browser.close();

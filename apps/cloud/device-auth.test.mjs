@@ -30,7 +30,7 @@ async function signedIn(env, email = 'owner@example.com') {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 const jpost = (path, body, headers = {}) =>
@@ -50,7 +50,7 @@ async function connectDevice(env, session) {
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       },
       body: form({ code: code.user_code }),
     }),
@@ -93,7 +93,7 @@ test('the flow: code → human approves on /activate → poll → personal token
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       },
       body: form({ code: code.user_code.toLowerCase() }), // case must not matter
     }),
@@ -166,7 +166,7 @@ test('signing a Mac out from /account/macs cuts the device off, with ONE neutral
   const page = await (
     await worker.fetch(
       new Request('https://cloud.test/account/macs', {
-        headers: { cookie: `maude_session=${session}` },
+        headers: { cookie: `__Host-maude_session=${session}` },
       }),
       env
     )
@@ -181,7 +181,7 @@ test('signing a Mac out from /account/macs cuts the device off, with ONE neutral
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       },
       body: form({ csrf, mac }),
     }),
@@ -208,7 +208,7 @@ test('an expired or foreign code cannot be approved', async () => {
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       },
       body: form({ code: code.user_code }),
     }),
@@ -254,7 +254,7 @@ test('a prefilled code NAMES the app that asked — consent without a subject is
 
   const page = await worker.fetch(
     new Request(`https://cloud.test/activate?code=${code.user_code}`, {
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -269,7 +269,7 @@ test('a prefilled code that is NOT waiting names nothing and invents nothing', a
   const session = await signedIn(env);
   const page = await worker.fetch(
     new Request('https://cloud.test/activate?code=ZZZZ-ZZZZ', {
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );

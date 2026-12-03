@@ -697,7 +697,7 @@ describe('move a project, and sign an account out everywhere', () => {
     // Jan's cookie is dead: "/" is the signed-out home, and a protected page redirects.
     const after = await worker.fetch(
       new Request('https://cloud.test/account', {
-        headers: { cookie: `maude_session=${jan.session}` },
+        headers: { cookie: `__Host-maude_session=${jan.session}` },
       }),
       env
     );

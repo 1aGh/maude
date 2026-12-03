@@ -29,6 +29,7 @@ import {
   publicPage,
   publicResponse,
 } from './brand.mjs';
+import { cookieValue, sessionSetCookie } from './cookies.mjs';
 import { audit } from './db.mjs';
 import { personalTokenAccount } from './device-auth.mjs';
 import { spend } from './edge.mjs';
@@ -791,7 +792,7 @@ export async function handleInviteRoutes(request, env, { account, ctx = null } =
     status: 303,
     headers: {
       location: '/',
-      'set-cookie': `maude_session=${session.token}; Path=/; Max-Age=${30 * 24 * 3600}; SameSite=Lax; Secure; HttpOnly`,
+      'set-cookie': sessionSetCookie(session.token),
     },
   });
 }
@@ -809,8 +810,9 @@ export async function redeemPendingInvite(
   account,
   { now = Date.now(), ctx = null } = {}
 ) {
-  const cookie = request.headers.get('cookie') ?? '';
-  const m = new RegExp(`(?:^|;\\s*)${PENDING_INVITE_COOKIE}=([0-9a-f-]{36})(?:;|$)`).exec(cookie);
+  // G-D2 S2 — the byte-exact reader (cookies.mjs); `\s` in a RegExp matched U+00A0 too.
+  const pending = cookieValue(request, PENDING_INVITE_COOKIE) ?? '';
+  const m = /^([0-9a-f-]{36})$/.exec(pending);
   if (!m) return { redeemed: null, clear: null };
   const clear = pendingCookie('', 0);
   if (!account?.email) return { redeemed: null, clear };

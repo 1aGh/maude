@@ -43,6 +43,7 @@ import { notYours, pageAccessCall } from './access-forward.mjs';
 import { agentUsageReport, setAccountAgentsEnabled } from './agent-usage.mjs';
 import { boardMetrics, mostActiveAccounts, tenantMetrics, totalContent } from './analytics.mjs';
 import { SESSION_COOKIE } from './auth-routes.mjs';
+import { cookieValue } from './cookies.mjs';
 import { audit, enqueueReconcile } from './db.mjs';
 import { pageCsp } from './edge.mjs';
 import {
@@ -135,15 +136,6 @@ function notFound() {
 
 function redirect(to, extraHeaders = {}) {
   return new Response(null, { status: 303, headers: { location: to, ...extraHeaders } });
-}
-
-function cookieValue(request, name) {
-  const header = request.headers.get('cookie') ?? '';
-  for (const part of header.split(';')) {
-    const [k, ...rest] = part.trim().split('=');
-    if (k === name) return rest.join('=');
-  }
-  return null;
 }
 
 /**

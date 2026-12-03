@@ -552,6 +552,7 @@ function withSession<T extends unknown[]>(
   // #206 — a CLI server stepping down for the app's sidecar refuses new writes (shell/cli-yield.ts)
   // sec-loopback-bearer §7 — a desktop-started server needs its key from every main-origin caller
   return (req, ...rest) =>
+    serviceWorkerKillSwitch(req) ??
     mainOriginKeyRefusal(req) ??
     yieldRefusal(req) ??
     runWithAccess(http.accessOf(req), () =>
@@ -641,6 +642,10 @@ function startServer(port: number, hostname = V4_LOOPBACK): BunServer {
     maxRequestBodySize: MAX_REQUEST_BODY,
     routes: SERVER_ROUTES,
     async fetch(req, srv) {
+      // G-D2 C1 — no service worker on the main origin either (see serviceWorkerRefusal; the
+      // routes half is in `withSession`).
+      const swKilled = serviceWorkerKillSwitch(req);
+      if (swKilled) return swKilled;
       // sec-loopback-bearer §7 — first, before any WebSocket upgrade below (main listener only:
       // the canvas and capture listeners keep their own frame-capability model)
       const keyRefused = mainOriginKeyRefusal(req);
@@ -871,10 +876,38 @@ async function seesRoomCanvas(access: Access, slug: string): Promise<boolean> {
  * CSP `worker-src` falls back to `script-src 'self'`, so a canvas could otherwise register a worker
  * that outlives its frame and answers later frames on the shared origin. The browser marks the
  * worker script fetch (and its updates) with `Service-Worker: script`; no canvas needs one.
+ *
+ * The MAIN origin answers the same fetch with a self-removing worker instead
+ * (serviceWorkerKillSwitch), which also cleans up one installed before the refusal existed.
  */
 function serviceWorkerRefusal(req: Request, listener: string): Response | null {
   if (!req.headers.get('service-worker')) return null;
   return new Response(`the ${listener} origin installs no service workers`, { status: 403 });
+}
+
+/**
+ * G-D2 C1 + G-D3 SF5 — the MAIN origin's answer to every worker-script fetch: a worker that takes
+ * over and removes itself. A plain refusal stops NEW registrations but a failed update check keeps
+ * an INSTALLED worker (one registered before this fix) running forever; this body replaces it on
+ * its next update check (`skipWaiting`) and unregisters it. Narrow on purpose: no
+ * `Clear-Site-Data`, so the person's own per-viewer state is untouched. The same body for every
+ * path, never a repo file; `no-store` so every update check reaches the server.
+ */
+const SERVICE_WORKER_KILL_SWITCH =
+  '// Maude: this origin keeps no service workers. This one removes itself.\n' +
+  "self.addEventListener('install', () => self.skipWaiting());\n" +
+  "self.addEventListener('activate', (event) => event.waitUntil(self.registration.unregister()));\n";
+
+function serviceWorkerKillSwitch(req: Request): Response | null {
+  if (req.headers.get('service-worker') === null) return null;
+  return new Response(SERVICE_WORKER_KILL_SWITCH, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 }
 
 /** The interactive canvas listener's gate: no service worker, never a top-level page. */

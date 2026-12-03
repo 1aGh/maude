@@ -88,7 +88,7 @@ async function ownerWithProject(env, sqlite) {
     }),
     env
   );
-  const session = /maude_session=([^;]+)/.exec(res.headers.get('set-cookie'))?.[1];
+  const session = /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie'))?.[1];
   const ownerId = sqlite.prepare('SELECT id FROM accounts').get().id;
   sqlite
     .prepare(
@@ -101,14 +101,14 @@ async function ownerWithProject(env, sqlite) {
 
 const get = (path, session) =>
   new Request(`https://cloud.test${path}`, {
-    headers: session ? { cookie: `maude_session=${session}` } : {},
+    headers: session ? { cookie: `__Host-maude_session=${session}` } : {},
   });
 const post = (path, session, fields = {}) =>
   new Request(`https://cloud.test${path}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
-      cookie: `maude_session=${session}`,
+      cookie: `__Host-maude_session=${session}`,
     },
     body: form(fields),
   });

@@ -95,7 +95,7 @@ async function signUp(env, email = 'founder@example.com') {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 /** A device token for an account, the way `/auth/device/token` stores one. */
@@ -506,7 +506,7 @@ describe('at expiry: paused, not deleted; Choose a plan converts the same projec
         method: 'POST',
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
-          cookie: `maude_session=${session}`,
+          cookie: `__Host-maude_session=${session}`,
         },
         body: form({ plan: 'project', interval: 'monthly', csrf: await csrfFor(env, session) }),
       }),
@@ -521,7 +521,7 @@ describe('at expiry: paused, not deleted; Choose a plan converts the same projec
 
     const back = await worker.fetch(
       new Request('https://cloud.test/checkout/return?project=zkusebni-tym&session_id=cs_test_9', {
-        headers: { cookie: `maude_session=${session}` },
+        headers: { cookie: `__Host-maude_session=${session}` },
       }),
       env
     );
@@ -552,7 +552,7 @@ describe('at expiry: paused, not deleted; Choose a plan converts the same projec
         method: 'POST',
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
-          cookie: `maude_session=${memberSession}`,
+          cookie: `__Host-maude_session=${memberSession}`,
         },
         body: form({
           plan: 'project',
@@ -575,7 +575,7 @@ describe('at expiry: paused, not deleted; Choose a plan converts the same projec
           method: 'POST',
           headers: {
             'content-type': 'application/x-www-form-urlencoded',
-            cookie: `maude_session=${session}`,
+            cookie: `__Host-maude_session=${session}`,
             ...headers,
           },
           body: form({ plan: 'project', interval: 'monthly', ...extra }),
@@ -748,7 +748,7 @@ describe('S9.15b: the cell is told, and restarted only on a flip', () => {
           method: 'POST',
           headers: {
             'content-type': 'application/x-www-form-urlencoded',
-            cookie: `maude_session=${session}`,
+            cookie: `__Host-maude_session=${session}`,
           },
           body: form({
             plan: 'project',
@@ -762,7 +762,7 @@ describe('S9.15b: the cell is told, and restarted only on a flip', () => {
         worker.fetch(
           new Request(
             'https://cloud.test/checkout/return?project=zkusebni-tym&session_id=cs_test_9',
-            { headers: { cookie: `maude_session=${session}` } }
+            { headers: { cookie: `__Host-maude_session=${session}` } }
           ),
           env
         );

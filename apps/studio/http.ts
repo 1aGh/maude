@@ -20,7 +20,7 @@ import { MAX_ANNOTATIONS_BYTES } from './sync/limits.ts';
 // the route table without rewriting this module. The `fetch` export is the
 // top-level fall-through for paths Bun's `routes` field doesn't cover.
 
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, rmSync, unlinkSync, watch } from 'node:fs';
 import { basename, join, posix, relative, resolve, sep } from 'node:path';
 // Ownership mutations live with the CLI on purpose — see /_api/sync/ownership.
@@ -314,11 +314,13 @@ import { setLocalCaptureResolver } from './shell/capture-url.ts';
 import { writeLinkFile } from './shell/key-file.ts';
 import { resolveProfile } from './shell/profile.ts';
 import {
+  asRepoText,
   cacheControlFor,
   documentCsp,
   ext,
   isRefusedDotPath,
   MIME,
+  repoFileContentType,
   serveClientAsset,
   serveFile,
   serveIndexHtml,
@@ -433,7 +435,7 @@ export function rootIdentity(root: string): string {
 export function studioPageCsp(
   mainOrigin: string | undefined,
   embedOrigins: readonly string[],
-  { canvasOrigin }: { embed?: boolean; canvasOrigin?: string } = {}
+  { canvasOrigin, nonce }: { embed?: boolean; canvasOrigin?: string; nonce?: string } = {}
 ): string {
   const directives = [`frame-ancestors ${frameAncestors(mainOrigin, embedOrigins)}`];
   let canvas = '';
@@ -443,6 +445,20 @@ export function studioPageCsp(
     /* unparseable — 'self' alone, the canvas then fails closed */
   }
   directives.push(`frame-src ${["'self'", canvas].filter(Boolean).join(' ')}`);
+  // G-D2 C1 (2026-12-03) — the page runs only the script it names. A per-response nonce on the
+  // bundle's `<script>`, passed on to what the bundle itself loads by 'strict-dynamic' (lazy
+  // chunks, the background-removal runtime); no 'unsafe-inline', so an injected inline handler is
+  // dead; no host source, because 'self' would admit any repo script. 'wasm-unsafe-eval' is
+  // background removal's WebAssembly. G-D3 SF5 — `worker-src 'none'`: the shell starts no worker
+  // (onnxruntime runs single-threaded without cross-origin isolation, and imgly does not proxy to
+  // a worker by default), so none may start here, a service worker included. No `connect-src`
+  // yet: the shell's peers (hub, cloud, desktop IPC) are not enumerated here.
+  if (nonce) {
+    directives.push(`script-src 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'`);
+    directives.push("worker-src 'none'");
+    directives.push("object-src 'none'");
+    directives.push("base-uri 'none'");
+  }
   return directives.join('; ');
 }
 
@@ -1505,7 +1521,8 @@ async function serveMaterialized(
   const e = ext(logicalAbs);
   const policy = cacheControlFor(logicalAbs);
   const headers: Record<string, string> = {
-    'Content-Type': MIME[e] || 'application/octet-stream',
+    // G-D2 C1 — a repo script is text on the main origin (static-lane.ts repoFileContentType).
+    'Content-Type': repoFileContentType(e, { mainOrigin: currentFrame() === undefined }),
     'Cache-Control': policy.cacheControl,
     'X-Content-Type-Options': 'nosniff',
     // The blob's name IS its sha256 — a stronger validator than size+mtime.
@@ -7725,7 +7742,7 @@ export function createHttp(
       const underDesignRoot = isUnderOrEqual(fp, ctx.paths.designRoot);
       // .tsx under designRoot is a canvas — transpile + emit locator, return JS.
       if (e === '.tsx' && underDesignRoot) {
-        return serveCanvasTsx(
+        const built = await serveCanvasTsx(
           fp,
           req,
           ctx,
@@ -7733,6 +7750,9 @@ export function createHttp(
           undefined,
           canvasInputsGate(req)
         );
+        // G-D3 S2 — on the MAIN origin, with the split on, the build is text (asRepoText): the
+        // canvas executes on the canvas origin. Split OFF, the main origin is where canvases run.
+        return currentFrame() === undefined && ctx.canvasOrigin ? asRepoText(built) : built;
       }
       // Video/audio get Range support (scrubbing + WKWebView compat) — the
       // `/.design/assets/…` form comps reference goes through here.
@@ -7754,7 +7774,8 @@ export function createHttp(
       const policy = cacheControlFor(fp);
       return new Response(file, {
         headers: {
-          'Content-Type': MIME[e] || 'application/octet-stream',
+          // G-D2 C1 — a repo `.js`/`.mjs` is text on the main origin (repoFileContentType).
+          'Content-Type': repoFileContentType(e, { mainOrigin: currentFrame() === undefined }),
           'Cache-Control': policy.cacheControl,
           ...(policy.addEtag
             ? {
@@ -7795,16 +7816,22 @@ export function createHttp(
     } catch {
       /* no usable URL — the ordinary page */
     }
-    return serveIndexHtml({
-      'Content-Security-Policy': studioPageCsp(
-        ctx.mainOrigin,
-        embed ? (ctx.embedOrigins ?? []) : [],
-        {
-          embed,
-          canvasOrigin: ctx.canvasOrigin,
-        }
-      ),
-    });
+    // G-D2 C1 — a fresh nonce per response: the page's script policy (studioPageCsp).
+    const nonce = randomBytes(18).toString('base64');
+    return serveIndexHtml(
+      {
+        'Content-Security-Policy': studioPageCsp(
+          ctx.mainOrigin,
+          embed ? (ctx.embedOrigins ?? []) : [],
+          {
+            embed,
+            canvasOrigin: ctx.canvasOrigin,
+            nonce,
+          }
+        ),
+      },
+      { nonce }
+    );
   }
 
   /**

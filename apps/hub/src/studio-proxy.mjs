@@ -28,6 +28,7 @@ import { request as httpRequest } from 'node:http';
 import { connect as netConnect } from 'node:net';
 import { legacyClaim } from '../../studio/access/scope.ts';
 import { OBSERVER_REFUSAL, planPausedFromEnv, planPauseRefusal } from './access-gate.mjs';
+import { cookieValue } from './cookies.mjs';
 import {
   followAccessClaim,
   followAskOf,
@@ -144,22 +145,8 @@ export function canvasCapabilityCookie(token, env = process.env, name = CANVAS_C
  */
 const canvasCookieMaxAge = Math.floor((RENDER_TOKEN_TTL_MS * 2) / 1000);
 
-/** Read one cookie from a Node request without pulling in a parser. */
-function cookieFrom(request, name) {
-  const raw = request?.headers?.cookie;
-  if (!raw) return null;
-  for (const part of String(raw).split(';')) {
-    const eq = part.indexOf('=');
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() !== name) continue;
-    try {
-      return decodeURIComponent(part.slice(eq + 1).trim());
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
+/** Read one cookie from a Node request — byte-exact names (G-D2 S2, cookies.mjs). */
+const cookieFrom = cookieValue;
 
 /** DDR-247 — a shell request made by the `?embed=1` view. */
 function isEmbedRequest(request) {
@@ -704,7 +691,8 @@ export function createStudioProxy({
       await forwardMigrate({ request, response, port: up.port, headers, session });
       return true;
     }
-    await forward({ request, response, port: up.port, headers });
+    // G-D3 B1 — the main lane's caching is the hub's to set (cacheSafeHeaders).
+    await forward({ request, response, port: up.port, headers, cacheSafe: true });
     // B3 — only on a write that SUCCEEDED. The studio's own caps and sniff have
     // already run by the time it answered 2xx, so mirroring here inherits every
     // one of them rather than re-deciding what an asset is.
@@ -752,7 +740,7 @@ export function createStudioProxy({
       }
     }
     const replyHeaders = {
-      ...filterResponseHeaders(res.headers),
+      ...cacheSafeHeaders(filterResponseHeaders(res.headers), request.url),
       'content-length': String(body.length),
     };
     response.writeHead(status, replyHeaders);
@@ -1330,7 +1318,7 @@ function defaultForwardRaw({ port, method, path, headers, payload }) {
 /** Straight byte pipe to loopback. Streams both ways — the asset lane moves
  *  100 MB clips and buffering them here would put a tenant's video in the
  *  proxy's heap. */
-function defaultForward({ request, response, port, path, headers }) {
+function defaultForward({ request, response, port, path, headers, cacheSafe = false }) {
   return new Promise((resolve) => {
     const upstreamReq = httpRequest(
       {
@@ -1341,9 +1329,10 @@ function defaultForward({ request, response, port, path, headers }) {
         headers,
       },
       (upstreamRes) => {
+        const replyHeaders = filterResponseHeaders(upstreamRes.headers);
         response.writeHead(
           upstreamRes.statusCode ?? 502,
-          filterResponseHeaders(upstreamRes.headers)
+          cacheSafe ? cacheSafeHeaders(replyHeaders, path ?? request.url) : replyHeaders
         );
         upstreamRes.pipe(response);
         upstreamRes.on('end', resolve);
@@ -1376,6 +1365,52 @@ function filterResponseHeaders(headers) {
     if (HOP_BY_HOP.has(k.toLowerCase())) continue;
     out[k] = v;
   }
+  return out;
+}
+
+/** A name that IS its content (`<sha8+>.<ext>`, optionally after a `name.`/`name-` stem). */
+const CONTENT_ADDRESSED = /(?:^|[.-])[0-9a-f]{8,64}\.[A-Za-z0-9]+$/;
+/** Types that run or style nothing: a stale copy is only a stale picture. */
+const PASSIVE_TYPE = /^(?:image\/(?!svg)|font\/|audio\/|video\/|application\/octet-stream\b)/i;
+
+/**
+ * G-D3 B1 (2026-12-03) — the caching of what the hub forwards from the studio child on the MAIN
+ * origin, decided HERE: the hub is a separate process the child cannot rewrite, and a brief code
+ * execution in the child could otherwise answer the studio page and its bundles with a year's
+ * lifetime and no CSP — a copy the browser keeps running after the image is rebuilt.
+ *
+ *   - a page (HTML, or no content type at all) is never stored: `no-store`;
+ *   - anything that can run or style, at a path that is not content-addressed, revalidates every
+ *     time: `no-cache` (the child's ETag still saves the bytes);
+ *   - passive media and content-addressed names keep what the child said.
+ *
+ * `Expires` goes whenever the hub sets the policy. Returns a new header object.
+ */
+export function cacheSafeHeaders(headers, path) {
+  const out = { ...(headers ?? {}) };
+  const key = (name) => Object.keys(out).find((k) => k.toLowerCase() === name);
+  const typeKey = key('content-type');
+  const type = String((typeKey && out[typeKey]) ?? '');
+  const cacheKey = key('cache-control');
+  const cache = String((cacheKey && out[cacheKey]) ?? '');
+  const set = (value) => {
+    if (cacheKey) delete out[cacheKey];
+    const expiresKey = key('expires');
+    if (expiresKey) delete out[expiresKey];
+    out['cache-control'] = value;
+  };
+  if (!type || /^text\/html\b/i.test(type)) {
+    set('no-store');
+    return out;
+  }
+  if (/\bno-store\b/i.test(cache)) return out;
+  const name =
+    String(path ?? '')
+      .split('?')[0]
+      .split('/')
+      .pop() ?? '';
+  if (PASSIVE_TYPE.test(type) || CONTENT_ADDRESSED.test(name)) return out;
+  set('no-cache');
   return out;
 }
 

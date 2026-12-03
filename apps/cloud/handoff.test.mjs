@@ -30,7 +30,7 @@ async function signedIn(env, email = 'owner@example.com') {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 function seedProject(sqlite, { id = 'alligators', owner }) {
@@ -53,7 +53,7 @@ async function mintCode(env, session, project = 'alligators') {
   const res = await worker.fetch(
     new Request(`https://cloud.test/projects/${project}/handoff`, {
       method: 'POST',
-      headers: { accept: 'application/json', cookie: `maude_session=${session}` },
+      headers: { accept: 'application/json', cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -141,7 +141,7 @@ test('a viewer cannot mint — no silent escalation through the handoff lane', a
   const asBrowser = await worker.fetch(
     new Request('https://cloud.test/projects/alligators/handoff', {
       method: 'POST',
-      headers: { cookie: `maude_session=${viewerSession}` },
+      headers: { cookie: `__Host-maude_session=${viewerSession}` },
     }),
     env
   );
@@ -205,7 +205,7 @@ test('the browser form POST answers with the no-script launch page carrying the 
   const res = await worker.fetch(
     new Request('https://cloud.test/projects/alligators/handoff', {
       method: 'POST',
-      headers: { cookie: `maude_session=${session}` },
+      headers: { cookie: `__Host-maude_session=${session}` },
     }),
     env
   );
@@ -238,7 +238,7 @@ test('F1 — a cross-site POST carrying the session cookie is refused', async ()
         method: 'POST',
         headers: {
           accept: 'application/json',
-          cookie: `maude_session=${session}`,
+          cookie: `__Host-maude_session=${session}`,
           'sec-fetch-site': site,
         },
       }),
@@ -285,7 +285,7 @@ test('F4 — an unset CELL_SECRET_MASTER refuses to mint rather than signing wit
       '/projects/open',
       { project: 'alligators' },
       {
-        cookie: `maude_session=${session}`,
+        cookie: `__Host-maude_session=${session}`,
       }
     ),
     env
@@ -320,7 +320,7 @@ test('the browser lane admits a VIEWER; the app lane still refuses one', async (
   const app = await worker.fetch(
     new Request('https://cloud.test/projects/alligators/handoff', {
       method: 'POST',
-      headers: { cookie: `maude_session=${viewer}`, accept: 'application/json' },
+      headers: { cookie: `__Host-maude_session=${viewer}`, accept: 'application/json' },
     }),
     env
   );
@@ -329,7 +329,7 @@ test('the browser lane admits a VIEWER; the app lane still refuses one', async (
   // Browser lane: a redirect back to the cell WITH a code.
   const browser = await worker.fetch(
     new Request('https://cloud.test/projects/alligators/browser', {
-      headers: { cookie: `maude_session=${viewer}` },
+      headers: { cookie: `__Host-maude_session=${viewer}` },
     }),
     env
   );
@@ -367,7 +367,7 @@ test('a stranger and a non-existent project are refused IDENTICALLY (no oracle)'
   const call = (id) =>
     worker.fetch(
       new Request(`https://cloud.test/projects/${id}/browser`, {
-        headers: { cookie: `maude_session=${stranger}` },
+        headers: { cookie: `__Host-maude_session=${stranger}` },
       }),
       env
     );

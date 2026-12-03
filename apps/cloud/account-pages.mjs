@@ -65,6 +65,7 @@ import { lastOpens } from './analytics.mjs';
 import { SESSION_COOKIE } from './auth-routes.mjs';
 import { formatDay, TRIAL_DAYS, trialView } from './billing.mjs';
 import { appShell, avatar, icon, sheetActions, statusWord, who } from './brand.mjs';
+import { cookieValue, sessionClearCookie } from './cookies.mjs';
 import { STATE_COPY } from './dashboard.mjs';
 import { audit, checkoutOpen } from './db.mjs';
 import { pageCsp, sameOriginPost, spend } from './edge.mjs';
@@ -1671,15 +1672,6 @@ function streamParts(parts) {
 
 // --------------------------------------------------------------------- CSRF
 
-function cookieValue(request, name) {
-  const header = request.headers.get('cookie') ?? '';
-  for (const part of header.split(';')) {
-    const [k, ...rest] = part.trim().split('=');
-    if (k === name) return rest.join('=');
-  }
-  return null;
-}
-
 /**
  * This session's account-page CSRF token: HMAC(key, "account-csrf:" + session).
  * Derived, not stored — see operator.mjs `deriveCsrf` for why a double-submit
@@ -2038,7 +2030,7 @@ export async function handleAccountPages(request, env, { account, ctx = null } =
       status: 200,
       headers: {
         ...PAGE_HEADERS,
-        'set-cookie': `${SESSION_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly`,
+        'set-cookie': sessionClearCookie(),
       },
     }
   );

@@ -535,7 +535,7 @@ describe('4 · only what the project’s workspace can hold is offered', () => {
       worker.fetch(
         new Request(`${ORIGIN}/projects/open`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', cookie: `maude_session=${who.session}` },
+          headers: { 'content-type': 'application/json', cookie: `__Host-maude_session=${who.session}` },
           body: JSON.stringify({ project: 'kolar-web' }),
         }),
         env

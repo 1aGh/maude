@@ -530,7 +530,7 @@ describe('POST /agent/session', () => {
     for (const k of Object.keys(fields)) if (fields[k] === null) body.delete(k);
     const req = new Request(`${ORIGIN}/agent/session`, {
       method,
-      headers: { ...GOOD, ...(cookie ? { cookie: `maude_session=${cookie}` } : {}), ...headers },
+      headers: { ...GOOD, ...(cookie ? { cookie: `__Host-maude_session=${cookie}` } : {}), ...headers },
       body: method === 'GET' ? undefined : body.toString(),
     });
     return handleSessionTicket(req, env, { account: who, now: NOW });
@@ -646,7 +646,7 @@ describe('POST /agent/session', () => {
     const noMaster = { ...env, CELL_SECRET_MASTER: undefined };
     const req = new Request(`${ORIGIN}/agent/session`, {
       method: 'POST',
-      headers: { ...GOOD, cookie: `maude_session=${session}` },
+      headers: { ...GOOD, cookie: `__Host-maude_session=${session}` },
       body: new URLSearchParams({
         csrf: await accountCsrf(session, MASTER),
         project: 'alligators',

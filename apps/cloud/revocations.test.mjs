@@ -29,7 +29,7 @@ async function signedIn(env, email) {
     }),
     env
   );
-  return /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  return /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 }
 
 test('removing a member writes a revocation; the cell reads it with its derived secret', async () => {
@@ -67,7 +67,7 @@ test('removing a member writes a revocation; the cell reads it with its derived 
         method: 'POST',
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
-          cookie: `maude_session=${owner}`,
+          cookie: `__Host-maude_session=${owner}`,
         },
         body: form({ do: 'remove', account: memberId }),
       }),

@@ -52,7 +52,7 @@ async function formSession(email, password) {
     body: new URLSearchParams({ email, password }),
     redirect: 'manual',
   });
-  const cookie = (r.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).find((c) => c.startsWith('maude_session='));
+  const cookie = (r.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).find((c) => c.startsWith('__Host-maude_session='));
   return cookie ?? null;
 }
 async function cellSession(email, password) {

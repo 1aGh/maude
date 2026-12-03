@@ -306,7 +306,7 @@ export async function standUp(opts = {}) {
         },
         body: new URLSearchParams({ email: p.email, password, disclosure: 'yes' }).toString(),
       });
-      const cookie = /maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+      const cookie = /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
       if (!cookie)
         throw new Error(`control plane sign-up for ${who} gave no session (${res.status})`);
       sessions[who] = cookie;
@@ -727,7 +727,7 @@ export async function standUp(opts = {}) {
       return inFlight.get(key);
     };
     const asSession = (who, extra = {}) => ({
-      cookie: `maude_session=${sessions[who]}`,
+      cookie: `__Host-maude_session=${sessions[who]}`,
       'sec-fetch-site': 'same-origin',
       'x-maude-access': '2',
       ...extra,

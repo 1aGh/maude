@@ -72,7 +72,7 @@ const startUrl = (q = {}) =>
   `${ORIGIN}/agent/start?${new URLSearchParams({ project: 'alligators', provider: 'anthropic', return: CELL, ...q })}`;
 const get = (url, account, e = env) =>
   handleAgentStartPage(
-    new Request(url, { headers: { cookie: `maude_session=${evaSession}` } }),
+    new Request(url, { headers: { cookie: `__Host-maude_session=${evaSession}` } }),
     e,
     {
       account,
@@ -184,7 +184,7 @@ describe('GET /agent/start', () => {
 
   test('is reachable through the worker', async () => {
     const res = await worker.fetch(
-      new Request(startUrl(), { headers: { cookie: `maude_session=${evaSession}` } }),
+      new Request(startUrl(), { headers: { cookie: `__Host-maude_session=${evaSession}` } }),
       env
     );
     assert.equal(res.status, 200);
@@ -213,7 +213,7 @@ describe('POST /agent/session in hand-off mode', () => {
     return handleSessionTicket(
       new Request(`${ORIGIN}/agent/session`, {
         method: 'POST',
-        headers: { ...GOOD, cookie: `maude_session=${token}`, ...headers },
+        headers: { ...GOOD, cookie: `__Host-maude_session=${token}`, ...headers },
         body: body.toString(),
       }),
       env,
