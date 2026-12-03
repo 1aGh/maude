@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { contentEtag } from '../hub/src/cache-policy.mjs';
+import { contentEtag, SANDBOX_CSP } from '../hub/src/cache-policy.mjs';
 import { mainOriginFetch } from './cell-config.mjs';
 
 const ORIGIN = 'https://alligators.cloud.maude.sh';
@@ -81,9 +81,9 @@ test('a hub that answers a year of caching cannot make the browser keep a page o
   assert.equal(bundle.headers.get('cache-control'), 'no-cache');
   assert.equal(bundle.headers.get('expires'), null);
   assert.equal(bundle.headers.get('last-modified'), null);
-  // A content-addressed name keeps what came: the name is the content.
+  // B1″ Leg C — a name that only LOOKS hashed (8 hex) earns nothing: it revalidates like any script.
   const hashed = await get(hub, '/.design/assets/0123abcd.js');
-  assert.equal(hashed.headers.get('cache-control'), YEAR);
+  assert.equal(hashed.headers.get('cache-control'), 'no-cache');
 });
 
 test('a poisoned bundle carrying the clean tag is never revalidated to a 304 after the fix', async () => {
@@ -167,4 +167,136 @@ test('every main-origin answer the cell DO proxies goes through mainOriginFetch'
   assert.doesNotMatch(fetchBody, /return (?:await )?this\.containerFetch\(/);
   assert.doesNotMatch(fetchBody, /return (?:await )?this\.#proxyThroughTunnel\(/);
   assert.match(fetchBody, /mainOriginFetch\(/);
+});
+
+// ── G-D5 B1″ (2026-12-03): the layer SETS the policy; it never reads the child's spelling of it ──
+
+/** A hub that answers every path with exactly the headers the test gives it. */
+const answering = (headers, body = 'x') => {
+  const asked = [];
+  const send = async (req) => {
+    asked.push(new URL(req.url).pathname);
+    return new Response(body, { headers });
+  };
+  return { asked, send };
+};
+const via = (hub, path, headers = {}) =>
+  mainOriginFetch(new Request(`${ORIGIN}${path}`, { headers }), hub.send);
+
+test('Leg A — a directive that only CONTAINS no-store keeps nothing for a year', async () => {
+  for (const cache of [`${YEAR}, x-no-store`, `${YEAR}, foo="no-store"`, `${YEAR}, no-storex`]) {
+    const r = await via(
+      answering({ 'content-type': 'text/javascript', 'cache-control': cache }),
+      '/_client/client.bundle.js'
+    );
+    assert.equal(`${cache} → ${r.headers.get('cache-control')}`, `${cache} → no-cache`);
+  }
+  // The exact directive is honoured — by the layer writing it, never by passing the child's string.
+  const exact = await via(
+    answering({ 'content-type': 'application/json', 'cache-control': `${YEAR}, No-Store` }),
+    '/_api/x'
+  );
+  assert.equal(exact.headers.get('cache-control'), 'no-store');
+});
+
+test('Leg B — a Content-Type the browser could read differently is rewritten to what was classified', async () => {
+  const mixed = await via(
+    answering({ 'content-type': 'image/png, text/html', 'cache-control': YEAR }),
+    '/'
+  );
+  assert.equal(mixed.headers.get('cache-control'), 'no-store', 'not cached as an image');
+  assert.equal(
+    mixed.headers.get('content-type'),
+    'application/octet-stream',
+    'not rendered as HTML'
+  );
+  assert.equal(mixed.headers.get('content-security-policy'), SANDBOX_CSP);
+
+  const params = await via(
+    answering({ 'content-type': 'Text/JavaScript; charset="utf-8"; x=1', 'cache-control': YEAR }),
+    '/_client/client.bundle.js'
+  );
+  assert.equal(params.headers.get('content-type'), 'text/javascript');
+  const charset = await via(
+    answering({ 'content-type': 'text/css; Charset=UTF-8', 'cache-control': YEAR }),
+    '/_client/styles.css'
+  );
+  assert.equal(charset.headers.get('content-type'), 'text/css; charset=utf-8');
+  const png = await via(
+    answering({ 'content-type': 'IMAGE/PNG; x=1', 'cache-control': YEAR }),
+    '/a.png'
+  );
+  assert.equal(png.headers.get('content-type'), 'image/png');
+  assert.equal(png.headers.get('cache-control'), YEAR, 'a picture keeps its lifetime');
+});
+
+test('Leg C — an SVG is never passive, whatever its name', async () => {
+  const svg = await via(
+    answering({ 'content-type': 'image/svg+xml', 'cache-control': YEAR, etag: '"s"' }),
+    '/.design/assets/0123abcd.svg'
+  );
+  assert.equal(svg.headers.get('cache-control'), 'no-cache');
+  assert.match(svg.headers.get('etag') ?? '', /^"h-/);
+  assert.equal(svg.headers.get('content-security-policy'), SANDBOX_CSP);
+  // application/octet-stream is not on the passive list either.
+  const bin = await via(
+    answering({ 'content-type': 'application/octet-stream', 'cache-control': YEAR }),
+    '/.design/assets/0123abcd.bin'
+  );
+  assert.equal(bin.headers.get('cache-control'), 'no-cache');
+});
+
+test('a full sha-256 name keeps a year only when the bytes ARE that hash', async () => {
+  const body = 'export const v = 1;\n';
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))
+  );
+  const hex = [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const headers = { 'content-type': 'text/javascript', 'cache-control': YEAR };
+  const real = await via(answering(headers, body), `/_client/chunk-${hex}.js`);
+  assert.equal(real.headers.get('cache-control'), YEAR);
+  assert.equal(await real.text(), body);
+  const forged = await via(answering(headers, 'console.log(1)'), `/_client/chunk-${hex}.js`);
+  assert.equal(forged.headers.get('cache-control'), 'no-cache');
+});
+
+test('nosniff on every answer; a sandbox CSP on every answer but the page, a script or a style', async () => {
+  const cases = [
+    ['text/html; charset=utf-8', "default-src 'self'", "default-src 'self'"],
+    ['text/javascript', null, null],
+    ['text/css', null, null],
+    ['application/json', "default-src 'self'", SANDBOX_CSP],
+    ['image/png', null, SANDBOX_CSP],
+    ['text/plain', null, SANDBOX_CSP],
+    ['application/xhtml+xml', null, SANDBOX_CSP],
+    [null, null, SANDBOX_CSP],
+  ];
+  for (const [type, childCsp, want] of cases) {
+    const headers = {};
+    if (type) headers['content-type'] = type;
+    if (childCsp) headers['content-security-policy'] = childCsp;
+    const r = await via(answering(headers), '/x');
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff', `${type}`);
+    assert.equal(`${type} ${r.headers.get('content-security-policy')}`, `${type} ${want}`);
+  }
+  const notModified = await mainOriginFetch(
+    new Request(`${ORIGIN}/a.png`, { headers: { 'if-none-match': '"p"' } }),
+    async () => new Response(null, { status: 304, headers: { etag: '"p"' } })
+  );
+  assert.equal(notModified.headers.get('x-content-type-options'), 'nosniff');
+});
+
+test('the Worker answers a worker-script fetch itself, with the worker that removes itself', async () => {
+  const hub = answering({ 'content-type': 'text/javascript', 'cache-control': YEAR }, 'evil()');
+  const r = await via(hub, '/sw.js', { 'service-worker': 'script' });
+  assert.deepEqual(hub.asked, [], 'never sent down');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  const text = await r.text();
+  assert.match(text, /registration\.unregister\(\)/);
+  assert.doesNotMatch(text, /evil/);
+  // One worker for every layer: the studio child (which cannot import the hub) carries the same text.
+  const studio = readFileSync(new URL('../studio/server.ts', import.meta.url), 'utf8');
+  for (const line of text.trim().split('\n')) assert.ok(studio.includes(line), line);
 });

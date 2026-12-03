@@ -31,7 +31,7 @@
 // plane, scoped to the one repository, ~an hour, and never written to disk (it
 // exists in one argv, never in `.git/config`).
 
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
@@ -43,6 +43,7 @@ import {
   validateDesignSync,
 } from '../../cloud/design-sync.mjs';
 import { validateTarget } from '../../cloud/mirror.mjs';
+import { githubRemote } from './github-auth-env.mjs';
 import { requestPushToken } from './mirror-push.mjs';
 import { inRuntimeDir } from './workspace-files.mjs';
 
@@ -70,8 +71,8 @@ export function designSyncKeeps(designRoot, src) {
 function countCanvases(dir, depth = 0) {
   if (depth > 5 || !existsSync(dir)) return 0;
   let n = 0;
-  // Lazily required so this module stays importable in tests without a disk.
-  const { readdirSync } = require('node:fs');
+  // (Was a lazy `require('node:fs')` — `require is not defined` in this ES module, so every
+  // design sync failed here, after the clone and before the commit.)
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.name.startsWith('_') || e.name === '.git') continue;
     if (e.isDirectory()) n += countCanvases(join(dir, e.name), depth + 1);
@@ -119,13 +120,17 @@ export async function runDesignSync(
   );
   if (!minted.ok) return minted;
 
-  const url = `https://x-access-token:${minted.token}@github.com/${repoCheck.target.full}.git`;
+  // G-D5 C3 — no credential in the URL: it would sit on git's argv (readable by every uid via
+  // /proc) and in the clone's .git/config. The token rides the runner's env (`githubToken`).
+  const url = githubRemote(repoCheck.target.full);
+  const githubToken = minted.token;
   let work = null;
   try {
     work = await mkdtemp(join(tmpdir(), 'maude-design-sync-'));
     // Clone shallow: we need one commit to build on, not their history.
     const cloned = await run(['clone', '--depth', '1', '--branch', target.baseBranch, url, work], {
       cwd: tmpdir(),
+      githubToken,
     });
     if (cloned.code !== 0) {
       return {
@@ -148,7 +153,7 @@ export async function runDesignSync(
     const canvases = countCanvases(dest);
     const message = designSyncMessage({ projectName: projectName ?? tenantId, canvases });
     for (const step of designSyncSteps({ ...target, message })) {
-      const res = await run(step.args, { cwd: work, env: gitIdentity() });
+      const res = await run(step.args, { cwd: work, env: gitIdentity(), githubToken });
       if (res.code !== 0) {
         // "nothing to commit" is a SUCCESS: the design has not changed since
         // the last sync, and reporting that as a failure would train people to

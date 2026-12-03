@@ -29,13 +29,14 @@ import { connect as netConnect } from 'node:net';
 import { legacyClaim } from '../../studio/access/scope.ts';
 import { OBSERVER_REFUSAL, planPausedFromEnv, planPauseRefusal } from './access-gate.mjs';
 import {
-  cacheClass,
-  cacheControlFor,
+  applyMainOriginPolicy,
   conditionalsToDrop,
-  contentEtag,
-  DROPPED_WHEN_SET,
+  contentDigest,
   etagMatches,
   HASH_ETAG_CAP,
+  IMMUTABLE,
+  immutableName,
+  mainOriginPolicy,
 } from './cache-policy.mjs';
 import { cookieValue } from './cookies.mjs';
 import {
@@ -1411,15 +1412,18 @@ function replyWithOwnTag({ request, response, upstreamRes, status, headers }) {
   const onEnd = async () => {
     if (overflowed) return;
     const body = Buffer.concat(chunks, total);
-    let tag;
+    let digest;
     try {
-      tag = await contentEtag(body);
+      digest = await contentDigest(body);
     } catch {
       response.writeHead(status, headers);
       response.end(body);
       return;
     }
+    const tag = digest.tag;
     const out = { ...headers, etag: tag };
+    // G-D5 B1″ c — a year only for a full-sha name whose bytes the hub just hashed to that name.
+    if (immutableName(request.url, digest.hex)) out['cache-control'] = IMMUTABLE;
     if (etagMatches(request.headers['if-none-match'], tag)) {
       for (const k of Object.keys(out)) {
         if (k.toLowerCase() === 'content-length') delete out[k];
@@ -1452,27 +1456,35 @@ function filterResponseHeaders(headers) {
  * the browser keeps running after the child is replaced. The rule is `cache-policy.mjs`:
  *
  *   - a page (HTML, or no content type at all) is never stored: `no-store`;
- *   - anything that can run or style, at a path that is not content-addressed: `no-cache` and no
- *     validator from the child (the hub mints its own over the bytes, `defaultForward`);
- *   - passive media and content-addressed names keep what the child said.
+ *   - anything that can run or style: `no-cache` and no validator from the child (the hub mints
+ *     its own over the bytes, `defaultForward`; a full-sha name whose bytes ARE that hash keeps a
+ *     year, `replyWithOwnTag`);
+ *   - passive media keeps what the child said.
+ * G-D5 B1″ — and the hub WRITES what it decided: the Content-Type it classified, `nosniff`, and a
+ * sandbox CSP on everything but the page, a script or a style. The child's spelling of any of
+ * them never reaches the browser (`mainOriginPolicy`).
  *
  * `Expires`, `ETag` and `Last-Modified` go whenever the hub sets the policy. Returns a new header
- * object.
+ * object. `_path` is unused (the rule reads the response, not the name) and kept for callers.
  */
-export function cacheSafeHeaders(headers, path) {
+export function cacheSafeHeaders(headers, _path) {
   const out = { ...(headers ?? {}) };
-  const key = (name) => Object.keys(out).find((k) => k.toLowerCase() === name);
-  const typeKey = key('content-type');
-  const cacheKey = key('cache-control');
-  const control = cacheControlFor(
-    cacheClass(typeKey && out[typeKey], cacheKey && out[cacheKey], path)
-  );
-  if (!control) return out;
-  for (const name of ['cache-control', ...DROPPED_WHEN_SET]) {
-    const k = key(name);
-    if (k) delete out[k];
-  }
-  out['cache-control'] = control;
+  const keysOf = (name) => Object.keys(out).filter((k) => k.toLowerCase() === name);
+  const first = (name) => {
+    const k = keysOf(name)[0];
+    return k === undefined ? undefined : out[k];
+  };
+  const del = (name) => {
+    for (const k of keysOf(name)) delete out[k];
+  };
+  const policy = mainOriginPolicy(first('content-type'), first('cache-control'));
+  applyMainOriginPolicy(policy, {
+    set: (name, value) => {
+      del(name);
+      out[name] = value;
+    },
+    del,
+  });
   return out;
 }
 

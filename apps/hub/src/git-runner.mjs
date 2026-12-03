@@ -17,6 +17,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
+import { basicAuthConfigEnv, githubAuthConfigEnv } from './github-auth-env.mjs';
+
 /** Hard ceiling on a single git invocation. A hung git must not wedge the
  *  agent's queue forever — the change is already safely on disk, so timing out
  *  and retrying on the next quiescence loses nothing. */
@@ -38,7 +40,16 @@ const MAX_CAPTURE = 64 * 1024;
  * use it — which is when an un-allowlisted merge would become a hole nobody
  * re-reviews. (Security re-review of 8134ca8f, finding A.)
  */
-const ALLOWED_CALL_ENV = new Set(['GIT_LITERAL_PATHSPECS']);
+const ALLOWED_CALL_ENV = new Set([
+  'GIT_LITERAL_PATHSPECS',
+  // A commit's identity (design-sync's `gitIdentity`): names and addresses only — no secret,
+  // nothing git opens or runs. Dropped here until 2026-12-03, so a design-sync commit took the
+  // cell's own identity (or failed with "Please tell me who you are").
+  'GIT_AUTHOR_NAME',
+  'GIT_AUTHOR_EMAIL',
+  'GIT_COMMITTER_NAME',
+  'GIT_COMMITTER_EMAIL',
+]);
 
 /**
  * A GitRunner (the injected shape autocommit.ts expects).
@@ -53,21 +64,32 @@ const ALLOWED_CALL_ENV = new Set(['GIT_LITERAL_PATHSPECS']);
  * (GIT_LITERAL_PATHSPECS with a scoped `git log`) can be passed WITH that argv
  * instead of being baked into every invocation the runner will ever make.
  *
+ * `o.githubToken` / `o.basicAuth` (G-D5 C3) are the ONLY ways a credential
+ * reaches git: the runner turns it into an `http.<origin>/.extraHeader` in the
+ * child's environment (`github-auth-env.mjs`), never an argv entry —
+ * `/proc/<pid>/cmdline` is readable by every uid in the container, `environ`
+ * only by the same uid.
+ *
  * @param {object} [opts]
  * @param {NodeJS.ProcessEnv} [opts.env]
  * @param {number} [opts.timeoutMs]
  * @param {number} [opts.maxCapture]
- * @returns {(args: string[], o: { cwd: string, env?: Record<string,string> }) => Promise<{ code: number, stdout: string, stderr: string }>}
+ * @returns {(args: string[], o: { cwd: string, env?: Record<string,string>, githubToken?: string, basicAuth?: { origin: string, username: string, password: string } }) => Promise<{ code: number, stdout: string, stderr: string }>}
  */
 export function createGitRunner({
   env = process.env,
   timeoutMs = GIT_TIMEOUT_MS,
   maxCapture = MAX_CAPTURE,
 } = {}) {
-  return (args, { cwd, env: callEnv } = {}) =>
+  return (args, { cwd, env: callEnv, githubToken, basicAuth } = {}) =>
     new Promise((resolve) => {
       let child;
       try {
+        const credential = githubToken
+          ? githubAuthConfigEnv(githubToken, env)
+          : basicAuth
+            ? basicAuthConfigEnv(basicAuth, env)
+            : {};
         child = spawn('git', args, {
           cwd,
           // No shell, ever. Canvas names reach these argv entries, and a shell
@@ -76,6 +98,7 @@ export function createGitRunner({
           env: {
             ...env,
             ...filterCallEnv(callEnv),
+            ...credential,
             // git must never stop to ask a human that does not exist. Without
             // this, a credential prompt inside a container hangs until the
             // timeout on every single push.

@@ -43,6 +43,23 @@ function isEmptyDir(dir) {
   }
 }
 
+/** The seed URL without its userinfo, and that userinfo as a `basicAuth` credential (or null). */
+function splitCredential(seed) {
+  let u;
+  try {
+    u = new URL(seed);
+  } catch {
+    return { remote: seed, basicAuth: null };
+  }
+  if (!u.username && !u.password) return { remote: seed, basicAuth: null };
+  const basicAuth = {
+    origin: u.origin,
+    username: decodeURIComponent(u.username),
+    password: decodeURIComponent(u.password),
+  };
+  return { remote: seed.replace(/\/\/[^@/]*@/, '//'), basicAuth };
+}
+
 /**
  * Clone the seed repo into `repoDir` if — and only if — this is a first boot.
  *
@@ -71,13 +88,17 @@ export async function seedRepo(repoDir, run, { url = '', branch = '', log = cons
   // bundle, so a shallow seed makes the cell's history unbackupable from the
   // moment it is created — and nothing says so until a restore fails. The
   // extra bytes at seed time are the cheapest part of this whole system.
+  // G-D5 C3 — a credential in the seed URL never reaches git's argv, which every uid in the
+  // container can read from /proc/<pid>/cmdline: the clone gets the URL without userinfo and the
+  // credential through the runner's env (`basicAuth`).
+  const { remote, basicAuth } = splitCredential(seed);
   const args = ['clone'];
   if (branch) args.push('--branch', String(branch));
   // `--` so a URL that starts with a dash can never become an option.
-  args.push('--', seed, repoDir);
+  args.push('--', remote, repoDir);
 
   log.log?.(`[seed] cloning ${safeUrl(seed)}`);
-  const r = await run(args, { cwd: '.' });
+  const r = await run(args, basicAuth ? { cwd: '.', basicAuth } : { cwd: '.' });
   if (r.code !== 0) {
     // Remove the partial checkout. A failed clone leaves `.git` behind, and
     // the "already initialized" guard above would then read it as a completed

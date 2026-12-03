@@ -17,7 +17,11 @@
 // rotating the master rotates every cell and no per-tenant secret store has to
 // exist. The master itself never enters a container.
 
-import { cacheSafeResponse, conditionalsToDrop } from '../hub/src/cache-policy.mjs';
+import {
+  cacheSafeResponse,
+  conditionalsToDrop,
+  serviceWorkerKillSwitchResponse,
+} from '../hub/src/cache-policy.mjs';
 
 /** The port the cell image listens on. Matches its EXPOSE / PORT. */
 export const CELL_PORT = 1234;
@@ -1026,6 +1030,10 @@ export function isNavigation(request) {
  * (B1′ one layer out). A socket upgrade and every write precondition pass untouched.
  */
 export async function mainOriginFetch(request, send) {
+  // G-D5 B1″ e — a worker-script fetch never goes down: a compromised hub could answer it with a
+  // worker that outlives the fix. The Worker answers it with the one that removes itself.
+  const sw = serviceWorkerKillSwitchResponse(request);
+  if (sw) return sw;
   const drop = conditionalsToDrop({
     method: request.method,
     path: new URL(request.url).pathname,

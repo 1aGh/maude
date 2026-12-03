@@ -148,6 +148,8 @@ import {
   identityForHealth,
   readStudioReleaseVersion,
 } from './bundle-identity.mjs';
+// G-D3 SF5 — the worker every worker-script fetch gets here (and from the cells Worker, B1″ e).
+import { SERVICE_WORKER_KILL_SWITCH } from './cache-policy.mjs';
 import { createCellChangeSignal } from './cell-change-signal.mjs';
 import {
   answerRevocationNudge,
@@ -4863,11 +4865,6 @@ async function readJsonBody(request, { maxBytes = 64 * 1024, timeoutMs = 15_000 
  * Its requestHandler swallows falsy throws (`if (error) throw error;`) — this
  * is the framework's documented bail-from-onRequest contract.
  */
-/** G-D3 SF5 — the worker every worker-script fetch gets here: it takes over, then removes itself. */
-const SERVICE_WORKER_KILL_SWITCH =
-  '// Maude: this origin keeps no service workers. This one removes itself.\n' +
-  "self.addEventListener('install', () => self.skipWaiting());\n" +
-  "self.addEventListener('activate', (event) => event.waitUntil(self.registration.unregister()));\n";
 
 function bailFromOnRequest() {
   // eslint-disable-next-line no-throw-literal
