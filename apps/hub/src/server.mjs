@@ -1614,6 +1614,20 @@ export function createHub(config = {}) {
       const url = request.url;
       const method = request.method ?? 'GET';
 
+      // G-D2 C1 (2026-12-03) — no service worker on this origin. A cell's hub IS the project's
+      // main origin (its own pages, and the studio through the proxy): a worker registered there
+      // from one script execution would answer every later visit and outlive the fix. The
+      // browser marks a worker script fetch (and its updates) with `Service-Worker`; nothing
+      // Maude serves registers one. Before every route, so the proxied studio is covered too.
+      if (request.headers['service-worker'] !== undefined) {
+        response.writeHead(403, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        response.end('this origin installs no service workers');
+        bailFromOnRequest();
+      }
+
       if (method === 'GET' && (url === '/health' || url.startsWith('/health?'))) {
         // /health is UNAUTHENTICATED and internet-reachable on a deploy (the
         // fly.toml + compose health check + `maude hub status` all hit it).
