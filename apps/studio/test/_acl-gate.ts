@@ -29,7 +29,7 @@
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { type Subprocess, spawn } from 'bun';
 
 import type { AclCheck } from '../access/filters.ts';
@@ -777,6 +777,10 @@ export const normalize = (t: string, cell: GateCell, across = false) => {
   const rel = relative(STUDIO, cell.root);
   let out = t.split(cell.root).join('<root>');
   if (rel && rel !== cell.root) out = out.split(rel).join('<root>');
+  // The build worker runs in its own temp dir (V1 T1), so a bundled module names the sandbox root
+  // relative to THAT dir (`../mdcc-test-X/…`): mask the root's own folder name wherever it appears.
+  const rootName = basename(cell.root);
+  if (rootName) out = out.split(rootName).join('<rootname>');
   out = out
     .split(`:${cell.base.split(':').pop()}`)
     .join(':<port>')
@@ -791,7 +795,11 @@ export const normalize = (t: string, cell: GateCell, across = false) => {
     .replace(/"rootId":"[0-9a-f]{12}"/g, '"rootId":"<id>"')
     .replace(/\b\d{9,}(\.\d+)?\b/g, '<n>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<uuid>')
-    .replace(/^etag: .*$/m, 'etag: <etag>');
+    .replace(/^etag: .*$/m, 'etag: <etag>')
+    // the studio page's per-response CSP nonce (G-D2 C1): 18 random bytes, base64, in the header
+    // (`'nonce-…'`) and on every script tag (`nonce="…"`)
+    .replace(/nonce-[A-Za-z0-9+/]{24}/g, 'nonce-<nonce>')
+    .replace(/nonce="[A-Za-z0-9+/]{24}"/g, 'nonce="<nonce>"');
   if (across)
     out = out
       .replace(/\b[a-z]?_?[0-9a-f]{12,16}\b/g, '<id>')
