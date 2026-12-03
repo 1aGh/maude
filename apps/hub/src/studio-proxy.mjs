@@ -28,6 +28,15 @@ import { request as httpRequest } from 'node:http';
 import { connect as netConnect } from 'node:net';
 import { legacyClaim } from '../../studio/access/scope.ts';
 import { OBSERVER_REFUSAL, planPausedFromEnv, planPauseRefusal } from './access-gate.mjs';
+import {
+  cacheClass,
+  cacheControlFor,
+  conditionalsToDrop,
+  contentEtag,
+  DROPPED_WHEN_SET,
+  etagMatches,
+  HASH_ETAG_CAP,
+} from './cache-policy.mjs';
 import { cookieValue } from './cookies.mjs';
 import {
   followAccessClaim,
@@ -691,7 +700,9 @@ export function createStudioProxy({
       await forwardMigrate({ request, response, port: up.port, headers, session });
       return true;
     }
-    // G-D3 B1 — the main lane's caching is the hub's to set (cacheSafeHeaders).
+    // G-D3 B1 — the main lane's caching is the hub's to set (cacheSafeHeaders); G-D4 B1′ — and
+    // the child never answers a conditional for a script, style or page (validator replay).
+    dropReplayableConditionals(headers, method, pathname);
     await forward({ request, response, port: up.port, headers, cacheSafe: true });
     // B3 — only on a write that SUCCEEDED. The studio's own caps and sniff have
     // already run by the time it answered 2xx, so mirroring here inherits every
@@ -1329,12 +1340,27 @@ function defaultForward({ request, response, port, path, headers, cacheSafe = fa
         headers,
       },
       (upstreamRes) => {
+        const status = upstreamRes.statusCode ?? 502;
         const replyHeaders = filterResponseHeaders(upstreamRes.headers);
-        response.writeHead(
-          upstreamRes.statusCode ?? 502,
-          cacheSafe ? cacheSafeHeaders(replyHeaders, path ?? request.url) : replyHeaders
-        );
-        upstreamRes.pipe(response);
+        const target = path ?? request.url;
+        if (!cacheSafe) {
+          response.writeHead(status, replyHeaders);
+          upstreamRes.pipe(response);
+        } else {
+          const shaped = cacheSafeHeaders(replyHeaders, target);
+          const revalidates =
+            request.method === 'GET' &&
+            status === 200 &&
+            shaped['cache-control'] === 'no-cache' &&
+            !(Number(upstreamRes.headers['content-length']) > HASH_ETAG_CAP);
+          if (revalidates) {
+            // B1′ — a tag over the bytes the hub forwards, the only validator the browser gets.
+            replyWithOwnTag({ request, response, upstreamRes, status, headers: shaped });
+          } else {
+            response.writeHead(status, shaped);
+            upstreamRes.pipe(response);
+          }
+        }
         upstreamRes.on('end', resolve);
         upstreamRes.on('error', () => {
           response.destroy();
@@ -1359,6 +1385,56 @@ function defaultForward({ request, response, port, path, headers, cacheSafe = fa
   });
 }
 
+/**
+ * G-D4 B1′ — answer a `no-cache` script/style with the hub's own tag over its bytes: buffer up to
+ * `HASH_ETAG_CAP`, hash, then 304 when the browser's `If-None-Match` names that tag, else the
+ * bytes. Past the cap (a body of unknown length that grows) it streams whole with no validator —
+ * slower, never replayable.
+ */
+function replyWithOwnTag({ request, response, upstreamRes, status, headers }) {
+  const chunks = [];
+  let total = 0;
+  let overflowed = false;
+  const onData = (chunk) => {
+    chunks.push(chunk);
+    total += chunk.length;
+    if (total <= HASH_ETAG_CAP) return;
+    overflowed = true;
+    upstreamRes.off('data', onData);
+    upstreamRes.off('end', onEnd);
+    upstreamRes.pause();
+    response.writeHead(status, headers);
+    for (const c of chunks) response.write(c);
+    upstreamRes.pipe(response);
+    upstreamRes.resume();
+  };
+  const onEnd = async () => {
+    if (overflowed) return;
+    const body = Buffer.concat(chunks, total);
+    let tag;
+    try {
+      tag = await contentEtag(body);
+    } catch {
+      response.writeHead(status, headers);
+      response.end(body);
+      return;
+    }
+    const out = { ...headers, etag: tag };
+    if (etagMatches(request.headers['if-none-match'], tag)) {
+      for (const k of Object.keys(out)) {
+        if (k.toLowerCase() === 'content-length') delete out[k];
+      }
+      response.writeHead(304, out);
+      response.end();
+      return;
+    }
+    response.writeHead(status, out);
+    response.end(body);
+  };
+  upstreamRes.on('data', onData);
+  upstreamRes.on('end', onEnd);
+}
+
 function filterResponseHeaders(headers) {
   const out = {};
   for (const [k, v] of Object.entries(headers ?? {})) {
@@ -1368,50 +1444,48 @@ function filterResponseHeaders(headers) {
   return out;
 }
 
-/** A name that IS its content (`<sha8+>.<ext>`, optionally after a `name.`/`name-` stem). */
-const CONTENT_ADDRESSED = /(?:^|[.-])[0-9a-f]{8,64}\.[A-Za-z0-9]+$/;
-/** Types that run or style nothing: a stale copy is only a stale picture. */
-const PASSIVE_TYPE = /^(?:image\/(?!svg)|font\/|audio\/|video\/|application\/octet-stream\b)/i;
-
 /**
- * G-D3 B1 (2026-12-03) — the caching of what the hub forwards from the studio child on the MAIN
- * origin, decided HERE: the hub is a separate process the child cannot rewrite, and a brief code
- * execution in the child could otherwise answer the studio page and its bundles with a year's
- * lifetime and no CSP — a copy the browser keeps running after the image is rebuilt.
+ * G-D3 B1 + G-D4 B1′ (2026-12-03) — the caching of what the hub forwards from the studio child on
+ * the MAIN origin, decided HERE: the hub is a separate process the child cannot rewrite, and a
+ * brief code execution in the child could otherwise answer the studio page and its bundles with a
+ * year's lifetime and no CSP, or with the clean file's own validator (validator replay) — a copy
+ * the browser keeps running after the child is replaced. The rule is `cache-policy.mjs`:
  *
  *   - a page (HTML, or no content type at all) is never stored: `no-store`;
- *   - anything that can run or style, at a path that is not content-addressed, revalidates every
- *     time: `no-cache` (the child's ETag still saves the bytes);
+ *   - anything that can run or style, at a path that is not content-addressed: `no-cache` and no
+ *     validator from the child (the hub mints its own over the bytes, `defaultForward`);
  *   - passive media and content-addressed names keep what the child said.
  *
- * `Expires` goes whenever the hub sets the policy. Returns a new header object.
+ * `Expires`, `ETag` and `Last-Modified` go whenever the hub sets the policy. Returns a new header
+ * object.
  */
 export function cacheSafeHeaders(headers, path) {
   const out = { ...(headers ?? {}) };
   const key = (name) => Object.keys(out).find((k) => k.toLowerCase() === name);
   const typeKey = key('content-type');
-  const type = String((typeKey && out[typeKey]) ?? '');
   const cacheKey = key('cache-control');
-  const cache = String((cacheKey && out[cacheKey]) ?? '');
-  const set = (value) => {
-    if (cacheKey) delete out[cacheKey];
-    const expiresKey = key('expires');
-    if (expiresKey) delete out[expiresKey];
-    out['cache-control'] = value;
-  };
-  if (!type || /^text\/html\b/i.test(type)) {
-    set('no-store');
-    return out;
+  const control = cacheControlFor(
+    cacheClass(typeKey && out[typeKey], cacheKey && out[cacheKey], path)
+  );
+  if (!control) return out;
+  for (const name of ['cache-control', ...DROPPED_WHEN_SET]) {
+    const k = key(name);
+    if (k) delete out[k];
   }
-  if (/\bno-store\b/i.test(cache)) return out;
-  const name =
-    String(path ?? '')
-      .split('?')[0]
-      .split('/')
-      .pop() ?? '';
-  if (PASSIVE_TYPE.test(type) || CONTENT_ADDRESSED.test(name)) return out;
-  set('no-cache');
+  out['cache-control'] = control;
   return out;
+}
+
+/** B1′ — drop, in place, the conditionals a main-lane GET/HEAD must not carry to the child. */
+function dropReplayableConditionals(headers, method, path) {
+  const get = (name) => {
+    const k = Object.keys(headers).find((h) => h.toLowerCase() === name);
+    return k ? headers[k] : null;
+  };
+  const drop = new Set(conditionalsToDrop({ method, path, get }));
+  if (!drop.size) return headers;
+  for (const k of Object.keys(headers)) if (drop.has(k.toLowerCase())) delete headers[k];
+  return headers;
 }
 
 /** Raw socket splice for the WS handshake. `path` overrides `request.url`
