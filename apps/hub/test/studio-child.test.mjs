@@ -526,3 +526,10 @@ test("2.0.4 — XDG_CONFIG_HOME reaches the studio child when the hub has one (n
   const off = childEnv({ PATH: '/bin', HOME: '/h' }, { port: 4399 });
   assert.equal(off.XDG_CONFIG_HOME, undefined);
 });
+
+test('the image says MAUDE_NO_AUTOBUILD, and the child hears it (V1, G-D5 N10)', () => {
+  const on = childEnv({ PATH: '/bin', MAUDE_NO_AUTOBUILD: '1' }, { port: 4399 });
+  assert.equal(on.MAUDE_NO_AUTOBUILD, '1');
+  const off = childEnv({ PATH: '/bin' }, { port: 4399 });
+  assert.equal(off.MAUDE_NO_AUTOBUILD, undefined);
+});

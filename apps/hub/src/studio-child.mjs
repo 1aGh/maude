@@ -293,6 +293,9 @@ export function childEnv(env = process.env, { port, formatFile = null, knownCanv
     ...(env.MAUDE_BUN_PATH ? { MAUDE_BUN_PATH: env.MAUDE_BUN_PATH } : {}),
     ...(env.MAUDE_STUDIO_BIN ? { MAUDE_STUDIO_BIN: env.MAUDE_STUDIO_BIN } : {}),
     ...(env.MAUDE_DEV_SERVER_ROOT ? { MAUDE_DEV_SERVER_ROOT: env.MAUDE_DEV_SERVER_ROOT } : {}),
+    // V1 (G-D5 N10) — the image sets it so the child never rebuilds its own client bundles over the
+    // shipped ones; without this line the child never sees it.
+    ...(env.MAUDE_NO_AUTOBUILD ? { MAUDE_NO_AUTOBUILD: env.MAUDE_NO_AUTOBUILD } : {}),
     // D4 — public identity from configuration, never from the request.
     ...(env.MAUDE_PUBLIC_CANVAS_ORIGIN
       ? { MAUDE_PUBLIC_CANVAS_ORIGIN: env.MAUDE_PUBLIC_CANVAS_ORIGIN }
