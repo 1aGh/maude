@@ -20,7 +20,16 @@
 // exist from day one rather than being retrofitted after the first invoice.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 
 import { bothForms } from './access/frame.ts';
@@ -466,6 +475,80 @@ export function workerEnv(env: NodeJS.ProcessEnv = process.env): Record<string, 
   };
 }
 
+/**
+ * Where the worker runs, and the Bun config it runs with — cell-build-worker-isolation T1.
+ *
+ * Bun reads a `bunfig.toml` from its CWD (`preload = ["./x.ts"]` runs arbitrary code before the
+ * worker script starts) and auto-loads `.env` from it, and both hold for the compiled sidecar
+ * re-entered with `BUN_BE_BUN=1` (measured, V1 spike). The design root is project-controlled, so
+ * it is never the cwd: the worker gets a private directory holding only an empty config, which it
+ * is also pointed at explicitly (`--config=`), and dotenv is off (`--no-env-file`). The build
+ * itself needs no cwd — every path it uses arrives absolute on argv, and the metafile inputs it
+ * reports are resolved against its own cwd before they leave (canvas-build.ts `metafileInputs`).
+ *
+ * Created at runtime rather than shipped, so the three run modes (source dev, the cell's compiled
+ * binary, the desktop app's bundled runtime — DDR-177) need no staging change. The directory is
+ * `0555` and the file `0444`: nothing the build runs as can plant a config there later without
+ * first being able to run code, which is the thing this exists to prevent.
+ */
+let workerHome: { dir: string; config: string } | null = null;
+
+export function workerSandboxDir(): { dir: string; config: string } {
+  if (workerHome && existsSync(workerHome.config)) return workerHome;
+  const dir = mkdtempSync(join(tmpdir(), 'maude-canvas-build-'));
+  const config = join(dir, 'bunfig.toml');
+  writeFileSync(
+    config,
+    '# Intentionally empty: the canvas build worker reads no project config.\n',
+    {
+      mode: 0o444,
+    }
+  );
+  chmodSync(dir, 0o555);
+  if (!workerHome) process.once('exit', removeWorkerHome);
+  workerHome = { dir, config };
+  return workerHome;
+}
+
+function removeWorkerHome(): void {
+  if (!workerHome) return;
+  try {
+    chmodSync(workerHome.dir, 0o755);
+    rmSync(workerHome.dir, { recursive: true, force: true });
+  } catch {
+    // Best effort: a leftover empty temp directory is harmless.
+  }
+}
+
+/** The worker's argv and cwd. Bun's own flags come before the script; ours after it. */
+export function workerCommand({
+  bun,
+  designRoot,
+  canvasAbs,
+  assetUrlBase,
+  env,
+}: {
+  bun: string;
+  designRoot: string;
+  canvasAbs: string;
+  assetUrlBase?: string;
+  env: NodeJS.ProcessEnv;
+}): { cmd: string[]; cwd: string } {
+  const { dir, config } = workerSandboxDir();
+  return {
+    cmd: [
+      bun,
+      `--config=${config}`,
+      '--no-env-file',
+      workerScript(env),
+      designRoot,
+      canvasAbs,
+      ...(assetUrlBase ? [assetUrlBase] : []),
+    ],
+    cwd: dir,
+  };
+}
+
 /** A path inside a compiled binary's embedded filesystem — real to that process
  *  and to nothing else. Mirrors `paths.ts`'s own bunfs test. */
 function isVirtualPath(p: string): boolean {
@@ -663,17 +746,16 @@ async function runWorker({
   const bun = resolveBunPath(env);
   let child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
   try {
-    child = Bun.spawn(
-      [bun, workerScript(env), designRoot, canvasAbs, ...(assetUrlBase ? [assetUrlBase] : [])],
-      {
-        // THE EMPTY ENVIRONMENT IS THE POINT — see workerEnv().
-        env: workerEnv(env),
-        cwd: designRoot,
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      }
-    );
+    const { cmd, cwd } = workerCommand({ bun, designRoot, canvasAbs, assetUrlBase, env });
+    child = Bun.spawn(cmd, {
+      // THE EMPTY ENVIRONMENT IS THE POINT — see workerEnv().
+      env: workerEnv(env),
+      // NEVER the design root: Bun reads bunfig.toml and .env from its cwd — see workerCommand().
+      cwd,
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
   } catch (err) {
     return {
       ok: false,
