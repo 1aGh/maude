@@ -525,6 +525,9 @@ export const CELL_FORWARD_HEADERS = Object.freeze([
   'x-maude-confirm',
   'x-maude-expect-hash',
   'x-maude-expect-seq',
+  // A proposal without its format is a 426 at the hub; an upload is checked against its declared hash.
+  'x-maude-format',
+  'x-maude-content-sha256',
 ]);
 
 /** Cell response headers that reach the agent. */

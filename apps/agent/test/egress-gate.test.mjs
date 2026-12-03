@@ -299,6 +299,32 @@ test('cell: the agent token is added, the caller credentials are dropped, the pr
   assert.equal(c.redirect, 'manual');
 });
 
+test('cell: the headers the sidecar sends on a proposal and an asset upload reach the cell', async () => {
+  // The hub answers 426 to a proposal without x-maude-format and checks an upload against
+  // x-maude-content-sha256; a gate that drops either lets no agent edit land (found by the local harness).
+  const proposal = await run(
+    gate,
+    cellRequest(`/api/projects/${PROJECT}/v1/proposals`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-maude-format': '2' },
+      body: '{}',
+    })
+  );
+  assert.equal(proposal.res.status, 200, proposal.text);
+  assert.equal(proposal.calls[0].headers['x-maude-format'], '2');
+  const sha = 'a'.repeat(64);
+  const upload = await run(
+    gate,
+    cellRequest('/api/file/assets/a.png', {
+      method: 'PUT',
+      headers: { 'content-type': 'image/png', 'x-maude-content-sha256': sha, 'x-maude-expect-hash': 'none' },
+      body: 'x',
+    })
+  );
+  assert.equal(upload.res.status, 200, upload.text);
+  assert.equal(upload.calls[0].headers['x-maude-content-sha256'], sha);
+});
+
 test("cell: a path that names another project is refused, the session's own is not", async () => {
   const naive = await run(
     naiveGate,
