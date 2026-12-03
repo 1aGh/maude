@@ -314,6 +314,7 @@ import { setLocalCaptureResolver } from './shell/capture-url.ts';
 import { writeLinkFile } from './shell/key-file.ts';
 import { resolveProfile } from './shell/profile.ts';
 import {
+  asRepoText,
   cacheControlFor,
   documentCsp,
   ext,
@@ -446,15 +447,15 @@ export function studioPageCsp(
   directives.push(`frame-src ${["'self'", canvas].filter(Boolean).join(' ')}`);
   // G-D2 C1 (2026-12-03) — the page runs only the script it names. A per-response nonce on the
   // bundle's `<script>`, passed on to what the bundle itself loads by 'strict-dynamic' (lazy
-  // chunks, the background-removal runtime and its workers); no 'unsafe-inline', so an injected
-  // inline handler is dead; no host source, because 'self' would admit any repo script the static
-  // lane once served as JavaScript. 'wasm-unsafe-eval' is background removal's WebAssembly; the
-  // explicit `worker-src` is its module + blob workers (an engine that applies 'strict-dynamic' to
-  // workers needs no more, one that does not gets exactly these). No `connect-src` yet: the
-  // shell's peers (hub, cloud, Tauri IPC) are not enumerated here.
+  // chunks, the background-removal runtime); no 'unsafe-inline', so an injected inline handler is
+  // dead; no host source, because 'self' would admit any repo script. 'wasm-unsafe-eval' is
+  // background removal's WebAssembly. G-D3 SF5 — `worker-src 'none'`: the shell starts no worker
+  // (onnxruntime runs single-threaded without cross-origin isolation, and imgly does not proxy to
+  // a worker by default), so none may start here, a service worker included. No `connect-src`
+  // yet: the shell's peers (hub, cloud, desktop IPC) are not enumerated here.
   if (nonce) {
     directives.push(`script-src 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'`);
-    directives.push("worker-src 'self' blob:");
+    directives.push("worker-src 'none'");
     directives.push("object-src 'none'");
     directives.push("base-uri 'none'");
   }
@@ -7741,7 +7742,7 @@ export function createHttp(
       const underDesignRoot = isUnderOrEqual(fp, ctx.paths.designRoot);
       // .tsx under designRoot is a canvas — transpile + emit locator, return JS.
       if (e === '.tsx' && underDesignRoot) {
-        return serveCanvasTsx(
+        const built = await serveCanvasTsx(
           fp,
           req,
           ctx,
@@ -7749,6 +7750,9 @@ export function createHttp(
           undefined,
           canvasInputsGate(req)
         );
+        // G-D3 S2 — on the MAIN origin, with the split on, the build is text (asRepoText): the
+        // canvas executes on the canvas origin. Split OFF, the main origin is where canvases run.
+        return currentFrame() === undefined && ctx.canvasOrigin ? asRepoText(built) : built;
       }
       // Video/audio get Range support (scrubbing + WKWebView compat) — the
       // `/.design/assets/…` form comps reference goes through here.

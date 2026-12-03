@@ -41,20 +41,70 @@ export const MIME: Record<string, string> = {
 };
 
 /**
- * G-D2 C1 (2026-12-03) — the repo files a browser would EXECUTE when typed as script. On the MAIN
- * origin they go out as text: typed as JavaScript, a co-member's (or a prompt-injected AI's) repo
- * file is a valid service-worker script and a `<script src>` any `'self'` policy admits — the
- * persistence anchor of chain C1. Nothing on the main origin needs one as script: canvases run on
- * the canvas origin and their imports are built in-process (access/closure.ts), never fetched; a
- * legacy `.html` canvas page is an opaque sandbox (REPO_HTML_CSP) whose classic `<script src>` of
- * a repo `.js` no longer runs (named regression, accepted for the main origin).
+ * G-D2 C1 + G-D3 SF5 (2026-12-03) — what the MAIN origin serves a REPO file as: an ALLOWLIST of
+ * types no browser executes as script or a worker. Typed as JavaScript, a co-member's (or a
+ * prompt-injected AI's) repo file was a valid service-worker script and a `<script src>` any
+ * `'self'` policy admits — the persistence anchor of chain C1. Nothing on the main origin needs a
+ * repo script: canvases run on the canvas origin and their imports are built in-process
+ * (access/closure.ts), never fetched. `.html` stays (an opaque, connection-less sandbox,
+ * REPO_HTML_CSP) and `.svg` (INERT_DOCUMENT_CSP); a legacy `.html` canvas's classic
+ * `<script src>` of a repo `.js` no longer runs (named regression). Anything else in MIME — `.js`,
+ * `.mjs` and whatever is added later — is text here until somebody allowlists it on purpose.
+ * The canvas origin keeps MIME unchanged.
  */
-const REPO_SCRIPT_EXTS = new Set(['.js', '.mjs']);
+const MAIN_ORIGIN_REPO_EXTS = [
+  '.html',
+  '.css',
+  '.jsx',
+  '.ts',
+  '.tsx',
+  '.json',
+  '.md',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.mp4',
+  '.m4v',
+  '.mov',
+  '.webm',
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.ogg',
+] as const;
+
+export const MAIN_ORIGIN_REPO_TYPES: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(MAIN_ORIGIN_REPO_EXTS.flatMap((e) => (MIME[e] ? [[e, MIME[e]]] : [])))
+);
+
+/**
+ * G-D3 S2 — a canvas module the MAIN origin built from a repo `.tsx`, answered as text. With the
+ * origin split on, canvases execute on the canvas origin only; typed as JavaScript here, a repo
+ * canvas was a valid service-worker script and a `<script src>` any `'self'` policy admits. The
+ * build still runs (its errors, locator and cache are what callers read); only the type changes.
+ */
+export function asRepoText(res: Response): Response {
+  if (!/javascript/i.test(res.headers.get('content-type') ?? '')) return res;
+  const headers = new Headers(res.headers);
+  headers.set('Content-Type', 'text/plain; charset=utf-8');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
 
 /** The Content-Type of a served REPO file (`e` from `ext`); `mainOrigin` = not a canvas frame. */
 export function repoFileContentType(e: string, { mainOrigin }: { mainOrigin: boolean }): string {
-  if (mainOrigin && REPO_SCRIPT_EXTS.has(e)) return 'text/plain; charset=utf-8';
-  return MIME[e] || 'application/octet-stream';
+  if (!mainOrigin) return MIME[e] || 'application/octet-stream';
+  const allowed = MAIN_ORIGIN_REPO_TYPES[e];
+  if (allowed) return allowed;
+  return MIME[e] ? 'text/plain; charset=utf-8' : 'application/octet-stream';
 }
 
 export function ext(p: string): string {
@@ -121,7 +171,10 @@ export async function serveIndexHtml(
   return new Response(html, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-cache',
+      // G-D3 B1 (2026-12-03) — never stored. A brief code execution in a cell could serve this
+      // page with a year's lifetime and no CSP; a stored copy would outlive the image rebuild that
+      // removed it. (Its bundle and stylesheet revalidate: `no-cache` + ETag, serveFile.)
+      'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
       ...extraHeaders,
     },

@@ -14,7 +14,9 @@ describe('serveIndexHtml', () => {
   test('bundle and stylesheet URLs carry the built file version', async () => {
     const res = await serveIndexHtml();
     expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toBe('no-cache');
+    // G-D3 B1 — the page is never stored: a copy a brief code execution served with a long
+    // lifetime and no CSP would otherwise outlive the image rebuild that removed it.
+    expect(res.headers.get('cache-control')).toBe('no-store');
     const html = await res.text();
     for (const name of ['client.bundle.js', 'styles.css']) {
       const f = Bun.file(join(DIST_DIR, name));

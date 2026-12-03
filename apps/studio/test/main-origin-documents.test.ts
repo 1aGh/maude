@@ -250,11 +250,23 @@ describe('no repo document executes on the main origin (V2-2.4b gate F1)', () =>
         expect(r.headers.get('x-content-type-options')).toBe('nosniff');
       }
 
+      // G-D3 S2 — a repo canvas the main origin BUILDS is text too (the split is on here):
+      // canvases execute on the canvas origin only.
+      {
+        const r = await at('/.design/ui/Probe.tsx');
+        expect(`${r.status} ${r.headers.get('content-type')}`).toBe(
+          '200 text/plain; charset=utf-8'
+        );
+        expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+      }
+
       // The studio's own pages never go through the repo fall-through.
       const index = await at('/');
       expect(index.status).toBe(200);
       const pageCsp = index.headers.get('content-security-policy') ?? '';
       expect(pageCsp).not.toContain('sandbox');
+      // G-D3 B1 — never stored (a poisoned copy would outlive a rebuild)
+      expect(index.headers.get('cache-control')).toBe('no-store');
       // G-D2 C1 — the studio page runs only the script it names: a per-response nonce, trust
       // passed on by 'strict-dynamic'; no inline script, no host source ('self' would admit a
       // repo script), no plugins.
@@ -264,6 +276,9 @@ describe('no repo document executes on the main origin (V2-2.4b gate F1)', () =>
         .find((d) => d.startsWith('script-src '));
       expect(scriptSrc ?? '').toMatch(/^script-src 'nonce-[A-Za-z0-9+/=]{22,}' 'strict-dynamic'/);
       expect(scriptSrc ?? '').not.toMatch(/'unsafe-inline'|'unsafe-eval'|'self'|https?:|\*/);
+      // G-D3 SF5 — the shell runs no worker (background removal is single-threaded without
+      // cross-origin isolation, and unproxied), so none may start here; a service worker included.
+      expect(pageCsp).toContain("worker-src 'none'");
       expect(pageCsp).toContain("object-src 'none'");
       expect(pageCsp).toContain("base-uri 'none'");
       const nonce = /'nonce-([^']+)'/.exec(scriptSrc ?? '')?.[1] ?? '';
