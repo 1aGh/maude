@@ -35,6 +35,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { bothForms } from './access/frame.ts';
 import { budgetFromEnv, createModuleCache } from './canvas-module-cache.ts';
 import { DEV_SERVER_ROOT } from './paths.ts';
+import { isWorkspaceMode } from './workspace-mode.ts';
 
 const warnedKnobs = new Set<string>();
 
@@ -449,9 +450,15 @@ export function workerScript(env: NodeJS.ProcessEnv = process.env): string {
  * leak them, whatever a tenant's source manages to import.
  */
 export function workerEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const cell = isWorkspaceMode(env);
   return {
     PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    HOME: env.HOME ?? '/tmp',
+    // V1 T3 — in a cell the worker runs as `canvasbuild`, and its HOME is the read-only sandbox dir:
+    // nothing it writes outlives the build, and it never reads or writes node's home. Bun's
+    // transpiler cache lives under HOME; it is off rather than shared, because a cache one build
+    // writes and the next build loads is code the first build planted in the second.
+    HOME: cell ? workerSandboxDir().dir : (env.HOME ?? '/tmp'),
+    ...(cell ? { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' } : {}),
     // Where the engine lives. Defaulted to this install's own root so a cell
     // that stages the studio somewhere unusual still resolves it, and a dev
     // checkout needs no configuration at all.
@@ -520,6 +527,26 @@ function removeWorkerHome(): void {
   }
 }
 
+/**
+ * V1 T2/T3 — the helper a cell runs every canvas build through: `infra/cell/run-as-builder.c`,
+ * installed root:node 0750 with `cap_setuid,cap_setgid=ep`. It switches to the ONE fixed
+ * `canvasbuild` uid (no argument chooses it), clears every capability, sets no-new-privs, installs
+ * the seccomp allowlist (no socket of any family, no io_uring, native ABI only) and execs the
+ * worker. Its `--kill <pid>` and `--reap` modes signal as `canvasbuild` — the only way `node` can
+ * stop a process of another uid.
+ */
+export const DEFAULT_BUILD_AS = '/usr/local/libexec/maude/run-as-builder';
+
+/**
+ * The helper to wrap the worker in, or null off a cell. A cell ALWAYS has one: `MAUDE_BUILD_AS`
+ * when set (tests, an unusual install), the image path otherwise. There is no value that means
+ * "build as the child's own uid" in a cell — a missing or refusing helper fails the build.
+ */
+export function builderHelper(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!isWorkspaceMode(env)) return null;
+  return env.MAUDE_BUILD_AS || DEFAULT_BUILD_AS;
+}
+
 /** The worker's argv and cwd. Bun's own flags come before the script; ours after it. */
 export function workerCommand({
   bun,
@@ -527,16 +554,20 @@ export function workerCommand({
   canvasAbs,
   assetUrlBase,
   env,
+  helper = null,
 }: {
   bun: string;
   designRoot: string;
   canvasAbs: string;
   assetUrlBase?: string;
   env: NodeJS.ProcessEnv;
+  /** `builderHelper(env)`: in a cell, the program that runs the rest as `canvasbuild`. */
+  helper?: string | null;
 }): { cmd: string[]; cwd: string } {
   const { dir, config } = workerSandboxDir();
   return {
     cmd: [
+      ...(helper ? [helper] : []),
       bun,
       `--config=${config}`,
       '--no-env-file',
@@ -727,6 +758,70 @@ function startBuild({
   return entry;
 }
 
+/**
+ * Builder-uid bookkeeping (cell only, V1 T3). `--reap` kills EVERY `canvasbuild` process, so it
+ * runs only when no worker is live (the last one out reaps), and no worker starts while it runs.
+ * A reap that fails leaves `reapOwed`: the next build must reap first, and is refused if it cannot.
+ */
+const builder = { live: 0, reaping: null as Promise<boolean> | null, reapOwed: false };
+
+/** Test seam: forget the builder-uid bookkeeping between tests. */
+export function _resetBuilderState(): void {
+  builder.live = 0;
+  builder.reaping = null;
+  builder.reapOwed = false;
+}
+
+async function runHelper(helper: string, args: string[]): Promise<number> {
+  try {
+    const p = Bun.spawn([helper, ...args], {
+      env: { PATH: '/usr/local/bin:/usr/bin:/bin' },
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+    return await p.exited;
+  } catch {
+    return -1;
+  }
+}
+
+function reap(helper: string): Promise<boolean> {
+  builder.reaping ??= runHelper(helper, ['--reap']).then((code) => {
+    builder.reapOwed = code !== 0;
+    builder.reaping = null;
+    return code === 0;
+  });
+  return builder.reaping;
+}
+
+/** Before a cell worker starts: a refusal when the build cannot be isolated, else null. */
+async function enterBuilderSlot(helper: string, bun: string): Promise<SandboxBuildFail | null> {
+  const refuse = (why: string): SandboxBuildFail => ({
+    ok: false,
+    kind: 'runtime',
+    error: `canvas builds are unavailable: ${why}`,
+  });
+  // The helper execs what it is given with no PATH lookup, and a bare name would be resolved by
+  // whoever's PATH — refuse rather than guess.
+  if (!helper.startsWith('/') || !existsSync(helper))
+    return refuse('the build isolation helper is missing.');
+  if (!bun.startsWith('/')) return refuse('the build runtime was not found.');
+  while (builder.reaping) await builder.reaping;
+  if (builder.reapOwed && builder.live === 0 && !(await reap(helper)))
+    return refuse('a previous build could not be cleaned up.');
+  builder.live++;
+  return null;
+}
+
+/** After a cell worker exits: the last one out reaps every builder process. */
+async function leaveBuilderSlot(helper: string): Promise<void> {
+  builder.live = Math.max(0, builder.live - 1);
+  // While another build runs, its own exit reaps (a reap now would kill it). A leftover therefore
+  // lives at most until the builds drain — with no socket to use and nothing of node's to touch.
+  if (builder.live === 0) await reap(helper);
+}
+
 async function runWorker({
   designRoot,
   canvasAbs,
@@ -743,10 +838,18 @@ async function runWorker({
   /** Hands the caller a way to stop this build early with a given outcome (supersede). */
   onStart?: (stop: (outcome: SandboxBuildFail) => void) => void;
 }): Promise<SandboxBuildResult> {
-  const bun = resolveBunPath(env);
+  const helper = builderHelper(env);
+  // The helper execs without a PATH lookup, so a cell resolves a bare runtime name here, on the
+  // host's own PATH (the cell image names an absolute path; a dev server says `bun`).
+  const named = resolveBunPath(env);
+  const bun = helper && !named.startsWith('/') ? (Bun.which(named) ?? named) : named;
+  if (helper) {
+    const refused = await enterBuilderSlot(helper, bun);
+    if (refused) return refused;
+  }
   let child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
   try {
-    const { cmd, cwd } = workerCommand({ bun, designRoot, canvasAbs, assetUrlBase, env });
+    const { cmd, cwd } = workerCommand({ bun, designRoot, canvasAbs, assetUrlBase, env, helper });
     child = Bun.spawn(cmd, {
       // THE EMPTY ENVIRONMENT IS THE POINT — see workerEnv().
       env: workerEnv(env),
@@ -757,6 +860,7 @@ async function runWorker({
       stderr: 'pipe',
     });
   } catch (err) {
+    if (helper) await leaveBuilderSlot(helper);
     return {
       ok: false,
       kind: 'runtime',
@@ -764,10 +868,21 @@ async function runWorker({
     };
   }
 
+  // In a cell the worker is `canvasbuild` and `node` may not signal it: the helper kills it as
+  // `canvasbuild`. The direct kill still covers the instant before the helper has switched uid.
+  const stopWorker = () => {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // EPERM once the helper has switched uid — the helper call below is the real stop.
+    }
+    if (helper && child.pid) void runHelper(helper, ['--kill', String(child.pid)]);
+  };
+
   let outcome: SandboxBuildFail | null = null;
   onStart?.((early) => {
     outcome ??= early;
-    child.kill('SIGKILL');
+    stopWorker();
   });
 
   const deadline = setTimeout(() => {
@@ -776,7 +891,7 @@ async function runWorker({
       kind: 'timeout',
       error: `this canvas took longer than ${Math.round(ceilingMs / 1000)}s to build and was stopped.`,
     };
-    child.kill('SIGKILL');
+    stopWorker();
   }, ceilingMs);
 
   // RSS ceiling. A hard `ulimit -v` is the obvious alternative and does not
@@ -791,27 +906,40 @@ async function runWorker({
         kind: 'memory',
         error: `this canvas needed more than ${BUILD_RSS_LIMIT_MB} MB to build and was stopped.`,
       };
-      child.kill('SIGKILL');
+      stopWorker();
     }
   }, 500);
   rssPoll.unref?.();
 
   let out = '';
   let errOut = '';
+  let exitCode: number | null = null;
   try {
     [out, errOut] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    await child.exited;
+    exitCode = await child.exited;
   } catch (err) {
     return { ok: false, kind: 'runtime', error: `the build failed: ${(err as Error).message}` };
   } finally {
     clearTimeout(deadline);
     clearInterval(rssPoll);
+    // Whatever the worker left behind (a detached grandchild survives a normal exit — measured) is
+    // killed before the next build starts, so nothing outlives the build that started it.
+    if (helper) await leaveBuilderSlot(helper);
   }
 
   if (outcome) return outcome;
+  // The helper exits 64–69 before it execs anything: the build never ran, and it is not retried
+  // as `node` (infra/cell/run-as-builder.c).
+  if (helper && exitCode !== null && exitCode >= 64 && exitCode <= 69 && !out.trim()) {
+    return {
+      ok: false,
+      kind: 'runtime',
+      error: `canvas builds are unavailable: the build isolation helper refused (exit ${exitCode}).`,
+    };
+  }
 
   try {
     const parsed = JSON.parse(out);

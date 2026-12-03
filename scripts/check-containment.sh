@@ -256,6 +256,60 @@ if [ -f "$SANDBOX_WORKER" ] && ! grep -qF "restrictImportsTo" "$SANDBOX_WORKER";
   echo "      (Cloud Phase 25 A1)." >&2
   fail=1
 fi
+# ---- 4b. the build runs as its own uid, with no network (V1 gate) ----------
+#
+# DDR-193 §2 as amended 2026-12-03 (.ai/plans/notes/cell-build-worker-isolation.md): a build that
+# shares the child's uid reads every container secret from /proc, signals every process and writes
+# the hub's data; a build with sockets reaches the child's loopback as `owner`. The image-lane probe
+# (scripts/cell-build-isolation-probe.sh) proves the behaviour in a built image; this pins the
+# source of it, so a refactor cannot drop one leg while every unit test stays green.
+v1() { echo "FAIL (V1 build isolation): $*" >&2; fail=1; }
+HELPER_SRC="infra/cell/run-as-builder.c"
+if [ -f "$SANDBOX_HOST" ]; then
+  for needle in "'--no-env-file'" '`--config=${config}`' "builderHelper" "DEFAULT_BUILD_AS" "'--reap'" "'--kill'" "BUN_RUNTIME_TRANSPILER_CACHE_PATH"; do
+    grep -qF -- "$needle" "$SANDBOX_HOST" || v1 "$SANDBOX_HOST no longer references $needle."
+  done
+  if grep -qE 'cwd:\s*designRoot' "$SANDBOX_HOST"; then
+    v1 "$SANDBOX_HOST runs the worker in the design root — Bun reads bunfig.toml and .env from its cwd."
+  fi
+fi
+if [ ! -f "$HELPER_SRC" ]; then
+  v1 "$HELPER_SRC is missing — a cell would have no way to build as canvasbuild."
+else
+  grep -qE '^#define BUILDER_UID 10002$' "$HELPER_SRC" || v1 "the helper's target uid is not the fixed 10002."
+  grep -qF 'PR_SET_NO_NEW_PRIVS' "$HELPER_SRC" || v1 "the helper no longer sets no-new-privs."
+  grep -qF 'seccomp_init(SCMP_ACT_ERRNO' "$HELPER_SRC" || v1 "the helper's seccomp filter is not default-deny."
+  grep -qF 'seccomp_init(SCMP_ACT_ALLOW' "$HELPER_SRC" \
+    && v1 "the helper's seccomp filter defaults to ALLOW — it must be an allowlist (G-D5 S2)."
+  grep -qF 'SCMP_FLTATR_ACT_BADARCH, SCMP_ACT_KILL' "$HELPER_SRC" || v1 "the helper no longer kills a foreign-ABI syscall."
+  allow=$(awk '/ALLOW\[\] = \{/,/^};/' "$HELPER_SRC")
+  for sc in socket socketpair socketcall connect bind io_uring_setup io_uring_enter io_uring_register ptrace process_vm_readv process_vm_writev clone3 unshare setns; do
+    if echo "$allow" | grep -qE "\"$sc\""; then
+      v1 "the helper's seccomp ALLOW list names $sc."
+    fi
+  done
+fi
+if [ -f "$CELL_DOCKERFILE" ]; then
+  for needle in "setcap cap_setuid,cap_setgid=ep /usr/local/libexec/maude/run-as-builder" \
+                "--uid 10002" "chmod 0700 /data" "MAUDE_NO_AUTOBUILD=1" "sh /tmp/assert-containment.sh" \
+                "--chown=root:node --chmod=0750"; do
+    grep -qF -- "$needle" "$CELL_DOCKERFILE" || v1 "$CELL_DOCKERFILE no longer has: $needle"
+  done
+fi
+if [ -f "$CELL_ENTRYPOINT" ]; then
+  # A secret on argv is readable by every uid (/proc/<pid>/cmdline is 0444) — T5.
+  if grep -qE -- '--token' "$CELL_ENTRYPOINT"; then
+    v1 "$CELL_ENTRYPOINT passes a token on cloudflared's argv; pass TUNNEL_TOKEN in its environment."
+  fi
+  grep -qF 'TUNNEL_TOKEN=' "$CELL_ENTRYPOINT" || v1 "$CELL_ENTRYPOINT no longer hands cloudflared TUNNEL_TOKEN."
+  grep -qF 'chmod 0700' "$CELL_ENTRYPOINT" || v1 "$CELL_ENTRYPOINT no longer makes the data dir private at boot."
+fi
+if [ -f infra/cell/assert-containment.sh ]; then
+  for needle in "getcap -r /" "-perm /6000" "--print-filter" "canvasbuild"; do
+    grep -qF -- "$needle" infra/cell/assert-containment.sh || v1 "infra/cell/assert-containment.sh no longer checks: $needle"
+  done
+fi
+
 # The kill switch is the on-call story's only actual control (A3).
 if [ -f "apps/hub/src/canvas/routes.mjs" ] && ! grep -qF "renderDisabled" "apps/hub/src/canvas/routes.mjs"; then
   echo "FAIL: the per-tenant render kill switch is gone (Cloud Phase 25 A3)." >&2

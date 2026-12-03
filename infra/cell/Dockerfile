@@ -17,6 +17,27 @@
 # CI builds the hub first and passes the tag it just pushed.
 ARG HUB_IMAGE=ghcr.io/1agh/maude-hub:latest
 
+# ---- the build-uid helper (V1 gate — .ai/plans/notes/cell-build-worker-isolation.md T2/T4) ----
+#
+# A canvas build parses source a co-member wrote. In a cell every secret-holding process runs as
+# `node`, so the build runs as `canvasbuild` instead: `run-as-builder` switches to that ONE fixed
+# uid (compiled in — no argument chooses it), clears every capability, sets no-new-privs, installs
+# a default-deny seccomp ALLOWLIST (no socket of any family, no io_uring, native ABI only) and execs
+# the worker. Static, so it carries no library search path a build could influence.
+#
+# File capabilities, not setuid: the binary can switch uid and gid and nothing else, it is never
+# root, and the image holds no setuid file at all (stripped below, asserted by
+# assert-containment.sh). Under a container started with `no-new-privileges` the kernel ignores the
+# capabilities and every canvas build fails closed (T8 canary decides helper vs broker).
+FROM debian:bookworm-slim AS build-helper
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends gcc libc6-dev libseccomp-dev \
+  && rm -rf /var/lib/apt/lists/*
+COPY infra/cell/run-as-builder.c /src/run-as-builder.c
+RUN mkdir -p /out \
+  && gcc -O2 -Wall -Wextra -Werror -static -o /out/run-as-builder /src/run-as-builder.c -l:libseccomp.a \
+  && /out/run-as-builder --print-filter > /out/filter.pfc
+
 FROM ${HUB_IMAGE} AS runtime
 
 USER root
@@ -38,9 +59,6 @@ RUN command -v git >/dev/null || (echo "cell: the hub image has no git" >&2; exi
 # whose RUN/COPY/ADD lines mention a browser and cannot distinguish an install
 # from an assertion. Keeping this file free of them means that gate never needs
 # an exception — and a guard that had to be loosened once gets loosened again.
-COPY infra/cell/assert-containment.sh /tmp/assert-containment.sh
-RUN sh /tmp/assert-containment.sh && rm /tmp/assert-containment.sh
-
 COPY infra/cell/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 
@@ -64,7 +82,32 @@ RUN chmod +x /app/entrypoint.sh
 ADD https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 /usr/local/bin/cloudflared
 RUN chmod 755 /usr/local/bin/cloudflared
 
-RUN mkdir -p /data /repo && chown -R node:node /data /repo
+# The build uid (V1 T2). Its own group, not in `node`'s: it cannot run the helper again (0750
+# root:node), read node's home or the hub's data, or signal any process but its own.
+RUN groupadd --gid 10002 canvasbuild \
+  && useradd --uid 10002 --gid 10002 --no-create-home --home-dir /nonexistent \
+       --shell /usr/sbin/nologin canvasbuild
+COPY --from=build-helper --chown=root:node --chmod=0750 /out/run-as-builder /usr/local/libexec/maude/run-as-builder
+
+# No setuid or setgid file in a cell: `su`, `passwd`, `mount` and the rest come with the base image
+# and nothing here uses them. The helper's two capabilities are the image's only privilege.
+RUN find / -xdev -type f -perm /6000 -exec chmod ug-s {} + \
+  && chmod 0700 /home/node
+
+# /data is the hub's alone (0700): the DB files are created with umask 022, so the directory is
+# what keeps them from `canvasbuild`. /repo stays traversable — the build reads the design root.
+RUN mkdir -p /data /repo && chown -R node:node /data /repo && chmod 0700 /data
+
+# Capabilities LAST: a later chown or chmod of the file would clear them. `setcap` is installed for
+# this one step and removed with it, and the containment assertion runs while it can still read
+# the result.
+COPY infra/cell/assert-containment.sh /tmp/assert-containment.sh
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends libcap2-bin \
+  && setcap cap_setuid,cap_setgid=ep /usr/local/libexec/maude/run-as-builder \
+  && sh /tmp/assert-containment.sh \
+  && apt-get purge -y --auto-remove libcap2-bin \
+  && rm -rf /var/lib/apt/lists/* /tmp/assert-containment.sh
 VOLUME ["/data", "/repo"]
 
 USER node
@@ -74,7 +117,9 @@ ENV NODE_ENV=production \
     MAUDE_REPO_DIR=/repo \
     PORT=1234 \
     HUB_WORKSPACE_MODE=1 \
-    MAUDE_WORKSPACE_MODE=1
+    MAUDE_WORKSPACE_MODE=1 \
+    MAUDE_BUILD_AS=/usr/local/libexec/maude/run-as-builder \
+    MAUDE_NO_AUTOBUILD=1
 
 EXPOSE 1234
 

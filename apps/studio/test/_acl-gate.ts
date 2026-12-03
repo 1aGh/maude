@@ -36,7 +36,7 @@ import type { AclCheck } from '../access/filters.ts';
 import type { AccessClaim } from '../access/scope.ts';
 import { canvasSlugFromRel } from '../canvas-slug.ts';
 import { allSpecs } from '../routes/index.ts';
-import { killProc, makeSandbox, nextPort } from './_helpers.ts';
+import { killProc, makeSandbox, nextPort, TEST_BUILD_AS } from './_helpers.ts';
 import { stubDeps } from './_route-stubs.ts';
 
 const STUDIO = join(import.meta.dir, '..');
@@ -375,6 +375,7 @@ async function spawnStudio(
       MAUDE_MACHINE_FILE: join(root, '.design', '_state', 'machine.json'),
       // T6 — the gate cell is its own proxy (see _helpers.ts bootServer)
       MAUDE_UPSTREAM_AUTH: 'off',
+      MAUDE_BUILD_AS: TEST_BUILD_AS,
       ...env,
     },
     stdout: 'pipe',

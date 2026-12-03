@@ -37,4 +37,62 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "[cell] containment asserted at build time — no renderer in this image"
+# ---- the canvas build runs as its own uid (V1 gate, DDR-193 §2 as amended 2026-12-03) ----------
+#
+# A build parses source a co-member wrote. It runs as `canvasbuild` through ONE file-capped helper
+# (cell-build-worker-isolation T2/T4), so the image's whole privilege surface is that helper's two
+# capabilities: no setuid file, no other capability, the hub's data unreadable to the build.
+HELPER=/usr/local/libexec/maude/run-as-builder
+iso() { echo "containment (build isolation): $*" >&2; fail=1; }
+
+if ! command -v getcap >/dev/null 2>&1; then
+  iso "getcap is not available to verify file capabilities (install libcap2-bin for this step)."
+else
+  caps=$(getcap -r / 2>/dev/null | grep -v '^/proc/' || true)
+  if [ "$(printf '%s\n' "$caps" | grep -c .)" -ne 1 ]; then
+    iso "expected exactly one file with capabilities, found: ${caps:-none}"
+  fi
+  case "$caps" in
+    "$HELPER cap_setgid,cap_setuid=ep" | "$HELPER = cap_setgid,cap_setuid+ep") ;;
+    *) iso "$HELPER must carry exactly cap_setgid,cap_setuid=ep (found: ${caps:-none})" ;;
+  esac
+fi
+
+setid=$(find / -xdev -type f -perm /6000 2>/dev/null || true)
+[ -z "$setid" ] || iso "setuid/setgid files present: $(echo "$setid" | tr '\n' ' ')"
+
+if [ ! -f "$HELPER" ]; then
+  iso "$HELPER is missing — a cell cannot build canvases without it, and must not build as node."
+else
+  [ "$(stat -c '%U:%G %a' "$HELPER")" = "root:node 750" ] \
+    || iso "$HELPER must be root:node 0750 (is $(stat -c '%U:%G %a' "$HELPER"))"
+  pfc=$("$HELPER" --print-filter 2>/dev/null) || iso "$HELPER --print-filter failed"
+  # Default-deny, foreign ABIs killed, and no socket or io_uring call allowed under any condition.
+  echo "$pfc" | grep -q 'action ALLOW;' || iso "the seccomp filter allows nothing — not the helper's filter"
+  echo "$pfc" | grep -A1 '^# default action' | grep -q 'action ALLOW' \
+    && iso "the seccomp filter's default action is ALLOW — it must be an allowlist"
+  echo "$pfc" | grep -A1 '^# invalid architecture action' | grep -q 'action KILL' \
+    || iso "the seccomp filter does not kill a foreign-ABI syscall (i386/x32/aarch32)"
+  for sc in socket socketpair connect io_uring_setup io_uring_enter io_uring_register ptrace process_vm_readv; do
+    if echo "$pfc" | grep -A2 "syscall \"$sc\"" | grep -q 'action ALLOW'; then
+      iso "the seccomp filter allows $sc"
+    fi
+  done
+fi
+
+if ! getent passwd canvasbuild >/dev/null 2>&1; then
+  iso "the canvasbuild user is missing"
+else
+  [ "$(id -u canvasbuild):$(id -g canvasbuild)" = "10002:10002" ] \
+    || iso "canvasbuild must be uid/gid 10002 (compiled into the helper)"
+  id -nG canvasbuild | tr ' ' '\n' | grep -qx node && iso "canvasbuild must not be in group node"
+fi
+
+[ "$(stat -c '%U %a' /data 2>/dev/null)" = "node 700" ] || iso "/data must be node-owned 0700"
+
+if [ "$fail" -ne 0 ]; then
+  echo "Refusing to build — a canvas build must not reach the hub's secrets, data or network." >&2
+  exit 1
+fi
+
+echo "[cell] containment asserted at build time — no renderer in this image; canvas builds run as canvasbuild"

@@ -84,6 +84,10 @@ function appBoundHub(root: string): Record<string, string> {
   }
 }
 
+/** V1 T3 — the pass-through a workspace-mode test server builds through (a cell fails closed without
+ *  a helper). Ignored off workspace mode; an `extraEnv` value still wins. */
+export const TEST_BUILD_AS = join(import.meta.dir, 'fixtures', 'run-as-builder-passthrough.sh');
+
 export async function bootServer(
   root: string,
   port: number,
@@ -115,6 +119,7 @@ export async function bootServer(
       // hub to hand the child a secret. Honoured only under NODE_ENV=test (access/request.ts); a test of
       // the secret itself (cell-upstream-vouch-secret) boots without it.
       MAUDE_UPSTREAM_AUTH: 'off',
+      MAUDE_BUILD_AS: TEST_BUILD_AS,
       ...extraEnv,
     },
     stdout: 'pipe',
