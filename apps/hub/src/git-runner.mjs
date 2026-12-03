@@ -40,7 +40,16 @@ const MAX_CAPTURE = 64 * 1024;
  * use it — which is when an un-allowlisted merge would become a hole nobody
  * re-reviews. (Security re-review of 8134ca8f, finding A.)
  */
-const ALLOWED_CALL_ENV = new Set(['GIT_LITERAL_PATHSPECS']);
+const ALLOWED_CALL_ENV = new Set([
+  'GIT_LITERAL_PATHSPECS',
+  // A commit's identity (design-sync's `gitIdentity`): names and addresses only — no secret,
+  // nothing git opens or runs. Dropped here until 2026-12-03, so a design-sync commit took the
+  // cell's own identity (or failed with "Please tell me who you are").
+  'GIT_AUTHOR_NAME',
+  'GIT_AUTHOR_EMAIL',
+  'GIT_COMMITTER_NAME',
+  'GIT_COMMITTER_EMAIL',
+]);
 
 /**
  * A GitRunner (the injected shape autocommit.ts expects).
