@@ -261,12 +261,23 @@ export function mintLaunchToken(
 export type NonceStore = Map<string, number>;
 const USED_NONCES: NonceStore = new Map();
 
-function cookieValue(req: Request, name: string): string | null {
+/** RFC 6265 cookie-name = token. */
+const COOKIE_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * One cookie, byte-exact (G-D2 S2, 2026-12-03): only SP/HTAB around a pair is stripped and a
+ * non-token name is ignored. JS `trim()` also strips U+00A0, U+2000–200A, U+FEFF…, so a cookie
+ * named ` maude_k_…` (another page can set that name) used to read back as this one.
+ */
+export function cookieValue(req: Request, name: string): string | null {
   const raw = req.headers.get('cookie');
   if (!raw) return null;
-  for (const part of raw.split(';')) {
+  for (const piece of raw.split(';')) {
+    const part = piece.replace(/^[ \t]+|[ \t]+$/g, '');
     const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+    if (i <= 0) continue;
+    const key = part.slice(0, i);
+    if (COOKIE_TOKEN.test(key) && key === name) return part.slice(i + 1);
   }
   return null;
 }

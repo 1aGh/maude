@@ -28,6 +28,7 @@ import { request as httpRequest } from 'node:http';
 import { connect as netConnect } from 'node:net';
 import { legacyClaim } from '../../studio/access/scope.ts';
 import { OBSERVER_REFUSAL, planPausedFromEnv, planPauseRefusal } from './access-gate.mjs';
+import { cookieValue } from './cookies.mjs';
 import {
   followAccessClaim,
   followAskOf,
@@ -144,22 +145,8 @@ export function canvasCapabilityCookie(token, env = process.env, name = CANVAS_C
  */
 const canvasCookieMaxAge = Math.floor((RENDER_TOKEN_TTL_MS * 2) / 1000);
 
-/** Read one cookie from a Node request without pulling in a parser. */
-function cookieFrom(request, name) {
-  const raw = request?.headers?.cookie;
-  if (!raw) return null;
-  for (const part of String(raw).split(';')) {
-    const eq = part.indexOf('=');
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() !== name) continue;
-    try {
-      return decodeURIComponent(part.slice(eq + 1).trim());
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
+/** Read one cookie from a Node request — byte-exact names (G-D2 S2, cookies.mjs). */
+const cookieFrom = cookieValue;
 
 /** DDR-247 — a shell request made by the `?embed=1` view. */
 function isEmbedRequest(request) {

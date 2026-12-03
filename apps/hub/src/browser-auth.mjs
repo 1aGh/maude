@@ -21,6 +21,7 @@
 
 import { ACCESS_VERSION, peerTokenDoor } from '../../studio/access/scope.ts';
 import { authenticateForMode, claimOf, peerSessionFields } from './cloud-identity.mjs';
+import { cookieValue } from './cookies.mjs';
 import {
   clearDesktopTxnCookie,
   DESKTOP_TXN_COOKIE,
@@ -60,27 +61,8 @@ export const BROWSER_SESSION_COOKIE = 'maude_studio';
  *  or the invite landing page (auth-routes.mjs). */
 export const STUDIO_SESSION_TTL_MS = 12 * 3600_000;
 
-/** Read one cookie from a Node request. */
-export function cookieValue(request, name) {
-  const raw = request.headers?.cookie;
-  if (!raw) return null;
-  for (const part of String(raw).split(';')) {
-    const eq = part.indexOf('=');
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() === name) {
-      // A malformed percent-escape in a cookie is just "no cookie". Unguarded,
-      // `decodeURIComponent` threw out of `onRequest` and the hub process
-      // exited — one anonymous `Cookie: maude_studio=%E0` on any door that
-      // reads the session (attacker round-2 R2-1, 2026-08-21).
-      try {
-        return decodeURIComponent(part.slice(eq + 1).trim());
-      } catch {
-        return null;
-      }
-    }
-  }
-  return null;
-}
+/** Read one cookie from a Node request — byte-exact names (G-D2 S2, cookies.mjs). */
+export { cookieValue };
 
 export function setSessionCookie(response, token, maxAgeSeconds) {
   response.setHeader('set-cookie', [

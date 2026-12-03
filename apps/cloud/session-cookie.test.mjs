@@ -102,22 +102,22 @@ test('a U+00A0-prefixed __Host-maude_session is a different, ignored cookie — 
     (await signup(env)).headers.get('set-cookie')
   )?.[1];
   // latin-1 survives a Request header (a ByteString), so the attack bytes reach the parser
-  const r = await who(env, ` __Host-maude_session=evil; __Host-maude_session=${token}`);
+  const r = await who(env, `\u00a0__Host-maude_session=evil; __Host-maude_session=${token}`);
   assert.equal(r.res.status, 200, 'no duplicate, no lockout');
   assert.equal(r.email, 'alice@example.com');
-  const alone = await who(env, ` __Host-maude_session=${token}`);
+  const alone = await who(env, `\u00a0__Host-maude_session=${token}`);
   assert.equal(alone.email, null, 'the whitespace-named cookie is never read as the session');
 });
 
 test('parser: names compare byte-exactly; only SP/HTAB is stripped; non-token names are ignored', () => {
-  const h = 'a=1;  b=2 ;\tc=3;  d=4;  e=5; f g=6; =7; h; __Host-x=8';
+  const h = 'a=1;  b=2 ;\tc=3; \u00a0d=4; \u2000e=5; f g=6; =7; h; __Host-x=8';
   assert.deepEqual(parseCookieHeader(h), [
     ['a', '1'],
     ['b', '2'],
     ['c', '3'],
     ['__Host-x', '8'],
   ]);
-  const req = new Request('https://cloud.test/', { headers: { cookie: 'n=1; n=2;  n=3' } });
+  const req = new Request('https://cloud.test/', { headers: { cookie: 'n=1; n=2; \u00a0n=3' } });
   assert.deepEqual(cookieValues(req, 'n'), ['1', '2']);
   assert.equal(cookieValue(req, 'n'), '1');
   assert.equal(cookieValue(req, 'm'), null);

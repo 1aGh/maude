@@ -2,6 +2,8 @@
 // Only a shell file address is allowed, never an arbitrary redirect destination:
 // `/?open=<rel>`, or — S3.7b, the presentation link's sign-in — exactly
 // `/?open=<rel>&present=follow` (that one param, that one value, in that order).
+import { cookieValues } from './cookies.mjs';
+
 export const RETURN_COOKIE = 'maude_return';
 /** The one suffix a return address may carry (S3.7b). */
 export const FOLLOW_SUFFIX = '&present=follow';
@@ -81,14 +83,12 @@ export function rememberReturnTo(request, response, pathname) {
 }
 
 export function takeReturnTo(request, response) {
-  const values = String(request.headers?.cookie ?? '')
-    .split(';')
-    .map((v) => v.trim())
-    .filter((v) => v.startsWith(`${RETURN_COOKIE}=`));
+  // G-D2 S2 — byte-exact names (cookies.mjs): a `\u00a0maude_return` is another cookie.
+  const values = cookieValues(request, RETURN_COOKIE);
   let target = null;
   if (values.length === 1) {
     try {
-      const raw = values[0].slice(RETURN_COOKIE.length + 1);
+      const raw = values[0];
       if (raw === ADMIN_COOKIE_VALUE) target = ADMIN_RETURN;
       const follow = raw.startsWith(FOLLOW_COOKIE_PREFIX);
       const encoded = follow ? raw.slice(FOLLOW_COOKIE_PREFIX.length) : raw;
