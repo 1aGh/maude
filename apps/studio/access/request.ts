@@ -22,6 +22,7 @@
 // Pure apart from the AsyncLocalStorage and the disk reader at the bottom.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { classifyProjectFile } from '../sync/file-membership.ts';
@@ -237,6 +238,91 @@ export function decodeAccessClaim(value: string | null | undefined): AccessClaim
       : null;
   } catch {
     return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// T6 (cell-build-worker-isolation §2.4, SF-1 (b)) — is the vouch really the hub's?
+//
+// In a cell every `x-maude-*` header is the proxy's (it strips a client's, studio-proxy.mjs
+// property 2) — but the child listens on loopback, and anything else in the container can
+// connect there and say `x-maude-role: owner` (measured from the canvas build worker). So the
+// hub hands the child a per-spawn secret and sends it on every forwarded request; a request
+// without it loses every `x-maude-*` header before any reader sees one, and is then exactly a
+// request nobody vouched for (read-only, no user, no session, no frame key).
+//
+// The secret travels on the child's STDIN, read once at boot to EOF — never its environment:
+// `/proc/<pid>/environ` is readable by every process of the same uid, a pipe drained at boot
+// leaves nothing to read, and the hub writes no file anyone could find later. The environment
+// carries only the marker saying where to look (`MAUDE_UPSTREAM_AUTH=stdin`).
+
+/** The header the hub's proxy sends the secret in (apps/hub/src/upstream-auth.mjs). */
+export const UPSTREAM_AUTH_HEADER = 'x-maude-upstream-auth';
+/** Where the secret is: `stdin` (the hub), `off` (a test harness that is its own proxy). */
+export const UPSTREAM_AUTH_ENV = 'MAUDE_UPSTREAM_AUTH';
+const UPSTREAM_SECRET_RE = /^[0-9a-f]{64}$/;
+const VOUCH_PREFIX = 'x-maude-';
+
+export type UpstreamAuth =
+  | { mode: 'secret'; secret: string }
+  | { mode: 'off' }
+  | { mode: 'closed'; reason: string };
+
+/**
+ * This child's answer, from its env + stdin (read only when the marker says the hub wrote it
+ * there — a terminal on stdin would otherwise block the boot). Anything else is `closed`: no
+ * vouch is believed. `off` is honoured only in a test process (NODE_ENV=test), so a harness
+ * that plays the proxy itself keeps its headers; the hub never sets it.
+ */
+export function resolveUpstreamAuth(
+  env: NodeJS.ProcessEnv = process.env,
+  readStdin: () => string = () => readFileSync(0, 'utf8')
+): UpstreamAuth {
+  const mode = env[UPSTREAM_AUTH_ENV];
+  if (mode === 'off' && env.NODE_ENV === 'test') return { mode: 'off' };
+  if (mode !== 'stdin') return { mode: 'closed', reason: `${UPSTREAM_AUTH_ENV} is not set` };
+  let raw: string;
+  try {
+    raw = readStdin();
+  } catch (err) {
+    return { mode: 'closed', reason: `stdin unreadable (${(err as Error).message})` };
+  }
+  const secret = raw.trim();
+  return UPSTREAM_SECRET_RE.test(secret)
+    ? { mode: 'secret', secret }
+    : { mode: 'closed', reason: 'no well-formed secret on stdin' };
+}
+
+let upstreamAuth: UpstreamAuth = { mode: 'closed', reason: 'not armed' };
+let upstreamKey: Buffer | null = null;
+const gatedRequests = new WeakSet<Request>();
+
+/** Arm the gate with this boot's answer (server.ts, once, in workspace mode). */
+export function armUpstreamAuth(auth: UpstreamAuth): void {
+  upstreamAuth = auth;
+  upstreamKey = auth.mode === 'secret' ? Buffer.from(auth.secret, 'utf8') : null;
+}
+
+function presentsSecret(value: string | null): boolean {
+  if (upstreamKey === null || value === null) return false;
+  const got = Buffer.from(value, 'utf8');
+  return got.length === upstreamKey.length && timingSafeEqual(got, upstreamKey);
+}
+
+/**
+ * The cell's first step on every request, on every listener (server.ts): keep the hub's
+ * `x-maude-*` headers only when the request carries the secret, and drop the secret itself so
+ * no handler can echo or forward it. Mutates `req` in place; a second pass is a no-op.
+ */
+export function gateUpstreamVouch(req: Request): void {
+  if (gatedRequests.has(req)) return;
+  gatedRequests.add(req);
+  if (upstreamAuth.mode === 'off') return;
+  const vouched = presentsSecret(req.headers.get(UPSTREAM_AUTH_HEADER));
+  req.headers.delete(UPSTREAM_AUTH_HEADER);
+  if (vouched) return;
+  for (const name of [...req.headers.keys()]) {
+    if (name.toLowerCase().startsWith(VOUCH_PREFIX)) req.headers.delete(name);
   }
 }
 

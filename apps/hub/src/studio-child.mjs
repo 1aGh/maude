@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isLoopbackUrl, sanitizeForLog } from './log-safety.mjs';
+import { mintUpstreamSecret, setUpstreamSecret, UPSTREAM_AUTH_ENV } from './upstream-auth.mjs';
 
 /** Backoff ladder, ms. Long enough that a crash-loop does not spin a CPU;
  *  short enough that a transient failure is invisible to whoever is waiting. */
@@ -263,6 +264,9 @@ export function childEnv(env = process.env, { port, formatFile = null, knownCanv
     NODE_ENV: env.NODE_ENV ?? 'production',
     // The invariant, stated to the process that enforces it.
     MAUDE_WORKSPACE_MODE: '1',
+    // T6 (SF-1 (b)) — WHERE the upstream secret is: the child's stdin, written by `launch` below.
+    // Never the secret itself: this env is readable at /proc/<pid>/environ (upstream-auth.mjs).
+    [UPSTREAM_AUTH_ENV]: 'stdin',
     // ONE GIT ENGINE IN A CELL — Cloud Phase 27 D2, and the prerequisite for
     // every lock in this container meaning anything.
     //
@@ -408,6 +412,8 @@ export function createStudioChild({
   /** #204 — the boot's idle window and hard ceiling (see READY_TIMEOUT_MS). */
   readyIdleMs = READY_TIMEOUT_MS,
   readyCeilingMs = READY_CEILING_MS,
+  /** T6 — where each spawn's upstream secret goes for the proxy to send (tests inject a recorder). */
+  publishUpstreamSecret = setUpstreamSecret,
 } = {}) {
   let child = null;
   let stopped = false;
@@ -448,18 +454,26 @@ export function createStudioChild({
     }
     startedAt = now();
     ready = false;
+    // T6 — a fresh secret per spawn, on the child's stdin (one line, then EOF; the child reads it
+    // once at boot). Published only once the child exists, so the proxy never sends a secret that
+    // no running child holds.
+    const secret = mintUpstreamSecret();
     let proc;
     try {
       proc = spawn(plan.cmd, [...plan.args, '--root', env.MAUDE_REPO_DIR ?? process.cwd()], {
         env: childEnv(env, { port, formatFile, knownCanvasesFile }),
         cwd: env.MAUDE_REPO_DIR ?? process.cwd(),
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (err) {
       lastExit = { code: null, signal: null, reason: `could not start: ${err.message}` };
       scheduleRestart();
       return;
     }
+    // A child that dies before reading gives EPIPE here; its exit handler owns the restart.
+    proc.stdin?.on?.('error', () => {});
+    proc.stdin?.end(`${secret}\n`);
+    publishUpstreamSecret(secret);
     child = proc;
     // The child's output is the cell's output. Prefixed, not swallowed: the
     // containment boot-assert prints the reason it refused, and losing that

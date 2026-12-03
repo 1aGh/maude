@@ -373,6 +373,8 @@ async function spawnStudio(
       NODE_ENV: 'test',
       MAUDE_NO_AUTOBUILD: '1',
       MAUDE_MACHINE_FILE: join(root, '.design', '_state', 'machine.json'),
+      // T6 — the gate cell is its own proxy (see _helpers.ts bootServer)
+      MAUDE_UPSTREAM_AUTH: 'off',
       ...env,
     },
     stdout: 'pipe',
