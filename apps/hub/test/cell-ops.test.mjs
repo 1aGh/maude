@@ -151,8 +151,10 @@ test('a tick asks the control plane, then pushes with the minted credential', as
     throw new Error(`unexpected fetch ${url}`);
   };
   const pushes = [];
-  const run = async (args) => {
+  const tokens = [];
+  const run = async (args, opts = {}) => {
     pushes.push(args);
+    tokens.push(opts.githubToken);
     return { code: 0, stdout: '', stderr: '' };
   };
   const handle = scheduleMirror({
@@ -173,7 +175,10 @@ test('a tick asks the control plane, then pushes with the minted credential', as
   assert.equal(outcome.state, 'pushed');
   assert.equal(pushes.length, 1);
   const argv = pushes[0].join(' ');
-  assert.match(argv, /x-access-token:ghs_abc@github\.com\/1aGh\/alligators-mirror\.git/);
+  // G-D5 C3 — the credential rides the runner's env, never the argv (/proc/<pid>/cmdline).
+  assert.match(argv, / https:\/\/github\.com\/1aGh\/alligators-mirror\.git /);
+  assert.ok(!argv.includes('ghs_abc'), 'no token on the argv');
+  assert.deepEqual(tokens, ['ghs_abc']);
   assert.ok(!/--force/.test(argv), 'append-only, always');
 });
 

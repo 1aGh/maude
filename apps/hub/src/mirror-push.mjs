@@ -19,6 +19,7 @@
 // the argv is not constructed here.
 
 import { classifyPushResult, mirrorPushArgs, validateTarget } from '../../cloud/mirror.mjs';
+import { githubRemote } from './github-auth-env.mjs';
 
 /** How long before expiry we stop trusting a minted token. */
 const TOKEN_SAFETY_MARGIN_MS = 5 * 60 * 1000;
@@ -86,13 +87,13 @@ export async function pushMirror(
   );
   if (!minted.ok) return minted;
 
-  // Built here and passed as one argv entry. Never `git remote add`, which
-  // would persist the credential into .git/config where the tenant's own
-  // tooling — and the next backup — would read it.
-  const url = `https://x-access-token:${minted.token}@github.com/${target.full}.git`;
-  const args = mirrorPushArgs({ branch: target.branch, remote: url });
+  // The remote is a bare URL argument — never `git remote add`, which would
+  // persist it into .git/config. G-D5 C3: and it carries NO credential. The
+  // token reaches git through the runner's environment (`githubToken`), never
+  // its argv, which every uid in the container can read from /proc.
+  const args = mirrorPushArgs({ branch: target.branch, remote: githubRemote(target.full) });
 
-  const result = await run(args, { cwd: repoDir });
+  const result = await run(args, { cwd: repoDir, githubToken: minted.token });
   const verdict = classifyPushResult(result);
   log.log?.(
     `[mirror] ${target.full}#${target.branch}: ${verdict.state}${verdict.message ? ` — ${verdict.message}` : ''}`

@@ -1314,17 +1314,26 @@ describe('the seed never leaves a credential on disk', () => {
     // into .git/config, where the tenant's own tooling reads it. The mirror
     // lane refuses to do this (DDR-201); the seed was quietly doing it.
     const calls = [];
+    const auth = [];
     const dir = tmp();
     await seedRepo(
       dir,
-      async (args) => {
+      async (args, opts = {}) => {
         calls.push(args);
+        auth.push(opts.basicAuth);
         return { code: 0, stdout: '', stderr: '' };
       },
       { url: 'https://x-access-token:ghs_secret@github.com/acme/design.git', log: silent() }
     );
     const flat = calls.flat().join(' ');
-    assert.ok(flat.includes('ghs_secret'), 'the clone itself must of course use it');
+    // G-D5 C3 — the clone uses it through the runner's env, never its argv (/proc/<pid>/cmdline).
+    assert.ok(!flat.includes('ghs_secret'), 'no token on any git argv');
+    assert.ok(calls[0].includes('https://github.com/acme/design.git'));
+    assert.deepEqual(auth[0], {
+      origin: 'https://github.com',
+      username: 'x-access-token',
+      password: 'ghs_secret',
+    });
     const setUrl = calls.find((a) => a[0] === 'remote' && a[1] === 'set-url');
     assert.ok(setUrl, 'the remote must be rewritten after cloning');
     assert.equal(setUrl[3], 'https://github.com/acme/design.git');
