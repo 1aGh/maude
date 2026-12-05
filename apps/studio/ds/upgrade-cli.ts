@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { EXIT, loadProject, selectSystems, UsageError } from './cli.ts';
-import { type StudioRef, verbBy } from './ds-verb.ts';
+import { type StudioRef, studioKeyHeader, verbBy } from './ds-verb.ts';
 import { indexRegistry, loadRegistry } from './registry.ts';
 import { diskFs, loadSystem, systemWriteViolation } from './system.ts';
 import {
@@ -165,6 +165,7 @@ export function runDsUpgrade(
             headers: {
               'content-type': 'application/json',
               ...(by.kind === 'agent' ? { 'x-maude-by': 'agent' } : {}),
+              ...studioKeyHeader(o.studio),
             },
             body: JSON.stringify({ ds: cfg.name, step: 'apply', stage: stamp }),
             signal: AbortSignal.timeout(120_000),

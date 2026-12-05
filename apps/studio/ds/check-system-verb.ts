@@ -10,6 +10,7 @@
 
 import { LOCAL_OWNER } from '../access/request.ts';
 import { runCheckOp } from '../routes/ds-check.ts';
+import { type StudioRef, studioKeyHeader } from './ds-verb.ts';
 import { createDsEngine } from './engine.ts';
 
 export const CHECK_USAGE = `  check-system <ds>                           the system's own check: schema, contrast in both modes, completeness
@@ -52,12 +53,12 @@ export interface CheckAnswer {
 /** Run one plan: through the studio when one runs (`studio`), else in-process on `root`. */
 export async function execCheckPlan(
   plan: CheckPlan,
-  o: { root: string; studio: { base: string } | null; fetchImpl?: typeof fetch }
+  o: { root: string; studio: StudioRef | null; fetchImpl?: typeof fetch }
 ): Promise<CheckAnswer> {
   if (o.studio) {
     const res = await (o.fetchImpl ?? fetch)(`${o.studio.base}/_api/ds/check-system`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...studioKeyHeader(o.studio) },
       body: JSON.stringify({ ds: plan.ds }),
       signal: AbortSignal.timeout(30_000),
     });

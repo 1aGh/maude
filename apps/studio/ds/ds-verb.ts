@@ -456,6 +456,14 @@ const ROUTE: Record<DsOp, { method: 'GET' | 'POST'; path: string }> = {
 
 export interface StudioRef {
   base: string;
+  /** the server's loopback API key (sec-loopback-bearer §7.6), when the locate found one */
+  apiKey?: string;
+}
+
+/** `x-maude-api-key` for a located studio: a server started by the desktop app answers a keyless
+ *  non-browser caller 401 api-key-required (Bidibum, 2026-12-05: `maude design ds keep`). */
+export function studioKeyHeader(studio: { apiKey?: string } | null): Record<string, string> {
+  return studio?.apiKey ? { 'x-maude-api-key': studio.apiKey } : {};
 }
 
 /** Who acts in-process: Claude Code when it runs the verb, else the person at the terminal. */
@@ -523,6 +531,7 @@ export async function execDsPlan(
       headers: {
         ...(r.method === 'POST' ? { 'content-type': 'application/json' } : {}),
         ...(by.kind === 'agent' ? { 'x-maude-by': 'agent' } : {}),
+        ...studioKeyHeader(o.studio),
       },
       ...(r.method === 'POST' ? { body: JSON.stringify(plan.input) } : {}),
       signal: AbortSignal.timeout(30_000),
