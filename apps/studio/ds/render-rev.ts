@@ -58,7 +58,7 @@ function statOf(file: string): FileStat | null {
 }
 
 /** The revision's tokens entry key for a system (`tokensCssRel` relative to its folder). */
-function tokensKeyOf(s: DsRenderSystem): string {
+export function tokensKeyOf(s: DsRenderSystem): string {
   if (typeof s.tokensCssRel !== 'string' || !s.tokensCssRel.startsWith(`${s.path}/`))
     return DEFAULT_TOKENS_KEY;
   return path.posix.relative(s.path, s.tokensCssRel) || DEFAULT_TOKENS_KEY;

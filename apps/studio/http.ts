@@ -144,6 +144,7 @@ import { diagnostics, registerStatus, report } from './diagnostics/store.ts';
 import { createDsEngine, kernelPortFrom } from './ds/engine.ts';
 import { heldArtboards } from './ds/make.ts';
 import { createDsOutsideWatcher } from './ds/outside.ts';
+import { type ShellDsParams, shellDsParams } from './ds/shell-ds-params.ts';
 import { injectFallbacks } from './ds/shell-fallbacks.ts';
 import { registerDsUndoHook } from './ds/undo-hook.ts';
 import { createReferenceLanes } from './edit-ops/references.ts';
@@ -7939,6 +7940,15 @@ export function createHttp(
     return !apiKeyRequired() || requestCredential(req) !== null;
   }
 
+  /** The canvas's design-system stylesheets for a shell URL that names none; null on any failure. */
+  function shellDsParamsSafe(rel: string): ShellDsParams | null {
+    try {
+      return shellDsParams(ctx.paths.designRoot, rel);
+    } catch {
+      return null; // a broken system file must never take the capture down
+    }
+  }
+
   function captureRedirect(url: URL, req: Request): Response | null {
     return captureRedirectFor(url, authenticatedCaller(req) && startedByUserAgent(req), req);
   }
@@ -7965,6 +7975,15 @@ export function createHttp(
     // caller with no key on a key-required server (sec-loopback-bearer §7.3).
     const fc = rel && mint ? frameCapFor(req, [rel]) : null;
     if (fc) search.set(FRAME_PARAM, fc);
+    // A capture that names a canvas and no stylesheets (every headless helper: screenshot, smoke,
+    // canvas-rects) gets the ones the studio would hand that canvas — else the shell links nothing and
+    // the capture comes out unstyled. A caller that names its own (the exporters) keeps them.
+    if (rel && search.has('canvas') && !search.has('tokens') && !search.has('components')) {
+      const ds = shellDsParamsSafe(rel);
+      if (ds?.tokens) search.set('tokens', ds.tokens);
+      if (ds?.components) search.set('components', ds.components);
+      if (ds?.layout && !search.has('layout')) search.set('layout', ds.layout);
+    }
     const qs = search.toString();
     return new Response(null, {
       status: 307,

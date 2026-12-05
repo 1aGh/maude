@@ -3092,6 +3092,10 @@ function DCArtboardBody({
   // filter and the label all match on digital · web · print · video
   const resolvedKind: ArtboardKind =
     kind && ARTBOARD_KINDS.has(kind) ? kind : hasVideoContent ? 'video' : 'digital';
+  // A print artboard IS its paper (the bleed box, DDR-182): its height is the page's, never a floor the
+  // content stretches. Hugging it let a page whose content fills it (`height: 100%` + absolutely placed
+  // parts, the natural way to lay out a voucher or a poster) collapse to nothing and draw blank.
+  const isFixed = !!fixed || resolvedKind === 'print';
   // DDR-148 — badge video artboards in the header; clicking the badge opens
   // the timeline panel via the same postMessage the context-menu "Open
   // Timeline" entry already sends (canvas-shell.tsx artboardHasVideo/handler).
@@ -3202,7 +3206,7 @@ function DCArtboardBody({
     ctx.reportMeasuredHeight(id, Math.round(measured.height));
   }, [ctx, dragHook.dragState.kind, measured.height, id]);
   // S7.21 (08 ak-web-hug) — "+ 373 px" beside a web page that just grew (a hugging page only; never exported)
-  const growth = useGrowthDelta(resolvedKind === 'web' && !fixed, measured.height, id);
+  const growth = useGrowthDelta(resolvedKind === 'web' && !isFixed, measured.height, id);
   // P8 C3 (04 X1) - the breakpoint chip and the growth tag are Edit's chrome (the what-shows `object-tools` cell;
   // an ungoverned canvas keeps v1): Preview / Viewing / Present show the design, not Maude's marks on it.
   const governedMode = useGovernedMode();
@@ -3214,14 +3218,19 @@ function DCArtboardBody({
   // they are drawn over it, not over the frame with its label strip.
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // ... and the section that arrived, framed and named beside it (08 ak-web-hug "Rozpis zápasů · new section")
-  const newSection = useNewSection(bodyRef, resolvedKind === 'web' && !fixed, measured.height, id);
+  const newSection = useNewSection(
+    bodyRef,
+    resolvedKind === 'web' && !isFixed,
+    measured.height,
+    id
+  );
   // S7.25 — the one warning style: this artboard checks itself (print · web · video) and marks its label
   const warnings = useArtboardWarnings({
     id,
     kind: resolvedKind,
     width: typeof width === 'number' ? width : undefined,
     height: typeof height === 'number' ? height : undefined,
-    fixed: !!fixed,
+    fixed: isFixed,
     print,
     bodyRef,
   });
@@ -3258,7 +3267,7 @@ function DCArtboardBody({
     // moves; the frame simply grows by the label at the bottom instead of the
     // body losing the label's height (which clipped the foot and made the
     // canvas disagree with the export, where the label is hidden).
-    if (fixed) {
+    if (isFixed) {
       st.height = heightFloor;
       st.flex = 'none';
       st.boxSizing = 'border-box';
@@ -3277,7 +3286,7 @@ function DCArtboardBody({
       st.display = 'grid';
     }
     return st;
-  }, [fixed, heightFloor, background, padding, gap, layout]);
+  }, [isFixed, heightFloor, background, padding, gap, layout]);
 
   // Read-back surface for the Inspector's ArtboardKnobs panel — the SAME
   // generic "custom HTML attributes" escape hatch dom-selection.ts already
@@ -3287,7 +3296,7 @@ function DCArtboardBody({
   const readBackAttrs = {
     // S2.22 G1 — the artboard's own name, so the inspector title says "Desktop", not the id "desktop".
     'data-dc-label': typeof label === 'string' && label ? label : undefined,
-    'data-dc-fixed': fixed ? 'true' : undefined,
+    'data-dc-fixed': isFixed ? 'true' : undefined,
     'data-dc-bg': background,
     'data-dc-padding': padding != null ? String(padding) : undefined,
     'data-dc-layout': layout,
@@ -3318,7 +3327,7 @@ function DCArtboardBody({
         className="dc-artboard"
         data-dc-screen={id}
         ref={articleRef}
-        style={fixed ? { width } : { width, height: 'auto', minHeight: heightFloor }}
+        style={isFixed ? { width } : { width, height: 'auto', minHeight: heightFloor }}
         {...readBackAttrs}
       >
         <header className="dc-artboard-label sku">{label}</header>
@@ -3394,7 +3403,7 @@ function DCArtboardBody({
           // and the frame hugs label + body. Either way the ResizeObserver
           // above mirrors the settled frame size back into rect.h for other
           // consumers (fit, snapping, the minimap, culling).
-          ...(fixed ? { height: 'auto' } : { height: 'auto', minHeight: heightFloor }),
+          ...(isFixed ? { height: 'auto' } : { height: 'auto', minHeight: heightFloor }),
           // Off-screen artboards skip layout+paint. On a large multi-board
           // canvas (e.g. an 18-board moodboard) every board otherwise paints
           // onto one huge .dc-world plane whose device-pixel size exceeds

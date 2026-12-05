@@ -41,6 +41,11 @@ export default function Sizes() {
         <DCArtboard id="hug-tall" label="Hug · tall" width={${W}} height={${H}} padding={0}>
           <div style={{ height: 500, background: "#a70" }} />
         </DCArtboard>
+        <DCArtboard id="print-page" label="Print · no fixed prop" kind="print" print={{ paper: "a6", orientation: "landscape" }} width={${W}} height={${H}} padding={0}>
+          <div style={{ position: "relative", height: "100%", background: "#132038" }}>
+            <div data-probe="foot" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 20, background: "#ff00ff" }} />
+          </div>
+        </DCArtboard>
       </DCSection>
     </DesignCanvas>
   );
@@ -191,6 +196,16 @@ describe('a fixed artboard is its declared size', () => {
     expect((m.label?.y ?? 0) + (m.label?.h ?? 0)).toBeLessThanOrEqual(m.frame.y + 0.5);
     expect(m.body?.y).toBeCloseTo(m.frame.y + 1, 0); // 1 px frame border
     expect(m.frame.h - 2).toBeCloseTo(H, 0);
+  });
+
+  // Bidibum's Christmas vouchers (2026-12-05): a print page laid out the natural way — a box at
+  // `height: 100%` with absolutely placed parts — drew BLANK, because a print artboard hugged its
+  // content like a screen and 100 % of an auto height is 0. A page is its paper: fixed, prop or not.
+  test('a print artboard is its paper: content at height 100% fills it without a fixed prop', async () => {
+    const m = (await measure())['print-page'];
+    expect(m.body?.h).toBeCloseTo(H, 0);
+    expect((m.foot?.y ?? 0) + (m.foot?.h ?? 0)).toBeCloseTo((m.body?.y ?? 0) + (m.body?.h ?? 0), 0);
+    expect(m.foot?.h).toBeCloseTo(20, 0);
   });
 
   test('hug artboards are untouched: the floor is still the frame, content still drives it', async () => {
