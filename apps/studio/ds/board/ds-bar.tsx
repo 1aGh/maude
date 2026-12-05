@@ -44,7 +44,7 @@ export function DsBarView({
 }) {
   const linked = !!model.library;
   // a linked library takes no edits here: nothing waits, so there is nothing to Review…
-  const waiting = linked ? null : waitingWords(model.pendingCount);
+  const waiting = linked ? null : waitingWords(model.pendingCount + (model.keptCount ?? 0));
   const hasDark = model.themes.dark !== null;
   return (
     // #225 — the same island as every canvas's pill (canvas-theme-pill.tsx): placed in the shell's free top band, the

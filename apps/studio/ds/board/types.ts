@@ -173,6 +173,9 @@ export interface BoardModel {
   brand?: BoardBrand;
   /** `dsPending` entries: tokens + component patches */
   pendingCount: number;
+  /** changes already in the system (`head.json` base) that no canvas follows yet (head): a Kept outside change.
+   *  "N changes waiting" counts them with `pendingCount`, so the bar offers Review… → "Update N canvases". */
+  keptCount?: number;
   /** canvases that follow the system; null when the usage index has not run */
   canvases: number | null;
   /** S10.16b: the system is still being made (`head.json` head = base = null): empty sections are outlines */

@@ -5,9 +5,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { classifyName } from '../emit.ts';
+import { TOKENS_JSON_KEY, tokenDiff } from '../engine.ts';
 import { type ModelToken, parseSystem } from '../generate.ts';
 import { readHead } from '../head.ts';
 import { indexRegistry, loadRegistry, type RegistryIndex } from '../registry.ts';
+import { tokensKeyOf } from '../render-rev.ts';
+import { verifyRevision } from '../revision.ts';
 import { diskFs, loadSystem, type SystemConfig } from '../system.ts';
 import { formsOf } from '../value-types.ts';
 import { parseBrandNotes } from './brand-notes.ts';
@@ -380,11 +383,57 @@ export function buildBoardModel(
     logos: logosOf(designRoot, sys, loaded.logos),
     brand: brandOf(designRoot, sys),
     pendingCount: Object.keys(pendingTokens).length + Object.keys(pendingComponents).length,
+    keptCount: keptCountOf(designRoot, sys),
     canvases: usage ? usage.canvases : null,
     making: made.making,
     directions: made.directions,
     library: libraryOf(designRoot, sys),
   };
+}
+
+/**
+ * The changes a Keep (or any write of `base`) put into the system that no canvas follows yet: the token diff
+ * head → base (at least one when base ≠ head). 0 when nothing waits or a revision cannot be
+ * read. Without it the bar said nothing after "Kept 58 tokens. Canvases follow after the next update." and the
+ * person had no way to that update (Bidibum, 2026-12-05).
+ */
+function keptCountOf(designRoot: string, sys: SystemConfig): number {
+  const dsAbs = path.join(designRoot, sys.path);
+  const h = readHead(dsAbs);
+  if (h.state !== 'ok' || !h.doc.base || h.doc.base === h.doc.head) return 0;
+  const bodyOf = (id: string | null) => {
+    if (!id) return null;
+    try {
+      const v = verifyRevision(
+        id,
+        readFileSync(path.join(dsAbs, 'revisions', `${id}.json`), 'utf8')
+      );
+      return v.ok ? v.body : null;
+    } catch {
+      return null;
+    }
+  };
+  const base = bodyOf(h.doc.base);
+  if (!base) return 0;
+  const head = bodyOf(h.doc.head);
+  const key = tokensKeyOf(sys);
+  const modelOf = (b: typeof base | null) =>
+    b
+      ? parseSystem({
+          config: {
+            name: sys.name,
+            rootClass: sys.rootClass,
+            themes: sys.themes,
+            defaultTheme: sys.themeDefault,
+            colorSpace: sys.colorSpace,
+          },
+          tokensCss: b.files[key]?.text ?? null,
+          tokensJson: b.files[TOKENS_JSON_KEY]?.text ?? null,
+        })
+      : null;
+  // the same count the review sheet heads with ("Update canvases with 58 changes?"); a base that differs from
+  // head only in files the board does not count (components CSS) still waits to be published: one change
+  return tokenDiff(modelOf(head), modelOf(base)).length || 1;
 }
 
 /** S10.18c: `head.json`'s `library` record, as far as the board needs it — the hub's host, nothing else. */
