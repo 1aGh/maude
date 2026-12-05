@@ -69,7 +69,8 @@
 .rp-hd { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-1); padding-left: var(--space-1); font-size: var(--type-xs); font-weight: var(--w-semibold); color: var(--fg-2); }
 .rp-right .rp-hd > span:first-child { font-size: var(--type-sm); color: var(--fg-0); }
 .rp-hd-sub { margin-left: var(--space-1); font-weight: var(--w-regular); color: var(--fg-2); }
-/* Every island is solid --bg-1 (kit `.island`), as the app ships it: no blur, no peek-through. */
+/* The inspector and the AI chat panel sit over busy canvas — the stronger frost, no peek-through. */
+.island.rp-right, .island.rp-ai { background: var(--island-bg-strong); }
 .rp-ai-name { display: inline-flex; align-items: center; gap: var(--space-1); font-family: var(--font-rounded); font-size: var(--type-sm); font-weight: var(--w-semibold); color: var(--fg-0); }
 .icon-btn.rp-ib { width: 26px; height: 26px; color: var(--fg-1); }
 
@@ -260,55 +261,42 @@
   background: var(--border-default);
   transition: background var(--dur-flip) var(--ease-out), transform var(--dur-flip) var(--ease-out);
 }
-/* In the up-close plates the rest state draws nothing, as on a floating panel (app `.sh-grip::before`). */
-.rp-handle--demo .rp-handle-line { background: transparent; }
 .rp-handle:hover .rp-handle-line,
 .rp-handle:focus-visible .rp-handle-line,
 .rp-handle[data-drag] .rp-handle-line,
 .rp-handle--hover .rp-handle-line,
 .rp-handle--drag .rp-handle-line { background: var(--accent); transform: scaleX(2); }
-.rp-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
-/* Hover: three dots. Held or focused: a 6 × 32 pill instead (app `.sh-grip-dots`, `.sh-grip::after`). */
-.rp-handle-dots, .rp-handle-pill { position: absolute; left: 50%; top: 50%; translate: -50% -50%; opacity: 0; transition: opacity var(--dur-flip) var(--ease-out); }
-.rp-handle-dots { width: 6px; height: 18px; color: var(--accent); }
-.rp-handle-pill { width: 6px; height: 32px; border-radius: var(--radius-pill); background: var(--accent); }
-.rp-handle:hover .rp-handle-dots, .rp-handle--hover .rp-handle-dots { opacity: 1; }
-.rp-handle[data-drag] .rp-handle-dots, .rp-handle:focus-visible .rp-handle-dots, .rp-handle--drag .rp-handle-dots { opacity: 0; }
-.rp-handle[data-drag] .rp-handle-pill, .rp-handle:focus-visible .rp-handle-pill, .rp-handle--drag .rp-handle-pill { opacity: 1; }
+.rp-handle:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-tint); }
 .rp-handle-tip {
   position: absolute;
+  left: 50%;
   top: 50%;
   z-index: 3;
-  translate: 0 -50%;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
+  translate: -50% -50%;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-xs);
   background: var(--fg-0);
   color: var(--bg-2);
   font-size: var(--type-xs);
-  line-height: 1.3;
+  font-weight: var(--w-semibold);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
 }
-.rp-handle-tip--l { left: calc(100% + var(--space-2)); }
-.rp-handle-tip--r { right: calc(100% + var(--space-2)); }
 
 .rp-readout { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 var(--space-6); }
 .rp-readout .chip { font-variant-numeric: tabular-nums; }
 .rp-readout-hint { flex: 1; font-size: var(--type-xs); color: var(--fg-2); }
 
 /* ─── The handle, up close ───────────────────────────────────────────────── */
-.rp-anat { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-5); margin: 0 0 var(--space-6); }
+.rp-anat { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-5); margin: 0 0 var(--space-6); }
 .rp-anat-states { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
 .rp-anat-case { margin: 0; }
-/* The held state carries the chip, so it takes the full row. */
-.rp-anat-states { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.rp-anat-case:last-child { grid-column: 1 / -1; }
-.rp-anat-case:last-child .rp-anat-stage { grid-template-columns: minmax(0, 0.35fr) 8px minmax(0, 1.65fr); height: 110px; }
 .rp-anat-case figcaption { margin-top: var(--space-2); font-size: var(--type-xs); line-height: var(--lh-xs); color: var(--fg-1); }
 .rp-anat-case figcaption strong { display: block; font-size: var(--type-sm); color: var(--fg-0); }
 .rp-anat-stage {
   display: grid;
-  grid-template-columns: minmax(0, 0.35fr) 8px minmax(0, 1.65fr);
+  grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1.3fr);
   height: 150px;
   overflow: hidden;
   border-radius: var(--radius-lg);

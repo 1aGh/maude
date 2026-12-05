@@ -1,12 +1,7 @@
 /**
  * SPECIMEN — components-toggles · maude-v2
  *
- * AS SHIPPED:   all four controls are the app's kit (3-kit-maude-v2.css): switch 34 × 20 on --control-off,
- *               16 px --bg-2 thumb; segmented = --bg-3 track, --type-xs words, the chosen one on --bg-2
- *               with a 1px --accent edge; 16 px checkbox / radio on --bg-2 with a --control-off edge;
- *               Advanced row = .k-adv-btn (30 px, --type-sm semibold, chevron turns on open). Disabled =
- *               the same control at half strength.
- * DEMONSTRATES: .switch (track 34 × 20) · .seg (segmented, text and icon, --type-xs) ·
+ * DEMONSTRATES: .switch (track 34 × 20, thumb on --ease-spring) · .seg (segmented, text and icon) ·
  *               checkbox (incl. mixed) and radio as real <input>s restyled · the per-panel "Advanced"
  *               disclosure — --font-mono and the 4 px half-step appear ONLY inside it · --accent for
  *               on / checked / chosen · --bg-3 / --bg-4 tracks · --dur-flip, --dur-panel + --ease-out.

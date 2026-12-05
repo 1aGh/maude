@@ -70,7 +70,7 @@
 .bt-av--green { background: var(--object-green); }
 
 /* ─── Ladder ─────────────────────────────────────────────────────────────── */
-.bt-ladder { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-4); margin: 0 0 var(--space-4); }
+.bt-ladder { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); margin: 0 0 var(--space-4); }
 .bt-rung {
   display: flex; flex-direction: column; gap: var(--space-1);
   padding: var(--space-3); border-radius: var(--radius-lg);
@@ -89,10 +89,7 @@
 .bt-destructive p { margin: 0; font-size: var(--type-sm); flex: 1; min-width: 260px; }
 .bt-confirm { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); }
 .bt-confirm-q { font-size: var(--type-sm); margin-right: var(--space-2); }
-.bt-small-icons { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; margin: 0 0 var(--space-6); }
-.bt-small-icons > div { display: flex; align-items: center; gap: var(--space-2); }
-.bt-small-icons .island { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); font-size: var(--type-sm); }
-.bt-small-icons span.bt-small-note { font-size: var(--type-sm); color: var(--fg-1); max-width: 34ch; line-height: var(--lh-sm); }
+.bt-danger { color: var(--status-error-text); }
 
 /* ─── Filmstrip ──────────────────────────────────────────────────────────── */
 .bt-life { display: flex; flex-direction: column; gap: var(--space-3); margin: 0 0 var(--space-6); }
@@ -116,8 +113,7 @@
 .bt-f-hover.btn--primary { background: var(--accent-hover); }
 .bt-f-hover2 { background: var(--bg-4); }
 .bt-f-hover3 { background: var(--bg-3); }
-.bt-f-spark-hover { background: var(--accent-hover); } /* the AI action is azure in the app; the spark is only its glyph */
-.bt-f-danger-hover { background: color-mix(in oklab, var(--status-error) 14%, var(--bg-3)); }
+.bt-f-spark-hover { background: var(--spark-hover); }
 .bt-f-press { transform: scale(0.97); }
 .bt-f-press.btn--primary { background: var(--accent-active); }
 .bt-f-busy { cursor: progress; }

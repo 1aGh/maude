@@ -1,23 +1,31 @@
 /**
  * SPECIMEN — components-tooltips · maude-v2
  *
- * DEMONSTRATES: what ships. (1) The system tooltip — most controls carry `title=` ("Frame  F",
- *               "Ask AI ⌘/"). (2) The drawn bubble `.maude [data-tip]::after` — --bg-2, 1 px
- *               --border-default, --radius-sm, --shadow-md, --type-xs, 7 px from the control,
- *               500 ms delay, `data-tip-pos` top / left. (3) The dark tips — `.sh-tip`,
- *               `.tl-keytip`, `.sh-grip-tip` (--fg-0 fill, --bg-2 text, --radius-sm) and the
- *               larger `.v2ac-tip` (--radius-md, --type-sm, two lines).
- * COMPOSITION:  a toolbar with real titles to hover + the list of real title strings · the
- *               bubble in its three positions · the four dark tips with where each shows.
- * COPY VOICE:   the app's own strings.
+ * DEMONSTRATES: the ink tooltip (--fg-0 fill, --bg-1 text, --radius-sm) · the rich tooltip on the
+ *               popover plane (--bg-2, --shadow-lg, --radius-lg) · the first-use hint (an island
+ *               with a pointer and an --accent-tint ring on its target) · .kbd inside each ·
+ *               --dur-soft fades with no movement.
+ * COMPOSITION:  hero = a slice of the app with all three kinds anchored to real controls: a hint
+ *               on the Show panels button, a rich tooltip on the Component tool in the toolbar,
+ *               an ink tooltip on zoom · the three kinds side by side with their timing · a delay
+ *               timeline (pause → appear, glide to a neighbour → instant) · a live dock to hover ·
+ *               placement points toward the canvas · hints instead of tours (right/wrong) ·
+ *               keep-or-kill wording.
+ * COPY VOICE:   a tooltip is the control's name, no period ("Frame"); a rich tooltip adds one
+ *               sentence about what it does to your work; a hint says what just happened and
+ *               how to undo it, in the product's own voice.
  * WHEN SCAFFOLDED: universal (default-on).
- * NOTES:        There is no rich tooltip and no first-use hint bubble in the app; the tour step
- *               is in components-callout. No tooltip has an arrow.
+ * NOTES:        Keys and Edit-toolbar order are CONTRACT §2 exactly (V H F R P T I ⇧I · More); glyphs are
+ *               iconography.tsx GLYPHS, verbatim. The AI is not a toolbar tool — it is the AI chat
+ *               panel, hidden to its spark at the bottom right.
+ *               Tooltips never carry information you can't get another way — they name things.
+ *               Hints replace the old step-by-step tours: one at a time, the first time it
+ *               matters, and the tours themselves still live under Help.
  */
 import type { ReactNode } from "react";
 import "./_layout.css";
 import "./components-tooltips.css";
-import { Spark, SpecimenHeader } from "./_specimen-controls";
+import { Mark, Spark, SpecimenHeader } from "./_specimen-controls";
 
 type Tool = { id: string; label: string; key: string; d: ReactNode };
 
@@ -49,100 +57,251 @@ function PanelsIcon() {
   );
 }
 
-/** Real `title=` strings from the shell (corner-icons.jsx, mode-switch.jsx, share-cluster.jsx, dock.jsx). */
-const TITLES = [
-  { where: "A toolbar tool", says: "Frame  F" },
-  { where: "The AI spark", says: "Ask AI ⌘/" },
-  { where: "A panel icon while panels are hidden", says: "Canvases (⌘\\ shows all panels)" },
-  { where: "A panel's hide button", says: "Hide Layers" },
-  { where: "Share with no canvas open", says: "Open a canvas to share it" },
-  { where: "The × on a callout", says: "Dismiss" },
+const KINDS = [
+  {
+    cls: "ink", name: "Tooltip", when: "Names a control.", delay: "after a 400 ms pause", stays: "until the pointer leaves",
+    demo: <span className="tt-tip">Frame <span className="kbd tt-kbd">F</span></span>,
+  },
+  {
+    cls: "rich", name: "Rich tooltip", when: "Names a tool and says what it does.", delay: "after a 700 ms pause", stays: "until the pointer leaves",
+    demo: (
+      <span className="tt-rich tt-rich--static">
+        <span className="tt-rich-hd"><strong>Comment</strong><span className="kbd">C</span></span>
+        <span>Pin a note to anything on the canvas. People you share with see it.</span>
+      </span>
+    ),
+  },
+  {
+    cls: "hint", name: "First-use hint", when: "Explains something that just happened.", delay: "once, at that moment", stays: "until “Got it”",
+    demo: (
+      <span className="tt-hint tt-hint--static">
+        <span>Panels hidden. Press <span className="kbd">⌘</span><span className="kbd">\</span> to bring them back.</span>
+        <span className="tt-hint-ft"><button className="btn btn--ghost btn--sm" type="button">Got it</button></span>
+      </span>
+    ),
+  },
 ];
 
-const DARK = [
-  { cls: ".sh-tip", where: "Under Share while this Mac is offline", el: <span className="sh-tip">Invites send when this Mac is online.</span> },
-  { cls: ".tl-keytip", where: "Above Play in the timeline", el: <span className="tl-keytip">Play — tap <kbd className="kbd">space</kbd><span className="tl-keytip-dim">hold space and drag to pan</span></span> },
-  { cls: ".sh-grip-tip", where: "Beside a panel's resize handle while it is held or focused", el: <span className="sh-grip-tip">Drag · double-click resets · ← → move 8</span> },
-  { cls: ".v2ac-tip", where: "At the pointer when a view-only person tries to edit", el: <span className="v2ac-tip"><span className="v2ac-tip-t">You can look at Pricing, not change it.</span><span className="v2ac-tip-s">Ask to edit, top right, sends a request to its owner.</span></span> },
+const WORDS = [
+  { keep: "Frame", kill: "Frame tool — click to create a new frame element (F)" },
+  { keep: "Show panels", kill: "Toggle dock panel visibility" },
+  { keep: "Ask AI", kill: "Open assistant (Claude Code session)" },
+  { keep: "Zoom to fit", kill: "Fit all artboards to viewport bounds" },
 ];
 
 export default function ComponentsTooltips() {
   return (
     <>
-      <SpecimenHeader crumbs={["Components", "Tooltips"]} />
+      <SpecimenHeader crumbs={["Components", "Tooltips & hints"]} />
       <main className="specimen">
         <section className="specimen-title">
-          <h1>Tooltips</h1>
+          <h1>A word when you pause. A hint when it matters. Never a tour.</h1>
           <p className="lede">
-            Most controls in Maude name themselves with the system tooltip. A few small icon buttons
-            use a drawn bubble, and four places show a dark tip that says more than a name.
+            Tooltips name things and get out of the way. A rich tooltip adds one sentence on the tools
+            people wonder about. And instead of a six-step tour, Maude says one thing, once, right
+            where it just happened.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Default</dt><dd>the system tooltip, <span className="mono">title=</span></dd></div>
-          <div><dt>Bubble</dt><dd><span className="mono">[data-tip]</span> · --bg-2 · --radius-sm</dd></div>
-          <div><dt>Dark tip</dt><dd>--fg-0 fill · --bg-2 text</dd></div>
-          <div><dt>Shows</dt><dd>after 500 ms · fades on --dur-soft</dd></div>
+          <div><dt>Tooltip</dt><dd>ink · --radius-sm</dd></div>
+          <div><dt>Rich</dt><dd>--bg-2 · --shadow-lg</dd></div>
+          <div><dt>Hint</dt><dd>island + pointer</dd></div>
+          <div><dt>Fade</dt><dd>--dur-soft, opacity only</dd></div>
         </dl>
 
-        <h2 data-no>The system tooltip<span className="h2-aside">hover a tool and wait</span></h2>
-        <div className="stage tt-sys">
+        {/* ── Hero ─────────────────────────────────────────────────────── */}
+        <h2 data-no>In the app<span className="h2-aside">each kind anchored to the control it explains</span></h2>
+        <div className="stage tt-hero">
+          <div className="tt-board">
+            <div className="tt-board-img" />
+            <div className="tt-board-body"><strong>Onboarding</strong><span>Welcome, pick a plan, invite the team.</span></div>
+          </div>
+          <div className="sticky sticky--green tt-st1">Shorter welcome text</div>
+
+          <div className="island tt-pill" aria-hidden="true"><Mark size={22} title="" /><span>Studio site</span><span className="tt-pill-sep">/</span><span>Onboarding</span><span className="tt-caret">⌄</span></div>
+
+          {/* 1 · first-use hint on the Show panels button */}
+          <div className="island tt-tr">
+            <button className="icon-btn tt-target" type="button" aria-label="Show panels" aria-describedby="tt-hint-1"><PanelsIcon /></button>
+            <button className="btn btn--primary" type="button">Share</button>
+          </div>
+          <div className="tt-hint tt-hint--hero" id="tt-hint-1" role="note">
+            <span className="tt-hint-arrow" aria-hidden="true" />
+            <strong>Panels hidden.</strong>
+            <span>Press <span className="kbd">⌘</span><span className="kbd">\</span> or click here to bring them back.</span>
+            <span className="tt-hint-ft">
+              <span className="tt-hint-step">Tip</span>
+              <button className="btn btn--ghost btn--sm" type="button">Got it</button>
+            </span>
+          </div>
+
+          {/* 2 · rich tooltip on the Component tool */}
           <div className="island dock tt-dock" role="toolbar" aria-label="Toolbar">
-            {TOOLS.filter((t) => t.id !== "more").map((t) => (
-              <button key={t.id} className="icon-btn" type="button" aria-pressed={t.id === "select"} aria-label={t.label} title={`${t.label}  ${t.key}`}>
+            {TOOLS.map((t) => (
+              <button key={t.id} className={`icon-btn${t.id === "component" ? " tt-hover" : ""}`} type="button" aria-pressed={t.id === "more" ? undefined : t.id === "select"} aria-label={t.label} aria-describedby={t.id === "component" ? "tt-rich-1" : undefined}>
                 <ToolIcon t={t} />
               </button>
             ))}
           </div>
           <div className="island tt-ai-fold">
-            <button className="icon-btn" type="button" aria-label="Ask AI" title="Ask AI ⌘/"><Spark size={16} color="var(--spark)" /></button>
+            <button className="icon-btn tt-ai" type="button" aria-label="Open the AI chat panel"><Spark size={16} color="var(--spark)" /></button>
           </div>
-        </div>
-        <div className="tt-titles">
-          {TITLES.map((t) => (
-            <div key={t.where}><span>{t.where}</span><strong>{t.says}</strong></div>
-          ))}
-        </div>
+          <div className="tt-rich tt-rich--hero" role="tooltip" id="tt-rich-1">
+            <span className="tt-rich-hd"><strong>Component</strong><span className="tt-rich-keys"><span className="kbd">⇧</span><span className="kbd">I</span></span></span>
+            <span>Place a piece from your design system. Change the original and every copy follows.</span>
+            <span className="tt-arrow tt-arrow--down tt-arrow--card" aria-hidden="true" />
+          </div>
 
-        <h2 data-no>The bubble<span className="h2-aside">small icon buttons in the panels</span></h2>
-        <div className="stage tt-bub">
-          <div className="island tt-bub-row">
-            <span className="tt-bub-t">Canvases</span>
-            <button className="icon-btn is-shown" type="button" aria-label="New folder" data-tip="New folder"><svg viewBox="0 0 16 16" {...I} aria-hidden="true"><path d="M2.5 4.5a1 1 0 0 1 1-1h2.75l1.5 1.5h4.75a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" /><path d="M8 7.5v3M6.5 9h3" /></svg></button>
-            <button className="icon-btn" type="button" aria-label="Refresh tree" data-tip="Refresh tree · ⇧⌘R"><svg viewBox="0 0 16 16" {...I} aria-hidden="true"><path d="M3 7.25a5 5 0 0 1 8.6-3L13 5.5M13 2.5v3h-3" /></svg></button>
+          {/* 3 · ink tooltip on zoom */}
+          <div className="island tt-zoom">
+            <button className="icon-btn" type="button" aria-label="Zoom out"><svg viewBox="0 0 16 16" {...I}><path d="M4 8h8" /></svg></button>
+            <button className="tt-zoom-v tt-hover" type="button" aria-describedby="tt-tip-1">72%</button>
+            <button className="icon-btn" type="button" aria-label="Zoom in"><svg viewBox="0 0 16 16" {...I}><path d="M4 8h8M8 4v8" /></svg></button>
           </div>
-          <div className="island tt-bub-row tt-bub-row--low">
-            <span className="tt-bub-t">Assets</span>
-            <button className="icon-btn is-shown" type="button" aria-label="Add files" data-tip="Add files…" data-tip-pos="top"><svg viewBox="0 0 16 16" {...I} aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg></button>
-            <button className="icon-btn is-shown" type="button" aria-label="Generate an image" data-tip="Generate an image" data-tip-pos="left"><PanelsIcon /></button>
-          </div>
-        </div>
-        <div className="tt-facts">
-          <div><strong>Surface</strong>--bg-2 with a 1 px --border-default line, --radius-sm, --shadow-md. Text is --type-xs in --fg-0, one line.</div>
-          <div><strong>Place</strong>7 px below the control, centred. <span className="mono">data-tip-pos="top"</span> puts it above; <span className="mono">"left"</span> puts it beside, for the bottom and right edges.</div>
-          <div><strong>Timing</strong>Shows 500 ms after hover or keyboard focus, fades in on --dur-soft, and leaves at once.</div>
-        </div>
+          <span className="tt-tip tt-tip--hero" role="tooltip" id="tt-tip-1">Zoom to fit <span className="kbd tt-kbd">⌘</span><span className="kbd tt-kbd">0</span><span className="tt-arrow tt-arrow--down" aria-hidden="true" /></span>
 
-        <h2 data-no>Dark tips<span className="h2-aside">when a name is not enough</span></h2>
-        <div className="tt-dark">
-          {DARK.map((d) => (
-            <div className="tt-dark-cell" key={d.cls}>
-              <div className="tt-dark-demo">{d.el}</div>
-              <span className="mono">{d.cls}</span>
-              <span>{d.where}</span>
+          <span className="tt-tag tt-tag--1" aria-hidden="true">1</span>
+          <span className="tt-tag tt-tag--2" aria-hidden="true">2</span>
+          <span className="tt-tag tt-tag--3" aria-hidden="true">3</span>
+        </div>
+        <ol className="tt-hero-key">
+          <li><span className="tt-tag">1</span><span><strong>First-use hint.</strong> You just pressed ⌘\ by accident. It says what happened and how to undo it, then leaves for good.</span></li>
+          <li><span className="tt-tag">2</span><span><strong>Rich tooltip.</strong> Components are new to many people, so the tool explains itself in one line.</span></li>
+          <li><span className="tt-tag">3</span><span><strong>Tooltip.</strong> The name and the shortcut. Nothing else.</span></li>
+        </ol>
+
+        {/* ── Three kinds ─────────────────────────────────────────────── */}
+        <h2 data-no>Three kinds<span className="h2-aside">each says a little more, and waits a little longer</span></h2>
+        <div className="tt-kinds">
+          {KINDS.map((k) => (
+            <div className="tt-kind" key={k.cls}>
+              <div className="tt-kind-demo">{k.demo}</div>
+              <div className="tt-kind-meta">
+                <strong>{k.name}</strong>
+                <span>{k.when}</span>
+                <dl>
+                  <div><dt>Shows</dt><dd>{k.delay}</dd></div>
+                  <div><dt>Stays</dt><dd>{k.stays}</dd></div>
+                </dl>
+              </div>
             </div>
           ))}
         </div>
-        <div className="tt-facts">
-          <div><strong>Surface</strong>--fg-0 fill with --bg-2 text, --radius-sm, 4 × 8 padding, --type-xs medium. No arrow.</div>
-          <div><strong>The view-only tip</strong>is larger: --radius-md, 8 × 12 padding, --type-sm, up to 280 wide, with a second line at 72 % opacity.</div>
-          <div><strong>Keys</strong>A key inside a dark tip is an outlined cap in the tip's own text colour.</div>
+
+        {/* ── Timing ──────────────────────────────────────────────────── */}
+        <h2 data-no>Timing<span className="h2-aside">patient the first time, instant once you're browsing</span></h2>
+        <div className="tt-time">
+          <div className="tt-time-track" aria-hidden="true">
+            <span className="tt-time-tick" style={{ left: "0%" }}>0</span>
+            <span className="tt-time-tick" style={{ left: "33.3%" }}>400 ms</span>
+            <span className="tt-time-tick" style={{ left: "58.3%" }}>700 ms</span>
+            <span className="tt-time-tick" style={{ left: "100%" }}>1.2 s</span>
+          </div>
+          <div className="tt-lane">
+            <span className="tt-lane-l">Pause on Frame</span>
+            <div className="tt-lane-bar"><span className="tt-seg tt-seg--wait" style={{ left: 0, width: "33.3%" }}>waiting</span><span className="tt-seg tt-seg--show" style={{ left: "33.3%", width: "66.7%" }}>“Frame F”</span></div>
+          </div>
+          <div className="tt-lane">
+            <span className="tt-lane-l">Glide to Text</span>
+            <div className="tt-lane-bar"><span className="tt-seg tt-seg--show" style={{ left: 0, width: "100%" }}>“Text T” — no wait, the tooltip just moves</span></div>
+          </div>
+          <div className="tt-lane">
+            <span className="tt-lane-l">Pause on Component</span>
+            <div className="tt-lane-bar"><span className="tt-seg tt-seg--wait" style={{ left: 0, width: "58.3%" }}>waiting a little longer</span><span className="tt-seg tt-seg--rich" style={{ left: "58.3%", width: "41.7%" }}>rich tooltip</span></div>
+          </div>
+          <div className="tt-lane">
+            <span className="tt-lane-l">Click or leave</span>
+            <div className="tt-lane-bar"><span className="tt-seg tt-seg--gone" style={{ left: 0, width: "13%" }}>fade</span><span className="tt-lane-note">gone on --dur-soft; clicking never leaves a tooltip behind</span></div>
+          </div>
+        </div>
+
+        {/* ── Live + placement ────────────────────────────────────────── */}
+        <h2 data-no>Hover it<span className="h2-aside">and tab through — focus shows the same tooltip</span></h2>
+        <div className="tt-live">
+          <div className="stage tt-live-stage">
+            <div className="island dock tt-live-dock">
+              {TOOLS.map((t) => (
+                <span className="tt-live-item" key={t.id}>
+                  <button className="icon-btn" type="button" aria-label={t.label} aria-pressed={t.id === "more" ? undefined : t.id === "select"}><ToolIcon t={t} /></button>
+                  <span className="tt-tip tt-tip--live" role="tooltip">{t.label}{t.key ? <> <span className="kbd tt-kbd">{t.key}</span></> : null}<span className="tt-arrow tt-arrow--down" aria-hidden="true" /></span>
+                </span>
+              ))}
+            </div>
+            <div className="island tt-live-side">
+              {["Canvases", "Layers", "Comments"].map((l) => (
+                <span className="tt-live-item tt-live-item--side" key={l}>
+                  <button className="icon-btn" type="button" aria-label={l}>
+                    <svg viewBox="0 0 16 16" {...I} aria-hidden="true">{l === "Canvases" ? <><rect x="2" y="3" width="12" height="10" rx="2.5" /><path d="M6 3v10" /></> : l === "Layers" ? <path d="M8 2.5l5.5 3.25L8 9 2.5 5.75zM2.5 9.25L8 12.5l5.5-3.25" /> : <path d="M5 2.5h6A2.5 2.5 0 0 1 13.5 5v8.5H5A2.5 2.5 0 0 1 2.5 11V5A2.5 2.5 0 0 1 5 2.5z" />}</svg>
+                  </button>
+                  <span className="tt-tip tt-tip--right" role="tooltip">{l}<span className="tt-arrow tt-arrow--left" aria-hidden="true" /></span>
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="tt-place">
+            <strong>Point toward the canvas</strong>
+            <p>A tooltip opens on the side facing your work, away from the window edge: above the toolbar, right of a left panel, below the top panels.</p>
+            <div className="tt-place-map" aria-hidden="true">
+              <span className="tt-pm tt-pm--top">↓ top panels</span>
+              <span className="tt-pm tt-pm--left">left panel →</span>
+              <span className="tt-pm tt-pm--right">← right panel</span>
+              <span className="tt-pm tt-pm--dock">↑ toolbar</span>
+              <span className="tt-pm-canvas">your canvas</span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Hints, not tours ────────────────────────────────────────── */}
+        <h2 data-no>Hints, not tours<span className="h2-aside">one thing, once, where it happened</span></h2>
+        <div className="tt-compare">
+          <figure className="tt-case">
+            <div className="stage tt-mini">
+              <div className="tt-mini-board" />
+              <div className="island tt-mini-tr"><button className="icon-btn tt-target" type="button" aria-label="Show panels"><PanelsIcon /></button></div>
+              <div className="tt-hint tt-hint--mini" role="note">
+                <span className="tt-hint-arrow" aria-hidden="true" />
+                <span>Panels hidden. Press <span className="kbd">⌘</span><span className="kbd">\</span> to bring them back.</span>
+                <span className="tt-hint-ft"><button className="btn btn--ghost btn--sm" type="button">Got it</button></span>
+              </div>
+            </div>
+            <figcaption><strong className="tt-ok">Right</strong> It appears the first time you hide the panels, points at the button that brings them back, and never shows again.</figcaption>
+          </figure>
+          <figure className="tt-case">
+            <div className="stage tt-mini" aria-hidden="true">
+              <div className="tt-mini-board" />
+              <div className="tt-tour-veil" />
+              <div className="tt-tour">
+                <span className="tt-tour-step">Step 2 of 6</span>
+                <strong>Welcome to the canvas!</strong>
+                <span>Here you can find files, layers, inspector, comments, changes, sync and the assistant.</span>
+                <span className="tt-tour-ft"><span>Skip</span><span>Back</span><span className="tt-tour-next">Next</span></span>
+              </div>
+            </div>
+            <figcaption><strong className="tt-bad">Wrong</strong> A six-step tour before you've made anything. A list of every panel, an exclamation mark, and a blocked canvas.</figcaption>
+          </figure>
+        </div>
+        <div className="tt-hint-rules">
+          <div><strong>Once</strong><span>A hint shows the first time it's useful, then remembers you've seen it.</span></div>
+          <div><strong>Anchored</strong><span>It points at a real control, never at empty canvas.</span></div>
+          <div><strong>One at a time</strong><span>If two could show, the second waits for another day.</span></div>
+          <div><strong>Still there</strong><span>The full tour lives in Menu › Help › Take the tour — moved, not removed.</span></div>
+        </div>
+
+        {/* ── Words ───────────────────────────────────────────────────── */}
+        <h2 data-no>Say the name<span className="h2-aside">keep or kill</span></h2>
+        <div className="tt-words">
+          {WORDS.map((w) => (
+            <div className="tt-word" key={w.keep}>
+              <span className="tt-tip">{w.keep}</span>
+              <span className="tt-word-kill">{w.kill}</span>
+            </div>
+          ))}
         </div>
       </main>
       <footer className="specimen-ft">
-        <span>maude-v2 · tooltips</span>
-        <span>From floating-panels.css, share-cluster.css, timeline.css and access.css</span>
+        <span>maude-v2 · tooltips &amp; hints</span>
+        <span>Name it, then get out of the way</span>
       </footer>
     </>
   );

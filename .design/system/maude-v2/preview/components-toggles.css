@@ -11,8 +11,9 @@
 .tg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .switch.tg-on { background: var(--accent); }
 .switch.tg-on::after { transform: translateX(14px); }
-/* Disabled switch = the kit's: the same switch at half strength (as the app ships it). */
-.tg-seg-sm button { padding: 2px var(--space-2); } /* the type size is already the kit's --type-xs */
+.switch:disabled { cursor: not-allowed; background: var(--bg-3); }
+.switch:disabled::after { background: var(--bg-1); box-shadow: none; }
+.tg-seg-sm button { font-size: var(--type-xs); padding: 2px var(--space-2); }
 
 /* ─── Hero ───────────────────────────────────────────────────────────────── */
 .tg-hero {
@@ -55,7 +56,7 @@
 .tg-adv { margin-top: var(--space-1); padding-top: var(--space-1); box-shadow: inset 0 0.5px 0 var(--border-default); }
 .tg-adv-btn {
   appearance: none; border: 0; background: transparent; cursor: pointer; width: 100%;
-  display: flex; align-items: center; gap: var(--space-1); height: 30px; padding: 0 var(--space-1); text-align: left; /* the app's .k-adv-btn */
+  display: flex; align-items: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-1);
   border-radius: var(--radius-sm); font: inherit; font-size: var(--type-sm); font-weight: var(--w-semibold); color: var(--fg-1);
   transition: background var(--dur-flip) var(--ease-out), color var(--dur-flip) var(--ease-out);
 }
@@ -63,7 +64,7 @@
 .tg-adv-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .tg-adv-btn--static { cursor: default; }
 .tg-adv-btn--static:hover { background: transparent; }
-.tg-adv-ch { display: inline-grid; color: var(--fg-2); transition: transform var(--dur-flip) var(--ease-out); }
+.tg-adv-ch { display: inline-grid; color: var(--fg-2); transition: transform var(--dur-panel) var(--ease-out); }
 .tg-adv[data-open="true"] .tg-adv-ch { transform: rotate(90deg); }
 .tg-adv-count { margin-left: auto; font-size: var(--type-xs); font-weight: var(--w-regular); color: var(--fg-2); font-variant-numeric: tabular-nums; }
 .tg-adv-body {
@@ -159,7 +160,7 @@
 .tg-check:indeterminate::after { width: 8px; height: 0; margin-top: 0; border-left: 0; border-bottom: 2px solid var(--accent-fg); transform: none; opacity: 1; }
 .tg-radio:checked { background: var(--accent-fg); box-shadow: inset 0 0 0 5px var(--accent); }
 .tg-check:focus-visible, .tg-radio:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.tg-check:disabled, .tg-radio:disabled { cursor: default; opacity: 0.5; } /* as the app: half strength, nothing else changes */
+.tg-check:disabled { background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--border-default); cursor: not-allowed; }
 
 .tg-radios { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .tg-opt--radio { align-items: flex-start; padding: var(--space-2) var(--space-1); }

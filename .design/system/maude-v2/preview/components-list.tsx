@@ -4,10 +4,7 @@
  * DEMONSTRATES: lists that live inside islands — the canvas list (real thumbnails, pinned,
  *   current, comments, who's here, the AI at work), the layers list (nesting with indent
  *   guides, disclosure, type icons; hide and lock appear on hover and stay pinned once set)
- *   and recents (grouped by when, across projects). Rows are 30 px, as in the app.
- * AS SHIPPED: canvas row = the app's .cv-row (30 px, --radius-sm, fg-1 words, --bg-2 hover, current on
- *   --accent-muted in fg-0 semibold, 28 × 20 thumbnail, actions fade in on hover); layer row = .ly2-board /
- *   .lp-row (--bg-2 hover, picked on --accent-tint, medium weight, type icon in --accent-text).
+ *   and recents (grouped by when, across projects). Rows are short (30–36 px), airy inside.
  * COMPOSITION: hero = two islands over a slice of the canvas, wired to the artboard — pick a
  *   layer and the canvas outlines it; hide one and it leaves the artboard. The layers island
  *   carries its own "Advanced" fold (element id, class) — Advanced is a layer inside the
@@ -300,7 +297,7 @@ export default function ComponentsList() {
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Row</dt><dd>30 px · thumbnail 28 × 20</dd></div>
+          <div><dt>Row</dt><dd>30 px · 36 px with a thumbnail</dd></div>
           <div><dt>Current</dt><dd>azure tint, one per list</dd></div>
           <div><dt>Nesting</dt><dd>one 12 px step per level + a guide</dd></div>
           <div><dt>Advanced</dt><dd>a disclosure inside the panel</dd></div>

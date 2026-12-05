@@ -1,28 +1,30 @@
 /**
  * SPECIMEN — components-toast-menu · maude-v2
  *
- * DEMONSTRATES: (1) THE MENU as shipped — the project menu `.sh-pm` under the project pill:
- *   252 wide (a submenu 272), --bg-2, --radius-lg, 4 px padding, --shadow-lg + the 0.5 px island
- *   edge, no blur · rows `.sh-pm-row` 28 px on --radius-md, --type-sm, a 16 px column for the tick,
- *   the label, then a key cap or a › · hover / open = --accent-muted · separator 1 px
- *   --border-subtle, inset 8 px · Diagnostics rows say their state in a word with a dot.
- *   Keyboard: ↑ ↓ move, Home / End, → opens a submenu, ← or esc steps back.
- *   (2) The other shipped menus and how each differs from it. (3) THE TOAST — the sonner pill
- *   `.maude-notice` from notifications.tsx: min 40 px high, --bg-2, --radius-lg, --shadow-md + the
- *   island edge, --type-sm, a 16 px glyph coloured by kind, one inline action in --accent-text, a ×
- *   that shows on hover or focus. (4) The canvas context menu `.dc-context-menu`.
- * COMPOSITION: the open menu over a slice of the app, every submenu live · the list of shipped
- *   menus · the toast kinds on a stage above the toolbar, then each variant · the context menu.
- * COPY VOICE: the app's own labels and key order (⌥⇧⌘); status in words ("Up to date").
- * NOTES: a toast sits bottom-centre above the canvas toolbar; it moves to top-centre when the
- *   caller says so, when the video timeline is in the dock, or while a toolbar popover is open.
- *   It stays 5 s, or 10 s with an action or for error / warning / undo. Max width 640.
+ * DEMONSTRATES: (1) THE ONE MENU — rendered from CONTRACT.md §1, which wins over any other
+ *   specimen. The project pill (mark + project name, accessible name ends "Project menu")
+ *   opens it: Back to Home · File › Edit › View › Help › · Version history ⌥⌘H · Share… ·
+ *   Export… ⇧⌘E · Diagnostics › (a submenu: status words, Logs, Reload, Advanced) · Settings… ⌘,
+ *   It replaces the six-menu in-app menubar; the native macOS menu stays. Keyboard model:
+ *   ↑ ↓ move, Home / End jump, → opens a submenu, ← or esc steps back, esc on the top level
+ *   closes and returns focus to the pill. (2) WHERE EVERY FORMER MENUBAR ITEM WENT — a
+ *   filterable map, path chips written "Menu › …": nothing removed. (3) Toasts — one at a
+ *   time, at most one action; errors stay until you act. (4) The artboard context menu.
+ * COMPOSITION: hero = the open menu over a slice of the app, every submenu live; the
+ *   migration map with destination filters and a moved/removed tally; a toast playground
+ *   above the toolbar with its timing strip; the artboard context menu; right/wrong.
+ * COPY VOICE: CONTRACT §3–4 — short everyday labels, glyph shortcuts in macOS order (⌥⇧⌘),
+ *   status in words ("Up to date", "Running"). Developer detail (address, process) appears
+ *   only inside Diagnostics › Advanced, in mono. The app never says "we".
+ * NOTES: menus are the popover plane (--bg-2, --shadow-lg, island edge); toasts are islands.
+ *   The spark appears only on AI rows and the AI's toast. Destructive = a word in
+ *   --status-error-text, never a filled red row. Glyphs = iconography.tsx GLYPHS, verbatim.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import "./_layout.css";
 import "./components-toast-menu.css";
-import { Mark, SpecimenHeader } from "./_specimen-controls";
+import { Mark, Spark, SpecimenHeader } from "./_specimen-controls";
 
 /* ─── Icons — copied verbatim from iconography.tsx GLYPHS (16 grid, 1.5 rounded stroke) ── */
 const G: Record<string, ReactNode> = {
@@ -52,9 +54,7 @@ const G: Record<string, ReactNode> = {
   comment: <path d="M5 2.5h6A2.5 2.5 0 0 1 13.5 5v8.5H5A2.5 2.5 0 0 1 2.5 11V5A2.5 2.5 0 0 1 5 2.5z" />,
   image: (<><rect x="2.5" y="3" width="11" height="10" rx="2" /><circle cx="6" cy="6.5" r="1.25" /><path d="M2.75 11.5l3.25-3 2.5 2.25 1.75-1.5 3 2.5" /></>),
   component: (<><path d="M8 1.75l2.25 2.25L8 6.25 5.75 4z" /><path d="M8 9.75l2.25 2.25L8 14.25 5.75 12z" /><path d="M4 5.75l2.25 2.25L4 10.25 1.75 8z" /><path d="M12 5.75l2.25 2.25L12 10.25 9.75 8z" /></>),
-  reload: <path d="M3 7.25a5 5 0 0 1 8.6-3L13 5.5M13 2.5v3h-3" />,
-  trash: (<><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5" /></>),
-  x: <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />,
+  more: (<g className="tm-dots"><circle cx="3.5" cy="8" r="1.1" /><circle cx="8" cy="8" r="1.1" /><circle cx="12.5" cy="8" r="1.1" /></g>),
 };
 function Ic({ id, size = 16 }: { id: string; size?: number }) {
   return (
@@ -64,8 +64,8 @@ function Ic({ id, size = 16 }: { id: string; size?: number }) {
   );
 }
 
-/** Edit toolbar order, left → right. */
-const TOOLBAR = ["select", "hand", "frame", "shape", "pen", "text", "image", "component"];
+/** Edit toolbar order, left → right (CONTRACT §2). The AI is not a tool here — it is the AI chat panel. */
+const TOOLBAR = ["select", "hand", "frame", "shape", "pen", "text", "image", "component", "more"];
 
 /* ─── Menu keyboard model (WAI-ARIA menu) ──────────────────────────────────── */
 function ownItems(menu: HTMLElement): HTMLElement[] {
@@ -104,9 +104,7 @@ const SEP: Entry = { sep: true };
 
 const SUBMENUS: Record<string, Entry[]> = {
   File: [
-    { label: "New canvas", keys: "⌘N" },
-    { fold: "New artboard", items: [{ label: "Desktop" }, { label: "Laptop" }, { label: "Tablet" }, { label: "Mobile" }, { label: "A4" }, { label: "Letter" }, { label: "Video" }] },
-    { label: "New project…", keys: "⇧⌘N" }, { label: "Open project…", keys: "⌘O" }, SEP,
+    { label: "New canvas", keys: "⌘N" }, { label: "New project…", keys: "⇧⌘N" }, { label: "Open project…", keys: "⌘O" }, SEP,
     { label: "Duplicate canvas" }, { label: "Rename canvas" }, { label: "Move to…" }, SEP,
     { label: "Import from Figma…" }, { label: "Import a brand…" }, { label: "Assemble clips into a video" }, SEP,
     { label: "Export…", keys: "⇧⌘E" }, { label: "Handoff to production", keys: "⇧⌘H" }, { label: "Close canvas" },
@@ -114,7 +112,10 @@ const SUBMENUS: Record<string, Entry[]> = {
   Edit: [
     { label: "Undo", keys: "⌘Z" }, { label: "Redo", keys: "⇧⌘Z" }, SEP,
     { label: "Cut", keys: "⌘X" }, { label: "Copy", keys: "⌘C" }, { label: "Paste", keys: "⌘V" }, SEP,
-    { label: "Select all", keys: "⌘A" }, { label: "Deselect all", keys: "esc" }, { label: "Select all annotations", keys: "⇧⌘A" },
+    { label: "Select all", keys: "⌘A" }, { label: "Deselect all", keys: "esc" }, { label: "Select all annotations", keys: "⇧⌘A" }, SEP,
+    { fold: "Advanced", items: [
+      { group: "New artboard", items: [{ label: "Desktop" }, { label: "Laptop" }, { label: "Tablet" }, { label: "Mobile" }, { label: "A4" }, { label: "Letter" }] },
+    ] },
   ],
   View: [
     { label: "Hide panels", keys: "⌘\\" }, { label: "Comments", keys: "⇧⌘M" }, { label: "Annotations", keys: "⇧P", check: true }, { label: "Presentation mode" }, SEP,
@@ -125,7 +126,7 @@ const SUBMENUS: Record<string, Entry[]> = {
     ] },
   ],
   Help: [
-    { label: "Keyboard shortcuts", keys: "?" }, { label: "Help and guides", keys: "F1" }, { label: "What's new" }, SEP,
+    { label: "Keyboard shortcuts", keys: "?" }, { label: "Help and guides", keys: "F1" }, { label: "What's new", isNew: true }, SEP,
     { label: "Take the tour" }, { label: "Watch the intro" }, { label: "How sharing works" }, SEP,
     { label: "Report a bug…" },
   ],
@@ -141,14 +142,18 @@ const SUBMENUS: Record<string, Entry[]> = {
   ],
 };
 
-type Top = { label: string; keys?: string; sub?: boolean } | { sep: true };
+type Top = { label: string; icon: string; keys?: string; sub?: boolean; isNew?: boolean; settings?: boolean } | { sep: true };
 const TOP: Top[] = [
-  { label: "Back to Home" }, { sep: true },
-  { label: "File", sub: true }, { label: "Edit", sub: true },
-  { label: "View", sub: true }, { label: "Help", sub: true }, { sep: true },
-  { label: "Version history", keys: "⌥⌘H" }, { label: "Share…" }, { label: "Export…", keys: "⇧⌘E" }, { sep: true },
-  { label: "Diagnostics", sub: true }, { label: "Settings…", keys: "⌘," },
+  { label: "Back to Home", icon: "home" }, { sep: true },
+  { label: "File", icon: "file", sub: true }, { label: "Edit", icon: "edit", sub: true },
+  { label: "View", icon: "view", sub: true }, { label: "Help", icon: "help", sub: true, isNew: true }, { sep: true },
+  { label: "Version history", icon: "history", keys: "⌥⌘H" }, { label: "Share…", icon: "share" }, { label: "Export…", icon: "export", keys: "⇧⌘E" }, { sep: true },
+  { label: "Diagnostics", icon: "pulse", sub: true }, { label: "Settings…", icon: "settings", keys: "⌘,", settings: true },
 ];
+
+function NewDot() {
+  return <><span className="tm-dot" aria-hidden="true" /><span className="tm-vh"> (new)</span></>;
+}
 
 function MenuEntries({ items, initialFold = null }: { items: Entry[]; initialFold?: string | null }) {
   const [openFold, setOpenFold] = useState<string | null>(initialFold);
@@ -187,14 +192,37 @@ function MenuEntries({ items, initialFold = null }: { items: Entry[]; initialFol
             key={i}
           >
             <span className="tm-check">{e.check ? <Ic id="check" size={14} /> : null}</span>
-            <span className="tm-label">{e.label}</span>
+            <span className="tm-label">{e.label}{e.isNew ? <NewDot /> : null}</span>
             {e.status ? <span className={`tm-status tm-status--${e.status.tone}`}><span className="tm-status-dot" aria-hidden="true" />{e.status.word}</span> : null}
             {e.mono ? <span className="tm-mono mono">{e.mono}</span> : null}
-            {e.keys ? <span className="kbd tm-keys">{e.keys}</span> : null}
+            {e.keys ? <span className="tm-keys">{e.keys}</span> : null}
           </button>
         );
       })}
     </>
+  );
+}
+
+function SettingsPreview() {
+  const [tab, setTab] = useState<"General" | "Connections" | "Advanced">("General");
+  const rows: Record<string, [string, string][]> = {
+    General: [["Appearance", "Match macOS"], ["Open last project on launch", "On"], ["Language", "English"]],
+    Connections: [["AI", "Connected"], ["Figma", "Not connected"], ["Team space", "Studio site"]],
+    Advanced: [["Model and effort", "Auto"], ["Provider keys", "2 saved"], ["Hub address", "Custom"]],
+  };
+  return (
+    <div className="tm-settings">
+      <p className="tm-settings-t">Settings</p>
+      <span className="seg" role="group" aria-label="Settings sections">
+        {(["General", "Connections", "Advanced"] as const).map((t) => (
+          <button type="button" key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>{t}</button>
+        ))}
+      </span>
+      <dl className="tm-settings-rows">
+        {rows[tab].map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <p className="tm-settings-note">Three sections, down from seven. Opens in its own window — <span className="tm-keys">⌘,</span></p>
+    </div>
   );
 }
 
@@ -217,6 +245,8 @@ function OneMenu() {
   useEffect(() => {
     if (focusSub) { focusFirst(subRef.current); setFocusSub(false); }
   }, [focusSub, sub]);
+
+  const isSettings = sub === "Settings…";
 
   function close() {
     setOpen(false);
@@ -246,12 +276,12 @@ function OneMenu() {
         onClick={(e) => (open ? setOpen(false) : e.detail === 0 ? openAndFocus() : setOpen(true))}
         onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); openAndFocus(); } }}
       >
-        <span className="tm-pill-mark" aria-hidden="true"><Mark size={22} title="" /></span>
+        <span className="tm-pill-mark" aria-hidden="true"><Mark size={22} title="" /><span className="tm-pill-dot" /></span>
         <span className="tm-pill-name">Studio site</span>
         <span className="tm-pill-sep" aria-hidden="true">/</span>
         <span className="tm-vh">, </span>
         <span className="tm-pill-canvas">Homepage</span>
-        <span className="tm-vh">, Project menu</span>
+        <span className="tm-vh">, Project menu, something new in Help</span>
         <Ic id="chevron" size={14} />
       </button>
 
@@ -274,9 +304,13 @@ function OneMenu() {
               onOpenSub: (row) => { const l = row.dataset.label ?? ""; setSub(l); setFocusSub(true); },
             })}
           >
+            <div className="tm-menu-hd" aria-hidden="true">
+              <strong>Studio site</strong>
+              <span className="tm-saved"><Ic id="check" size={12} /> Saved</span>
+            </div>
             {TOP.map((t, i) => {
               if ("sep" in t) return <div className="tm-sep" key={i} role="separator" />;
-              const active = sub === t.label && t.sub;
+              const active = sub === t.label && (t.sub || t.settings);
               return (
                 <button
                   type="button"
@@ -288,82 +322,232 @@ function OneMenu() {
                   tabIndex={i === 0 ? 0 : -1}
                   aria-haspopup={t.sub ? "menu" : undefined}
                   aria-expanded={t.sub ? !!active : undefined}
-                  onMouseEnter={() => t.sub && setSub(t.label)}
-                  onFocus={() => t.sub && setSub(t.label)}
+                  onMouseEnter={() => (t.sub || t.settings) && setSub(t.label)}
+                  onFocus={() => (t.sub || t.settings) && setSub(t.label)}
                   onClick={() => { if (t.sub) { setSub(t.label); setFocusSub(true); } }}
                 >
-                  <span className="tm-check" />
-                  <span className="tm-label">{t.label}</span>
-                  {t.keys ? <span className="kbd tm-keys">{t.keys}</span> : null}
+                  <span className="tm-top-ic"><Ic id={t.icon} /></span>
+                  <span className="tm-label">{t.label}{t.isNew ? <NewDot /> : null}</span>
+                  {t.keys ? <span className="tm-keys">{t.keys}</span> : null}
                   {t.sub ? <span className="tm-sub-chev"><Ic id="submenu" size={12} /></span> : null}
                 </button>
               );
             })}
+            <div className="tm-sep" role="separator" />
+            <button type="button" role="menuitem" tabIndex={-1} className="row-item tm-item tm-account">
+              <span className="tm-av tm-av-you" aria-hidden="true">Y</span>
+              <span className="tm-label">Sign out</span>
+              <span className="tm-keys">You</span>
+            </button>
           </div>
 
-          <div
-            className="tm-menu tm-sub"
-            role="menu"
-            aria-label={sub}
-            ref={subRef}
-            style={{ marginTop: subTop }}
-            key={sub}
-            onKeyDown={(e) => menuKeyDown(e, { onBack: () => rowRefs.current[sub]?.focus() })}
-          >
-            <MenuEntries items={SUBMENUS[sub] ?? []} />
-          </div>
+          {isSettings ? (
+            <div className="tm-menu tm-sub" role="group" aria-label="Settings window, preview" style={{ marginTop: subTop }} key="settings">
+              <SettingsPreview />
+            </div>
+          ) : (
+            <div
+              className="tm-menu tm-sub"
+              role="menu"
+              aria-label={sub}
+              ref={subRef}
+              style={{ marginTop: subTop }}
+              key={sub}
+              onKeyDown={(e) => menuKeyDown(e, { onBack: () => rowRefs.current[sub]?.focus() })}
+            >
+              <MenuEntries items={SUBMENUS[sub] ?? []} initialFold={sub === "Diagnostics" ? "Advanced" : null} />
+            </div>
+          )}
         </div>
       ) : null}
 
-      <p className="tm-native">Keys: ↑ ↓ to move, → to open a submenu, ← or esc to step back. The macOS menu bar has the same items.</p>
+      <p className="tm-native">The macOS menu bar keeps its own File, Edit and Help — this menu is the one inside the window. Keys: ↑ ↓ to move, → to open, ← or esc to step back.</p>
     </div>
   );
 }
 
-/* ─── The other shipped menus ───────────────────────────────────────────── */
-const MENUS: { name: string; cls: string; diff: string }[] = [
-  { name: "Project menu", cls: ".sh-pm", diff: "The reference. 252 wide, submenu 272, rows 28 px, --radius-lg, --shadow-lg." },
-  { name: "Present ⌄ menu", cls: ".sh-mode-menu", diff: "The same rows, 352 wide, with a --type-xs semibold heading and a note at the right of a row." },
-  { name: "Avatar menu", cls: ".sh-pmenu", diff: "Min 236 wide, 6 px padding, rows 32 px on --radius-sm, hover --bg-3. A face and a name at the top." },
-  { name: "Role menu in Share", cls: ".v2sh-menu", diff: "296 wide. Each row has a second line that says what the role may do. The tick is --accent-text; the checked row is --bg-3." },
-  { name: "Sort menu in Canvases", cls: ".cv-menu", diff: "260 wide, --radius-md, --shadow-md. Rows on --radius-xs, hover --bg-4, a 14 px tick in --accent." },
-  { name: "Inspector dropdowns", cls: ".insp-menu", diff: "Min 168 wide, --radius-md, --shadow-md. Rows 28 px at --type-xs, hover --bg-3; the picked row is --accent text." },
-  { name: "Canvas context menu", cls: ".dc-context-menu", diff: "Drawn inside the canvas. Min 268 wide (292 on an element), rows 28 px on --radius-sm with the keys at the right as plain text." },
+/* ─── Where every menubar item went ─────────────────────────────────────── */
+type Dest = "menu" | "keys" | "canvas" | "auto" | "advanced" | "diagnostics";
+const DEST: Record<Dest, string> = {
+  menu: "Menu",
+  keys: "⌘K & keys",
+  canvas: "On the canvas",
+  auto: "Automatic",
+  advanced: "Advanced",
+  diagnostics: "Diagnostics",
+};
+type Moved = { from: string; was: string; to: string; kind: Dest };
+const MAP: Moved[] = [
+  { from: "File", was: "New canvas…", to: "Menu › File · ⌘N", kind: "menu" },
+  { from: "File", was: "Assemble dropped clips → video", to: "Menu › File", kind: "menu" },
+  { from: "File", was: "Export…", to: "Menu › Export… · ⇧⌘E", kind: "menu" },
+  { from: "File", was: "Share link…", to: "The Share button", kind: "canvas" },
+  { from: "File", was: "Handoff to production", to: "Menu › File · ⇧⌘H", kind: "menu" },
+  { from: "File", was: "Generate with AI…", to: "AI chat panel · ⌘/", kind: "keys" },
+  { from: "File", was: "Settings…", to: "Menu › Settings… · ⌘,", kind: "menu" },
+  { from: "File", was: "Reload canvas", to: "Happens by itself · Menu › Diagnostics", kind: "auto" },
+  { from: "File", was: "Close canvas", to: "Menu › File", kind: "menu" },
+  { from: "Edit", was: "Undo · Redo", to: "Menu › Edit · ⌘Z", kind: "menu" },
+  { from: "Edit", was: "Deselect all", to: "esc · Menu › Edit", kind: "keys" },
+  { from: "Edit", was: "Select all annotations", to: "Menu › Edit · ⇧⌘A", kind: "menu" },
+  { from: "Edit", was: "New artboard presets", to: "Frame tool (F) · Menu › Edit › Advanced", kind: "advanced" },
+  { from: "View", was: "Project tree", to: "Canvases panel · ⌘\\", kind: "canvas" },
+  { from: "View", was: "Changes", to: "Menu › Version history · ⌥⌘H", kind: "menu" },
+  { from: "View", was: "Comments sidebar", to: "Appears when there are comments · ⇧⌘M", kind: "canvas" },
+  { from: "View", was: "Show hidden files", to: "Menu › View › Advanced", kind: "advanced" },
+  { from: "View", was: "Layers", to: "Menu › View › Advanced", kind: "advanced" },
+  { from: "View", was: "Inspector", to: "Appears when you select", kind: "canvas" },
+  { from: "View", was: "Auto-open Inspector", to: "On by default · Menu › View › Advanced", kind: "auto" },
+  { from: "View", was: "Timeline", to: "Appears with a video artboard", kind: "canvas" },
+  { from: "View", was: "Assistant", to: "AI chat panel · ⌘/", kind: "keys" },
+  { from: "View", was: "Annotations", to: "Menu › View · ⇧P", kind: "menu" },
+  { from: "View", was: "Minimap", to: "Menu › View › Advanced", kind: "advanced" },
+  { from: "View", was: "Zoom controls", to: "Menu › View › Advanced", kind: "advanced" },
+  { from: "View", was: "Presentation mode", to: "Menu › View", kind: "menu" },
+  { from: "View", was: "Show print guides", to: "Menu › View › Advanced", kind: "advanced" },
+  { from: "View", was: "Zoom in · out · fit · actual", to: "Menu › View · ⌘0 ⌘1", kind: "menu" },
+  { from: "Selection", was: "Deselect all", to: "Merged into Menu › Edit", kind: "menu" },
+  { from: "Selection", was: "Select all annotations", to: "Merged into Menu › Edit", kind: "menu" },
+  { from: "Tools", was: "Select · Hand · Frame", to: "Edit toolbar · V H F", kind: "canvas" },
+  { from: "Tools", was: "Rect · Pen · Text", to: "Edit toolbar · Shape R · Pen P · Text T", kind: "canvas" },
+  { from: "Tools", was: "Ellipse", to: "Edit toolbar › More", kind: "canvas" },
+  { from: "Tools", was: "Sticky · Comment · Arrow", to: "Preview toolbar · N C A — from Edit too", kind: "canvas" },
+  { from: "Tools", was: "Browse", to: "Preview, in the mode switch", kind: "canvas" },
+  { from: "Tools", was: "Eraser", to: "Search · ⌘K", kind: "keys" },
+  { from: "Help", was: "Keyboard shortcuts", to: "Menu › Help · ?", kind: "keys" },
+  { from: "Help", was: "Help · commands & flows", to: "Menu › Help · F1", kind: "menu" },
+  { from: "Help", was: "Report a bug…", to: "Menu › Help", kind: "menu" },
+  { from: "Help", was: "Take the tour", to: "Hints at your first try · Menu › Help", kind: "menu" },
+  { from: "Help", was: "Watch the intro", to: "Menu › Help", kind: "menu" },
+  { from: "Help", was: "What's new", to: "A dot on the project pill · Menu › Help", kind: "menu" },
+  { from: "Help", was: "How sharing works", to: "Menu › Help", kind: "menu" },
+  { from: "Help", was: "Quick setup", to: "Happens by itself · Menu › Help", kind: "auto" },
+  { from: "Help", was: "Check AI editing readiness", to: "Happens by itself · Menu › Diagnostics", kind: "diagnostics" },
+  { from: "Right side", was: "Presence avatars", to: "Top-right panel", kind: "canvas" },
+  { from: "Right side", was: "View-only stamp", to: "The Share button says “View only”", kind: "canvas" },
+  { from: "Right side", was: "Account and Sign out", to: "Menu, bottom row", kind: "menu" },
+  { from: "Right side", was: "Assistant sparkle", to: "The AI chat panel, hidden to its spark", kind: "canvas" },
+  { from: "Right side", was: "Export jobs badge", to: "A toast when it's ready", kind: "auto" },
+  { from: "Right side", was: "Mode stamp · file path", to: "Menu › Diagnostics › Advanced", kind: "diagnostics" },
+  { from: "Right side", was: "Artboard count", to: "Menu › Diagnostics › Advanced", kind: "diagnostics" },
+  { from: "Right side", was: "Live · hub sync chips", to: "Menu › Diagnostics › Sync", kind: "diagnostics" },
+  { from: "Right side", was: "Project name", to: "The project pill", kind: "canvas" },
 ];
+const FROM_ORDER = ["File", "Edit", "View", "Selection", "Tools", "Help", "Right side"];
 
-/* ─── Toasts — the sonner pill (.maude-notice, notifications.tsx) ───────── */
-type Kind = "info" | "success" | "error" | "warning" | "undo";
-const KIND_ICON: Partial<Record<Kind, string>> = { success: "done", error: "problem", warning: "problem", undo: "reload" };
-
-function Notice({ kind = "info", icon, title, summary, action, close = false }: { kind?: Kind; icon?: string; title: string; summary?: string; action?: string; close?: boolean }) {
-  const glyph = icon ?? KIND_ICON[kind];
+function MigrationMap() {
+  const [kind, setKind] = useState<Dest | "all">("all");
+  const count = (k: Dest) => MAP.filter((m) => m.kind === k).length;
+  const shown = MAP.filter((m) => kind === "all" || m.kind === kind);
   return (
-    <div className="maude-notice" data-kind={kind} data-close={close || undefined} role={kind === "error" ? "alert" : "status"}>
-      {glyph ? <span className={`maude-notice-ic maude-notice-ic--${glyph}`} aria-hidden="true"><Ic id={glyph} /></span> : null}
-      <div className="maude-notice-txt">
-        <div className="maude-notice-title">{title}</div>
-        {summary ? <div className="maude-notice-summary">{summary}</div> : null}
+    <div className="tm-map">
+      <div className="tm-map-bar">
+        <div className="tm-tally">
+          <span><strong>{MAP.length}</strong> moved</span>
+          <span><strong>0</strong> removed</span>
+        </div>
+        <div className="tm-filters" role="group" aria-label="Filter by new home">
+          <button type="button" className={`chip tm-filter${kind === "all" ? " is-on" : ""}`} aria-pressed={kind === "all"} onClick={() => setKind("all")}>All {MAP.length}</button>
+          {(Object.keys(DEST) as Dest[]).map((k) => (
+            <button type="button" key={k} className={`chip tm-filter${kind === k ? " is-on" : ""}`} aria-pressed={kind === k} onClick={() => setKind(k)}>
+              <span className={`tm-kind tm-kind--${k}`} aria-hidden="true" />{DEST[k]} {count(k)}
+            </button>
+          ))}
+        </div>
       </div>
-      {action ? <button type="button" className="maude-notice-action">{action}</button> : null}
-      <button type="button" className="maude-notice-close" aria-label="Dismiss notification">×</button>
+      <div className="tm-map-cols">
+        {FROM_ORDER.map((f) => {
+          const rows = shown.filter((m) => m.from === f);
+          if (!rows.length) return null;
+          return (
+            <section className="tm-map-col" key={f}>
+              <p className="island-title">{f === "Right side" ? "Menubar, right side" : `${f} menu`}</p>
+              {rows.map((m) => (
+                <div className="tm-map-row" key={m.was}>
+                  <span className="tm-was">{m.was}</span>
+                  <span className="tm-to"><span className={`tm-kind tm-kind--${m.kind}`} aria-hidden="true" />{m.to}</span>
+                </div>
+              ))}
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }
 
-const NOTICES: { name: string; note: string; el: ReactNode }[] = [
-  { name: "Info", note: "No glyph. Stays 5 s.", el: <Notice title="Link copied" /> },
-  { name: "Success", note: "The done glyph in --status-success-text.", el: <Notice kind="success" title="Exported Homepage.png" action="Show in Finder" /> },
-  { name: "Error or warning", note: "The problem glyph in --status-error-text. Stays 10 s.", el: <Notice kind="error" title="Couldn't export Pricing" summary="A font isn't on this Mac." action="Try again" /> },
-  { name: "Undo", note: "One slot, reused: each ⌘Z replaces the last.", el: <Notice kind="undo" title="Undid: move artboard" action="Redo" /> },
-  { name: "A named glyph", note: "Trash, tab and link toasts wear that glyph in --fg-1, not the kind's colour.", el: <Notice kind="success" icon="trash" title="Moved “Onboarding” to the trash" action="Undo" /> },
-  { name: "Hover or focus", note: "The × shows only then. The toast pauses while it does.", el: <Notice title="Link copied" close /> },
-];
+/* ─── Toasts ─────────────────────────────────────────────────────────────── */
+type ToastKind = "ai" | "version" | "panels" | "export" | "error";
+const TOASTS: Record<ToastKind, { icon: ReactNode; msg: ReactNode; action?: string; ms: number | null; name: string }> = {
+  ai: { name: "AI finished", icon: <span className="tm-t-ai" aria-hidden="true"><Spark size={12} color="var(--spark-fg)" /></span>, msg: "Done — three hero variants are on the canvas. Pick one.", action: "Show me", ms: 6000 },
+  version: { name: "Version restored", icon: <span className="tm-t-ic" aria-hidden="true"><Ic id="history" /></span>, msg: "Homepage is back to the 14:02 version.", action: "Undo", ms: 4000 },
+  panels: { name: "Panels hidden", icon: <span className="tm-t-ic" aria-hidden="true"><Ic id="panel-right" /></span>, msg: <>Panels hidden. Press <span className="kbd">⌘</span><span className="kbd">\</span> to bring them back.</>, ms: 4000 },
+  export: { name: "Export ready", icon: <span className="tm-t-ic tm-t-ok" aria-hidden="true"><Ic id="done" /></span>, msg: "Homepage.png is ready.", action: "Show in Finder", ms: 4000 },
+  error: { name: "Couldn't sync", icon: <span className="tm-t-ic tm-t-err" aria-hidden="true"><Ic id="problem" /></span>, msg: "Couldn't sync Pricing. Your changes are safe on this Mac.", action: "Try now", ms: null },
+};
 
-/* ─── Context menu on an artboard (context-menu.tsx) ────────────────────── */
+function Toast({ k, onAct }: { k: ToastKind; onAct?: () => void }) {
+  const t = TOASTS[k];
+  return (
+    <div className={`island tm-toast${k === "error" ? " is-error" : ""}`} role={k === "error" ? "alert" : "status"}>
+      {t.icon}
+      <span className="tm-t-msg">{t.msg}</span>
+      {t.action ? <button type="button" className="btn btn--sm btn--ghost tm-t-act" onClick={onAct}>{t.action}</button> : null}
+    </div>
+  );
+}
+
+function ToastPlayground() {
+  const [cur, setCur] = useState<{ k: ToastKind; n: number } | null>({ k: "ai", n: 0 });
+  const timer = useRef<number | null>(null);
+
+  function show(k: ToastKind) {
+    if (timer.current) window.clearTimeout(timer.current);
+    const n = Date.now();
+    setCur({ k, n });
+    const ms = TOASTS[k].ms;
+    if (ms) timer.current = window.setTimeout(() => setCur((c) => (c && c.n === n ? null : c)), ms);
+  }
+
+  return (
+    <div className="tm-toasts">
+      <div className="stage tm-toast-stage">
+        <div className="tm-ts-board" aria-hidden="true"><span className="tm-ts-img" /><span className="tm-ts-img tm-ts-img2" /><span className="tm-ts-img tm-ts-img3" /></div>
+        <div className="tm-toast-slot">{cur ? <Toast key={cur.n} k={cur.k} onAct={() => setCur(null)} /> : null}</div>
+        <div className="island dock tm-ts-dock" aria-hidden="true">
+          {TOOLBAR.map((g, i) => <span className={`icon-btn${i === 0 ? " tm-ts-on" : ""}`} key={g}><Ic id={g} size={18} /></span>)}
+        </div>
+        <div className="island tm-ts-ai" aria-hidden="true"><Spark size={16} color="var(--spark)" /></div>
+      </div>
+      <div className="tm-toast-side">
+        <p className="island-title">Show a toast</p>
+        <div className="tm-toast-btns">
+          {(Object.keys(TOASTS) as ToastKind[]).map((k) => (
+            <button type="button" key={k} className="btn btn--sm" onClick={() => show(k)}>{TOASTS[k].name}</button>
+          ))}
+        </div>
+        <p className="tm-toast-rule">One at a time — a new toast replaces the last. Above the toolbar, centred, never over your selection. One action at most.</p>
+        <div className="tm-timing" role="group" aria-label="How long each toast stays">
+          {(Object.keys(TOASTS) as ToastKind[]).map((k) => (
+            <div className="tm-timing-row" key={k}>
+              <span>{TOASTS[k].name}</span>
+              <span className="tm-timing-bar" aria-hidden="true"><span className={`tm-timing-fill${TOASTS[k].ms ? "" : " is-stays"}`} style={{ width: TOASTS[k].ms ? `${(TOASTS[k].ms as number) / 80}%` : "100%" }} /></span>
+              <span className="tm-timing-v">{TOASTS[k].ms ? `${(TOASTS[k].ms as number) / 1000} s` : "until you act"}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Context menu on an artboard ───────────────────────────────────────── */
 const CTX: Entry[] = [
-  { label: "Rename", keys: "↵" }, { label: "Duplicate", keys: "⌘D" }, SEP,
-  { label: "Fit just this artboard" }, { label: "Reset position" }, SEP,
-  { label: "Add comment", keys: "C" }, { label: "Hide" }, { label: "Lock", keys: "⇧⌘L" },
+  { label: "Copy", keys: "⌘C" }, { label: "Paste", keys: "⌘V" }, { label: "Duplicate", keys: "⌘D" }, { label: "Rename" }, SEP,
+  { label: "Add a comment", keys: "C" }, { label: "Export this artboard…", keys: "⇧⌘E" }, { label: "Copy link to artboard" }, SEP,
+  { label: "Bring forward", keys: "⌘]" }, { label: "Send backward", keys: "⌘[" }, { label: "Lock" }, { label: "Hide" }, SEP,
+  { fold: "Advanced", items: [{ label: "Copy CSS" }, { label: "Copy element id" }] }, SEP,
+  { label: "Delete artboard", keys: "⌫", danger: true },
 ];
 
 function ContextDemo() {
@@ -421,6 +605,12 @@ function ContextDemo() {
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => menuKeyDown(e, { onClose: close })}
         >
+          <button type="button" role="menuitem" tabIndex={-1} className="row-item tm-item tm-ctx-ai">
+            <span className="tm-check"><Spark size={12} color="var(--spark)" /></span>
+            <span className="tm-label">Ask AI about this artboard</span>
+            <span className="tm-keys">⌘/</span>
+          </button>
+          <div className="tm-sep" role="separator" />
           <MenuEntries items={CTX} />
         </div>
       ) : null}
@@ -435,63 +625,59 @@ export default function ComponentsToastMenu() {
       <SpecimenHeader crumbs={["Components", "Menus & toasts"]} />
       <main className="specimen">
         <section className="specimen-title">
-          <h1>Menus and toasts</h1>
+          <h1>One menu under your project. Toasts that whisper.</h1>
           <p className="lede">
-            The project menu opens under the project pill and holds everything: File, Edit, View and
-            Help, then Version history, Share, Export, Diagnostics and Settings. A toast is one line
-            above the toolbar with one action at most.
+            The six menus that sat across the top are now one, under the project pill — File, Edit,
+            View and Help, then Version history, Share, Export, Diagnostics and Settings. Every item from
+            the old bar has a home, and the map below shows where. Toasts say one thing, offer one action
+            at most, and leave.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Menu</dt><dd><span className="mono">.sh-pm</span> · 252 wide · rows 28 px</dd></div>
-          <div><dt>Menu surface</dt><dd>--bg-2 · --radius-lg · --shadow-lg</dd></div>
-          <div><dt>Toast</dt><dd><span className="mono">.maude-notice</span> · min 40 px high</dd></div>
-          <div><dt>Toast surface</dt><dd>--bg-2 · --radius-lg · --shadow-md</dd></div>
+          <div><dt>Opens from</dt><dd>the project pill, top left</dd></div>
+          <div><dt>Written as</dt><dd>Menu › File › Export…</dd></div>
+          <div><dt>Former menubar</dt><dd><span className="tm-num">{MAP.length}</span> items moved · 0 removed</dd></div>
+          <div><dt>Toasts</dt><dd>one at a time · one action</dd></div>
         </dl>
 
-        <h2 data-no>The project menu<span className="h2-aside">hover, click, or use the arrow keys</span></h2>
+        <h2 data-no>The one menu<span className="h2-aside">hover, click, or use the arrow keys</span></h2>
         <OneMenu />
 
-        <h2 data-no>The other menus<span className="h2-aside">same idea, small differences</span></h2>
-        <div className="tm-menus-list">
-          {MENUS.map((m) => (
-            <div className="tm-menus-row" key={m.cls}>
-              <strong>{m.name}</strong>
-              <span className="mono">{m.cls}</span>
-              <span>{m.diff}</span>
-            </div>
-          ))}
+        <h2 data-no>Where every menubar item went<span className="h2-aside">filter by its new home</span></h2>
+        <MigrationMap />
+
+        <h2 data-no>Toasts<span className="h2-aside">quiet, one at a time, at most one action</span></h2>
+        <ToastPlayground />
+        <div className="tm-not-toast">
+          <span className="tm-pill tm-pill--static island" aria-hidden="true"><span className="tm-pill-mark"><Mark size={20} title="" /><span className="tm-pill-dot" /></span><span className="tm-pill-name">Studio site</span></span>
+          <p><strong>Not a toast:</strong> “What's new” is a dot on the project pill, and the tour is a hint at your first try. Nothing pops up just to announce itself.</p>
         </div>
 
-        <h2 data-no>Toast<span className="h2-aside">bottom centre, above the toolbar</span></h2>
-        <div className="stage tm-toast-stage">
-          <div className="tm-ts-board" aria-hidden="true"><span className="tm-ts-img" /><span className="tm-ts-img tm-ts-img2" /><span className="tm-ts-img tm-ts-img3" /></div>
-          <div className="tm-toast-slot"><Notice kind="success" title="Exported Homepage.png" action="Show in Finder" /></div>
-          <div className="island dock tm-ts-dock" aria-hidden="true">
-            {TOOLBAR.map((g, i) => <span className={`icon-btn${i === 0 ? " tm-ts-on" : ""}`} key={g}><Ic id={g} size={18} /></span>)}
-          </div>
-        </div>
-        <div className="tm-notices">
-          {NOTICES.map((n) => (
-            <div className="tm-notice-cell" key={n.name}>
-              {n.el}
-              <p><strong>{n.name}.</strong> {n.note}</p>
-            </div>
-          ))}
-        </div>
-        <div className="tm-facts">
-          <div><strong>Where</strong>Bottom centre, above the canvas toolbar. Top centre when the caller asks, when the video timeline is in the dock, or while a toolbar popover is open.</div>
-          <div><strong>How long</strong>5 seconds. 10 seconds with an action, and for error, warning and undo.</div>
-          <div><strong>Size</strong>As wide as its words, up to 640. The title wraps to three lines at most; a second line is --type-xs in --fg-1.</div>
-        </div>
-
-        <h2 data-no>Canvas context menu<span className="h2-aside">right-click an artboard</span></h2>
+        <h2 data-no>Context menu<span className="h2-aside">right-click an artboard</span></h2>
         <ContextDemo />
+
+        <h2 data-no>Say it once</h2>
+        <div className="tm-compare">
+          <figure className="tm-case">
+            <div className="stage tm-case-stage">
+              <Toast k="export" />
+            </div>
+            <figcaption><strong className="tm-ok">Right</strong> One toast. Names the work, one action, gone in four seconds.</figcaption>
+          </figure>
+          <figure className="tm-case">
+            <div className="stage tm-case-stage tm-wrong" aria-hidden="true">
+              <div className="island tm-toast"><span className="tm-t-ai"><Spark size={12} color="var(--spark-fg)" /></span><span className="tm-t-msg">Successfully exported your file!</span></div>
+              <div className="island tm-toast"><span className="tm-t-msg mono">SYNC OK · 200 · hub</span></div>
+              <div className="island tm-toast"><span className="tm-t-msg">Saved! New version created!</span><span className="btn btn--sm">View</span><span className="btn btn--sm">Undo</span><span className="btn btn--sm">Details</span></div>
+            </div>
+            <figcaption><strong className="tm-bad">Wrong</strong> A stack of them, exclamation marks, a status code, three buttons — and a spark on something the AI didn't do.</figcaption>
+          </figure>
+        </div>
       </main>
       <footer className="specimen-ft">
-        <span>maude-v2 · menus and toasts</span>
-        <span>From project-pill.css, notifications.tsx and context-menu.tsx</span>
+        <span>maude-v2 · menus & toasts · renders CONTRACT.md §1</span>
+        <span>Nothing deleted, only moved — the native macOS menu stays as it is</span>
       </footer>
     </>
   );

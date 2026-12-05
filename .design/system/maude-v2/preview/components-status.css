@@ -1,61 +1,21 @@
 /* components-status — demonstration-specific styles (anatomy lives in _components.css). */
 
-.specimen strong, .specimen b { font-weight: var(--weight-semibold); }
+/* ─── The dot ─────────────────────────────────────────────────────────── */
+.ss-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.ss-dot--ok { background: var(--status-success); }
+.ss-dot--off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--presence-offline); }
+.ss-dot--warn { background: var(--status-warn); }
+/* Saving: the dot breathes for as long as the save takes. */
+.ss-dot--saving { background: var(--status-success); animation: mv2-soft 700ms var(--ease-in-out) infinite alternate; }
 
-/* ─── The cluster word (app share-cluster.css `.sh-saved`) ────────────── */
-.ss-word {
-  display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0;
-  height: 32px; padding: 0 var(--space-2) 0 var(--space-1); border-radius: var(--radius-md);
-  font-size: var(--type-xs); color: var(--fg-2); white-space: nowrap;
+/* The AI's spark while it works — small (≤ 16 px), compositor-only, looping. */
+@keyframes ss-spark { from { transform: scale(0.82) rotate(-8deg); opacity: 0.7; } to { transform: scale(1) rotate(0deg); opacity: 1; } }
+.ss-spark-live { display: inline-grid; place-items: center; animation: ss-spark var(--dur-spring) var(--ease-spring) infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .ss-dot--saving, .ss-spark-live { animation: none; }
 }
-.ss-word svg { flex: none; }
-.ss-word--warn { color: var(--status-warn-text); }
-.ss-word--error { color: var(--status-error-text); }
-.ss-word--access { padding-left: var(--space-2); color: var(--fg-1); font-weight: var(--weight-medium); }
-.ss-word--bare { height: 24px; }
-/* The one action beside a failed status (`.sh-share-act`): a text button, no chrome. */
-.ss-act {
-  appearance: none; flex: none; display: inline-flex; align-items: center; height: 28px; padding: 0 var(--space-2);
-  border: 0; border-radius: var(--radius-md); background: transparent;
-  color: var(--accent-text); font: inherit; font-size: var(--type-xs); font-weight: var(--weight-semibold); cursor: pointer;
-}
-button.ss-act:hover { background: var(--accent-soft); }
-button.ss-act:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-/* Faces (`.sh-face`): 24 px, one letter; the AI wears the spark. */
-.ss-faces { display: inline-flex; flex: none; padding: 0 var(--space-1); }
-.ss-face {
-  display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-pill);
-  background: var(--bg-3); color: var(--fg-0); box-shadow: 0 0 0 2px var(--bg-1);
-  font-family: var(--font-rounded); font-size: var(--type-xs); font-weight: var(--weight-semibold);
-}
-.ss-face + .ss-face { margin-left: -6px; }
-.ss-face--ai { background: color-mix(in oklab, var(--presence-agent) 28%, var(--bg-3)); }
 
-/* ─── Dot + word (kit `.k-sw`, `.dg-word`, `.sh-pm-status`) ───────────── */
-.ss-sw { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--type-xs); color: var(--fg-1); white-space: nowrap; }
-.ss-sw i { flex: none; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--status-success); }
-.ss-sw--warn i { background: var(--status-warn); }
-.ss-sw--error i { background: var(--status-error); }
-.ss-sw--busy i { background: var(--status-info); }
-.ss-sw--off i { background: var(--fg-3); }
-
-.ss-row3 { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: var(--space-6); align-items: start; margin: 0 0 var(--space-6); }
-.specimen .ss-note { margin: 0; max-width: 56ch; font-size: var(--type-sm); line-height: var(--lh-sm); color: var(--fg-1); }
-.ss-swlist { display: grid; gap: var(--space-1); }
-.ss-swrow { display: grid; grid-template-columns: 150px 1fr; align-items: center; min-height: 28px; }
-.ss-swnote { font-size: var(--type-xs); color: var(--fg-2); }
-.ss-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-
-/* ─── Progress (`.dg-bar`, and the Exports ring `.sh-ex-ring`) ────────── */
-.ss-prog { display: grid; gap: var(--space-4); }
-.ss-prog-row { display: grid; gap: var(--space-2); font-size: var(--type-sm); color: var(--fg-1); }
-.ss-prog-row--ring { grid-template-columns: 1fr auto; align-items: center; }
-.ss-bar { display: block; height: 6px; border-radius: var(--radius-pill); background: var(--bg-3); overflow: hidden; }
-.ss-bar > i { display: block; width: 30%; height: 100%; border-radius: inherit; background: var(--accent); }
-.ss-ringbtn { position: relative; }
-.icon-btn.ss-ringbtn > svg.ss-ring { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; fill: none; stroke: var(--border-default); stroke-width: 2.5; }
-.ss-ring .ss-ring-v { stroke: var(--accent); stroke-linecap: round; }
-
+.ss-saving { margin-left: var(--space-2); font-size: var(--type-xs); font-weight: var(--w-regular); color: var(--fg-2); }
 .ss-caret { color: var(--fg-2); font-weight: var(--w-regular); }
 
 /* ─── Scrubber + hero ─────────────────────────────────────────────────── */
@@ -74,18 +34,41 @@ button.ss-act:focus-visible { outline: 2px solid var(--focus-ring); outline-offs
 .ss-plan { display: flex; flex-direction: column; gap: var(--space-2); min-height: 150px; padding: var(--space-3); border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--border-default); }
 .ss-plan b { font-family: var(--font-display); font-size: var(--type-lg); }
 .ss-plan span { font-size: var(--type-xs); color: var(--fg-2); }
+.ss-plan--ai { box-shadow: none; outline: 1.5px dashed var(--spark); outline-offset: 2px; background: var(--spark-muted); }
+
+.ss-agent { position: absolute; left: 52%; top: 210px; display: flex; align-items: flex-start; gap: 2px; z-index: 3; }
+.ss-agent span {
+  display: inline-flex; align-items: center; gap: var(--space-1); margin-top: 12px;
+  padding: 2px var(--space-2); border-radius: var(--radius-pill);
+  background: var(--presence-agent); color: var(--spark-fg);
+  font-family: var(--font-rounded); font-size: var(--type-xs); font-weight: var(--w-semibold); white-space: nowrap;
+}
 .ss-st { position: absolute; left: calc(30% + 20px); top: 330px; rotate: -2deg; }
 
 .ss-pill { position: absolute; left: var(--space-4); top: var(--space-4); z-index: 4; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2); font-size: var(--type-sm); font-weight: var(--w-semibold); }
-.ss-tr { position: absolute; right: var(--space-4); top: var(--space-4); z-index: 4; display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-lg); }
+.ss-lost {
+  position: absolute; left: var(--space-4); top: 64px; z-index: 4;
+  display: flex; align-items: center; gap: var(--space-2);
+  max-width: 340px; padding: var(--space-2) var(--space-3);
+  font-size: var(--type-sm); color: var(--fg-1);
+}
+.ss-lost b { color: var(--fg-0); font-weight: var(--w-semibold); }
+.ss-hovertip {
+  position: absolute; left: 104px; top: 64px; z-index: 5;
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm);
+  background: var(--fg-0); color: var(--bg-1); font-size: var(--type-xs); font-weight: var(--w-medium); box-shadow: var(--shadow-md);
+}
+.ss-hovertip-arrow { position: absolute; left: 20px; top: -3px; width: 8px; height: 8px; rotate: 45deg; background: var(--fg-0); border-radius: 1px; }
+.ss-tr { position: absolute; right: var(--space-4); top: var(--space-4); z-index: 4; display: flex; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-lg); }
 .ss-ai-fold { position: absolute; right: var(--space-4); bottom: var(--space-4); z-index: 4; padding: var(--space-1); border-radius: var(--radius-lg); }
 .ss-ai-fold .icon-btn { width: 40px; height: 40px; }
+.ss-ai-badge { position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--presence-agent); box-shadow: 0 0 0 2px var(--bg-1); }
 .ss-dock { position: absolute; left: 50%; bottom: var(--space-4); transform: translateX(-50%); z-index: 4; }
 
 .specimen .ss-hero-cap { margin: 0 0 var(--space-6); font-size: var(--type-sm); }
 
 /* ─── Signals ─────────────────────────────────────────────────────────── */
-.ss-sigs { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3); margin: 0 0 var(--space-6); }
+.ss-sigs { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-3); margin: 0 0 var(--space-6); }
 .ss-sig { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--bg-1); box-shadow: var(--shadow-sm), inset 0 0 0 0.5px var(--border-default); font-size: var(--type-xs); color: var(--fg-1); line-height: var(--lh-xs); }
 .ss-sig strong { font-size: var(--type-sm); color: var(--fg-0); }
 .ss-sig-demo {
@@ -95,13 +78,26 @@ button.ss-act:focus-visible { outline: 2px solid var(--focus-ring); outline-offs
   background-size: var(--canvas-grid) var(--canvas-grid);
 }
 .ss-sig dl { margin: var(--space-2) 0 0; display: grid; gap: 2px; }
-.ss-sig dl div { display: grid; grid-template-columns: 48px 1fr; }
+.ss-sig dl div { display: grid; grid-template-columns: 38px 1fr; }
 .ss-sig dt { color: var(--fg-2); }
 .ss-sig dd { margin: 0; color: var(--fg-0); }
 
 .ss-sig-pill {
-  display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1);
-  border-radius: var(--radius-lg); background: var(--bg-1); box-shadow: var(--island-shadow), inset 0 0 0 0.5px var(--island-edge);
+  display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md); background: var(--island-bg); box-shadow: var(--island-shadow), inset 0 0 0 0.5px var(--island-edge);
+  font-size: var(--type-xs); font-weight: var(--w-semibold); color: var(--fg-0);
+}
+.ss-sig-label { display: inline-flex; align-items: baseline; font-size: var(--type-xs); font-weight: var(--w-medium); color: var(--fg-1); }
+.ss-sig-ai { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: var(--radius-pill); background: var(--spark-muted); font-family: var(--font-rounded); font-size: var(--type-xs); font-weight: var(--w-semibold); color: var(--fg-0); }
+.ss-sig-sentence {
+  display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md); background: var(--island-bg); box-shadow: var(--island-shadow), inset 0 0 0 0.5px var(--island-edge);
+  font-size: var(--type-xs); color: var(--fg-0); white-space: nowrap;
+}
+.ss-sig-ask {
+  display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg); background: var(--bg-2); box-shadow: var(--shadow-lg), inset 0 0 0 0.5px var(--island-edge);
+  font-size: var(--type-xs); color: var(--fg-0);
 }
 
 /* ─── Compare ─────────────────────────────────────────────────────────── */
@@ -151,7 +147,10 @@ button.ss-act:focus-visible { outline: 2px solid var(--focus-ring); outline-offs
 }
 .ss-menu-k { margin-left: auto; display: inline-flex; gap: 2px; color: var(--fg-2); }
 .ss-menu-sep { height: 1px; background: var(--border-subtle); margin: var(--space-1) var(--space-2); }
-.ss-mini-word { position: absolute; right: var(--space-4); top: var(--space-4); padding: var(--space-1); border-radius: var(--radius-lg); }
+.ss-pointer { position: absolute; left: 248px; top: 228px; display: flex; align-items: flex-start; z-index: 5; }
+.ss-pointer-line { width: 48px; height: 0; margin-top: 13px; border-top: 1.5px dashed var(--border-strong); }
+.ss-pointer-note { display: flex; flex-direction: column; gap: var(--space-1); max-width: 270px; padding: var(--space-3); border-radius: var(--radius-md); background: var(--bg-1); box-shadow: inset 0 0 0 1px var(--border-default); font-size: var(--type-xs); color: var(--fg-1); line-height: var(--lh-xs); }
+.ss-pointer-note strong { font-size: var(--type-sm); color: var(--fg-0); }
 .ss-diag-side { display: flex; flex-direction: column; gap: var(--space-3); }
 .specimen .ss-diag-side p { margin: 0; font-size: var(--type-sm); line-height: var(--lh-sm); }
 
@@ -169,6 +168,7 @@ button.ss-pill:focus-visible { outline: 2px solid var(--focus-ring); outline-off
 .ss-menus { position: absolute; left: var(--space-4); top: 64px; display: flex; align-items: flex-start; gap: var(--space-1); z-index: 4; }
 .ss-menus .ss-menu { position: static; }
 .ss-menu--sub { margin-top: 268px; width: 236px; }
-@media (max-width: 900px) { .ss-row3, .ss-sigs { grid-template-columns: 1fr; } }
+.ss-menu-word { align-items: center; gap: var(--space-1); font-size: var(--type-xs); }
+.ss-menu-word .ss-dot { width: 6px; height: 6px; }
 /* Captions stay at a readable measure (SF's ch runs wide). */
 .specimen .ss-case figcaption, .specimen .ss-hero-cap, .specimen .ss-diag-side p, .ss-rung > span:last-child { max-width: 60ch; }

@@ -3,22 +3,16 @@
  *
  * DEMONSTRATES: loading placeholders in the shape of what's coming — a project's canvas
  *   thumbnail grid, an island list, and the AI chat panel while the AI is working — with
- *   the shipped pulse: a block on --bg-3 whose opacity goes 0.45 → 0.95 and back
- *   (app floating-panels.css `.skel`, `sk-pulse`, --dur-route × 3). Nothing slides; there is
- *   no sheen. Under prefers-reduced-motion (or this page's "Still" switch) it holds at 0.7.
- * AS SHIPPED: the app draws skeletons in three places — the "Opening …" card (a 96 px
- *   picture and two 10 px lines, 72 % and 46 % wide), the loading rows of the Canvases list
- *   (10 px lines), and the artboards of an opening canvas (a --bg-3 page with three --bg-4
- *   lines, at its final place and size). A project still arriving from another Mac is NOT
- *   nameless bars: its rows show the real names, dimmed, beside a pulsing 28 × 20 thumbnail.
+ *   a slow sheen that moves by transform only, staggered per row, and that stands still
+ *   under prefers-reduced-motion (or this page's own "Still" switch).
  * COMPOSITION: hero = opening a project: six canvas cards that cross-fade from skeleton to
  *   real, steppable (Loading · Arriving · Ready) or replayable; island lists where skeleton
  *   rows hold the exact row height; the AI "thinking" moment on a stage (ghost artboards
  *   on the canvas, the agent cursor, a breathing spark in the AI chat panel); a timing
  *   strip for when to show what; rules; and a right/wrong.
  * COPY VOICE: the skeletons carry no copy; captions talk about the user's work.
- * NOTES: skeleton beats spinner whenever the shape is known. Opacity is the only animated
- *   property (compositor-only). Every busy
+ * NOTES: skeleton beats spinner whenever the shape is known. Opacity cross-fade and the
+ *   sheen's translateX are the only animated properties (compositor-only). Every busy
  *   region sets aria-busy and announces itself once through a visually hidden status.
  */
 import { useEffect, useState } from "react";
@@ -52,7 +46,7 @@ const LAYER_ROWS = [
   { indent: 0, w: 70 },
 ];
 
-/** Width helper for a skeleton line (the index is kept for callers; the pulse is not staggered). */
+/** Stagger index for the sheen — CSS reads --i. */
 const at = (i: number, width?: number): CSSProperties =>
   ({ "--i": i, ...(width ? { width: `${width}%` } : {}) }) as CSSProperties;
 
@@ -84,16 +78,16 @@ export default function Skeletons() {
           <h1>Show the shape of what's coming.</h1>
           <p className="lede">
             When something takes a moment, Maude draws its outline first — the thumbnails, the rows, the
-            reply — so nothing jumps when it lands. The grey pulses slowly between faint and solid, and it
-            holds still if you've asked your Mac for less motion.
+            reply — so nothing jumps when it lands. The sheen moves slowly and only sideways, and it stands
+            still if you've asked your Mac for less motion.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Fill</dt><dd>--bg-3 · --radius-xs</dd></div>
-          <div><dt>Pulse</dt><dd>opacity 0.45 → 0.95</dd></div>
+          <div><dt>Moves</dt><dd>transform + opacity only</dd></div>
+          <div><dt>Sheen</dt><dd>slow, staggered per row</dd></div>
           <div><dt>Under 300 ms</dt><dd>show nothing</dd></div>
-          <div><dt>Reduced motion</dt><dd>still, at 0.7</dd></div>
+          <div><dt>Reduced motion</dt><dd>still, full shape</dd></div>
         </dl>
 
         {/* ── Hero: opening a project ──────────────────────────────────── */}
@@ -108,7 +102,7 @@ export default function Skeletons() {
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.75 8A5.25 5.25 0 1 0 4.3 4.3M4.3 1.8v2.5h2.5" /></svg>
             Replay
           </button>
-          <span className="seg sk-toolbar-end" role="group" aria-label="Pulse">
+          <span className="seg sk-toolbar-end" role="group" aria-label="Sheen">
             <button type="button" aria-pressed={!still} onClick={() => setStill(false)}>Moving</button>
             <button type="button" aria-pressed={still} onClick={() => setStill(true)}>Still</button>
           </span>
@@ -293,16 +287,15 @@ export default function Skeletons() {
         <div className="sk-rules">
           <div className="sk-anatomy" aria-hidden="true">
             <span className="sk sk-anatomy-bar sk-frozen" />
-            <span className="sk-anatomy-tag sk-anatomy-tag--fill">--bg-3 fill</span>
-            <span className="sk-anatomy-tag sk-anatomy-tag--sheen">pulse · opacity only</span>
+            <span className="sk-anatomy-tag sk-anatomy-tag--fill">--bg-4 on islands and cards</span>
+            <span className="sk-anatomy-tag sk-anatomy-tag--sheen">sheen · translateX only</span>
             <span className="sk-anatomy-tag sk-anatomy-tag--radius">radius of the real thing</span>
           </div>
           <ul className="sk-rule-list">
             <li><strong>Same box as the real thing.</strong> Thumbnails, rows and lines take the exact size and radius of what replaces them.</li>
-            <li><strong>One quiet grey.</strong> <code>--bg-3</code> with the smallest corner. Never a colour, never a gradient.</li>
-            <li><strong>Slow, and only a pulse.</strong> Opacity goes from 0.45 to 0.95 and back. Nothing slides, and the real content fades in on opacity.</li>
-            <li><strong>Still when asked.</strong> With reduced motion the pulse stops and the shapes stay, at 0.7.</li>
-            <li><strong>Names when we have them.</strong> A project arriving from another Mac lists its canvases by name, dimmed, with only the thumbnail grey.</li>
+            <li><strong>One quiet grey.</strong> <code>--bg-4</code> on islands and cards; the sheen is a lighter surface, never a colour.</li>
+            <li><strong>Slow, and only sideways.</strong> The sheen slides on transform, rows start a beat apart, the real content fades in on opacity.</li>
+            <li><strong>Still when asked.</strong> With reduced motion the sheen stops and the shapes stay, at full strength.</li>
             <li><strong>Heard once.</strong> The region is marked busy and says "Loading canvases" one time — not once per row.</li>
           </ul>
         </div>
@@ -338,7 +331,7 @@ export default function Skeletons() {
         </div>
       </main>
       <footer className="specimen-ft">
-        <span>maude-v2 · skeletons · opacity pulse on --bg-3, reduced-motion safe</span>
+        <span>maude-v2 · skeletons · transform + opacity, reduced-motion safe</span>
         <span>The spark appears only where the AI is the one working</span>
       </footer>
     </>

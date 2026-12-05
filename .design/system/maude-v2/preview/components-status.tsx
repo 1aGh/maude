@@ -1,67 +1,42 @@
 /**
  * SPECIMEN — components-status · maude-v2
  *
- * AS SHIPPED:   The app tells state in five places, all small:
- *               1. the status word in the Share cluster (`.sh-saved`, share-cluster.css) — a 16 px
- *                  icon and ONE word, next to the faces: Saved · Syncing… · Offline — kept on this
- *                  Mac · Local project · Not saved (save-status.js WORDS, verbatim). Offline tints
- *                  the word --status-warn-text, Not saved --status-error-text; the only actions
- *                  are Retry and Compare (`.sh-share-act`). A person who cannot edit sees
- *                  "Can view" / "Can comment" in the same slot. There is NO dot on the project pill.
- *               2. the status word with a dot (`.k-sw`, `.dg-word`, `.sh-pm-status`): a 7 px dot
- *                  and a word in --type-xs --fg-1; green, warn, error, info (busy) or grey (off).
- *               3. the chip (`.chip`, 22 px, --radius-sm, --bg-3; `--accent` and `--spark` tints).
- *               4. the progress bar (`.dg-bar`, 6 px, --bg-3 track, --accent fill) and the ring
- *                  on the Exports icon while an export runs.
- *               5. the AI's face in the cluster: the spark, never a letter.
- * DEMONSTRATES: .ss-word (the cluster word, five kinds + access) · .ss-sw (dot + word) · .chip ·
- *               .ss-bar and .ss-ring · the one menu's Diagnostics submenu, whose rows end in a
- *               dot + word.
- * COMPOSITION:  hero = a state scrubber over a slice of the app: pick a state and watch only the
- *               cluster change · the six words · dot + word · chips · progress · shown vs
- *               operated · the ladder (shown → said → asked) · Menu › Diagnostics.
- * COPY VOICE:   the app's own words, exact. Never a code, a port or a stamp.
- * NOTES:        State is shown, not operated: the word is a quiet button that opens
- *               Diagnostics › Sync, nothing more. Removed from this page because the app does not
- *               draw them: the sync dot on the project pill, "Saving…" beside the artboard name,
- *               the "Connection lost" sentence under the pill, the badge on the folded AI chat.
+ * DEMONSTRATES: ambient status — a sync dot on the project pill (--status-success /
+ *               --presence-offline / --status-warn), the saving word beside the artboard name
+ *               (--fg-2), the AI working (--presence-agent spark on the agent cursor and the folded
+ *               AI chat panel), and connection lost as ONE human sentence on a small panel. Plus the
+ *               pointer to where the full detail lives: Menu › Diagnostics — a SUBMENU of the one
+ *               menu (CONTRACT §1), never a window of its own. Report a bug lives in Menu › Help.
+ * COMPOSITION:  hero = a state scrubber over a slice of the app: pick Synced / Saving / AI working /
+ *               Offline / Connection lost and watch only the small things change · the signal
+ *               vocabulary (what each looks like, where it sits, what hover says) · shown vs
+ *               operated (the old docked status bar as the wrong turn) · the escalation ladder
+ *               (shown → said → asked) · the one menu with its Diagnostics submenu open.
+ * COPY VOICE:   states are told in a few words about the work ("Synced with Tereza · just now",
+ *               "Your changes are safe on this Mac"). Never a code, a port or a stamp.
+ * WHEN SCAFFOLDED: status family (always for maude-v2).
+ * NOTES:        State is shown, not operated. There is no button to "make it sync"; when Maude
+ *               needs you, it says one sentence. Everything a power user wants — ports, folders,
+ *               logs — is one menu away in Diagnostics, never in the default view.
  */
 import { useState } from "react";
-import type { ReactNode } from "react";
 import "./_layout.css";
 import "./components-status.css";
 import { Mark, Spark, SpecimenHeader } from "./_specimen-controls";
 
-type State = "saved" | "syncing" | "offline" | "local" | "notsaved" | "access";
-type Tone = "" | "warn" | "error" | "access";
+type State = "synced" | "saving" | "ai" | "offline" | "lost";
 
-const ICON: Record<string, ReactNode> = {
-  cloud: <path d="M4.5 12.5h7a3 3 0 0 0 .5-5.96A4 4 0 0 0 4.3 7.2 2.7 2.7 0 0 0 4.5 12.5z" />,
-  sync: <><path d="M13 8a5 5 0 0 1-8.6 3.5M3 8a5 5 0 0 1 8.6-3.5" /><path d="M11.75 2v2.75H9M4.25 14v-2.75H7" /></>,
-  offline: <><path d="M4.5 12.5h7a3 3 0 0 0 .5-5.96A4 4 0 0 0 4.3 7.2 2.7 2.7 0 0 0 4.5 12.5z" /><path d="M2.5 2.5l11 11" /></>,
-  laptop: <><rect x="3" y="3.5" width="10" height="7" rx="1.5" /><path d="M1.5 12.5h13" /></>,
-  problem: <><path d="M8 2.5l6 10.5H2z" /><path d="M8 6.5v3M8 11.25v.01" /></>,
-};
-
-/** save-status.js WORDS and accessStatus — the words are the product's, exact. */
-const STATES: { id: State; label: string; word: string; icon?: string; tone: Tone; action?: string; hover: string; means: string }[] = [
-  { id: "saved", label: "Saved", word: "Saved", icon: "cloud", tone: "", hover: "Opens Diagnostics › Sync", means: "Everything is kept, and shared if the project is linked." },
-  { id: "syncing", label: "Syncing", word: "Syncing…", icon: "sync", tone: "", hover: "Opens Diagnostics › Sync", means: "Changes are still on their way out." },
-  { id: "offline", label: "Offline", word: "Offline — kept on this Mac", icon: "offline", tone: "warn", hover: "Under Share: Invites send when this Mac is online.", means: "No network. Nothing to fix; it syncs when you're back." },
-  { id: "local", label: "Local", word: "Local project", icon: "laptop", tone: "", hover: "Opens Diagnostics › Sync", means: "Nothing is linked, so nothing can be syncing or offline." },
-  { id: "notsaved", label: "Not saved", word: "Not saved", icon: "problem", tone: "error", action: "Retry", hover: "Retry, or Compare when two versions wait", means: "A write failed, or two versions wait for you. The only word that asks." },
-  { id: "access", label: "Can comment", word: "Can comment", tone: "access", action: "Ask to edit", hover: "—", means: "You cannot edit this project. Ask to edit replaces Share." },
+const STATES: { id: State; label: string; hover: string }[] = [
+  { id: "synced", label: "Synced", hover: "Synced with Tereza · just now" },
+  { id: "saving", label: "Saving", hover: "Saving your changes…" },
+  { id: "ai", label: "AI working", hover: "Synced · AI is editing Pricing" },
+  { id: "offline", label: "Offline", hover: "Offline — changes are kept on this Mac" },
+  { id: "lost", label: "Connection lost", hover: "Trying to reconnect…" },
 ];
 
-function Word({ s, bare }: { s: (typeof STATES)[number]; bare?: boolean }) {
-  return (
-    <span className={`ss-word${s.tone ? ` ss-word--${s.tone}` : ""}${bare ? " ss-word--bare" : ""}`}>
-      {s.icon ? (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICON[s.icon]}</svg>
-      ) : null}
-      <span>{s.word}</span>
-    </span>
-  );
+function Dot({ state }: { state: State }) {
+  const cls = state === "offline" ? "off" : state === "lost" ? "warn" : state === "saving" ? "saving" : "ok";
+  return <span className={`ss-dot ss-dot--${cls}`} aria-hidden="true" />;
 }
 
 /** The pill's mark is decoration next to the project name — hidden from the accessibility tree. */
@@ -69,13 +44,12 @@ function PillMark({ size }: { size: number }) {
   return <span className="ss-mark" aria-hidden="true"><Mark size={size} title="" /></span>;
 }
 
-/** Dot + word (`.k-sw` in the kit; the same drawing as `.dg-word` and `.sh-pm-status`). */
-const SW: { tone: string; word: string; where: string }[] = [
-  { tone: "ok", word: "Up to date", where: "Green: fine, nothing to do." },
-  { tone: "busy", word: "Checking…", where: "Info blue: working on it." },
-  { tone: "warn", word: "3 to review", where: "Warn: wants a look, nothing is lost." },
-  { tone: "error", word: "Couldn't connect", where: "Error: it failed." },
-  { tone: "off", word: "Off", where: "Grey: switched off, or not known yet." },
+const SIGNALS = [
+  { key: "sync", name: "Sync dot", demo: <span className="ss-sig-pill"><PillMark size={18} />Studio site<span className="ss-dot ss-dot--ok" aria-hidden="true" /><span className="ss-vh">, synced</span></span>, means: "Your project is saved and shared.", lives: "On the project pill", hover: "Synced with Tereza · just now" },
+  { key: "save", name: "Saving", demo: <span className="ss-sig-label">Pricing <span className="ss-saving">Saving…</span></span>, means: "Your last change is being kept.", lives: "Beside the artboard name, then fades", hover: "—" },
+  { key: "ai", name: "AI working", demo: <span className="ss-sig-ai"><span className="ss-spark-live"><Spark size={14} color="var(--spark)" /></span>Editing Pricing</span>, means: "AI is changing something.", lives: "On its cursor, and on the hidden AI chat panel", hover: "AI is editing Pricing" },
+  { key: "off", name: "Offline", demo: <span className="ss-sig-pill"><PillMark size={18} />Studio site<span className="ss-dot ss-dot--off" aria-hidden="true" /><span className="ss-vh">, offline</span></span>, means: "Nothing to fix. It syncs when you're back.", lives: "Same dot, hollow and grey", hover: "Offline — changes are kept on this Mac" },
+  { key: "lost", name: "Connection lost", demo: <span className="ss-sig-sentence"><span className="ss-dot ss-dot--warn" aria-hidden="true" />Connection lost. Trying again…</span>, means: "Trying again on its own. Your work is safe.", lives: "One sentence under the pill", hover: "—" },
 ];
 
 /** The one menu's top level — CONTRACT §1, in order (static picture, no menu roles). */
@@ -101,7 +75,7 @@ const TOOLBAR = [
 ];
 
 export default function ComponentsStatus() {
-  const [state, setState] = useState<State>("saved");
+  const [state, setState] = useState<State>("synced");
   const cur = STATES.find((s) => s.id === state) ?? STATES[0];
 
   return (
@@ -111,66 +85,76 @@ export default function ComponentsStatus() {
         <section className="specimen-title">
           <h1>State is shown, not operated.</h1>
           <p className="lede">
-            Status lives in small places: one word next to the faces, a dot with a word in menus
-            and sheets, a chip, a thin bar. There's nothing to press to make it go. When Maude
-            needs you, the word says so and offers one action. The full detail is one menu away,
-            in Diagnostics.
+            Status lives in small places: a dot on the project pill, a word that fades after saving,
+            the spark while the AI works. There's nothing to press to make it go. When Maude needs
+            you, it says so in one sentence. The full detail is one menu away, in Diagnostics.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Cluster word</dt><dd>16 px icon · --type-xs · --fg-2</dd></div>
-          <div><dt>Offline · Not saved</dt><dd>warn text · error text</dd></div>
-          <div><dt>Dot + word</dt><dd>7 px dot · --type-xs · --fg-1</dd></div>
-          <div><dt>Chip · bar</dt><dd>22 px · 6 px</dd></div>
+          <div><dt>Synced</dt><dd>--status-success dot</dd></div>
+          <div><dt>Offline</dt><dd>--presence-offline, hollow</dd></div>
+          <div><dt>Trouble</dt><dd>--status-warn + a sentence</dd></div>
+          <div><dt>AI</dt><dd>--presence-agent (the spark)</dd></div>
         </dl>
 
         {/* ── Hero: the scrubber ─────────────────────────────────────────── */}
-        <h2 data-no>One word next to the faces<span className="h2-aside">app · the Share cluster · pick a state</span></h2>
+        <h2 data-no>Only the small things change<span className="h2-aside">pick a state</span></h2>
         <div className="ss-scrub">
           <span className="seg" role="group" aria-label="Project state">
             {STATES.map((s) => (
               <button key={s.id} type="button" aria-pressed={state === s.id} onClick={() => setState(s.id)}>{s.label}</button>
             ))}
           </span>
-          <span className="ss-scrub-hover">{cur.means}</span>
+          <span className="ss-scrub-hover">The tooltip shows what hovering the dot says.</span>
         </div>
         <div className={`stage ss-hero ss-hero--${state}`}>
-          <div className="ss-ab-label">Pricing</div>
+          <div className="ss-ab-label">
+            Pricing
+            {state === "saving" && <span className="ss-saving" role="status">Saving…</span>}
+          </div>
           <div className="ss-board">
             <div className="ss-plans">
               <div className="ss-plan"><b>Free</b><span>For trying it out</span></div>
-              <div className="ss-plan"><b>Pro</b><span>For working designers</span></div>
+              <div className={`ss-plan${state === "ai" ? " ss-plan--ai" : ""}`}><b>Pro</b><span>For working designers</span></div>
               <div className="ss-plan"><b>Team</b><span>For studios</span></div>
             </div>
           </div>
+          {state === "ai" && (
+            <div className="ss-agent" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 2l9 4.4-4 1.1-1.1 4z" fill="var(--presence-agent)" stroke="var(--bg-2)" strokeWidth="1" /></svg>
+              <span><Spark size={10} color="var(--spark-fg)" /> AI is editing Pro</span>
+            </div>
+          )}
           <div className="sticky sticky--yellow ss-st">Annual toggle first?</div>
 
-          <button type="button" className="island ss-pill" aria-haspopup="menu" aria-expanded="false">
+          <button type="button" className="island ss-pill" aria-haspopup="menu" aria-expanded="false" aria-describedby={state !== "lost" ? "ss-hovertip" : undefined}>
             <PillMark size={22} />
             <span>Studio site</span>
-            <span className="ss-vh">, Project menu</span>
+            <Dot state={state} />
+            <span className="ss-vh">, {cur.label}, Project menu</span>
             <span className="ss-caret" aria-hidden="true">⌄</span>
           </button>
+          {state === "lost" && (
+            <div className="island ss-lost" role="status">
+              <span className="ss-dot ss-dot--warn" aria-hidden="true" />
+              <span><b>Connection lost.</b> Your changes are safe on this Mac — trying again…</span>
+            </div>
+          )}
+          {state !== "lost" && <div className="ss-hovertip" role="tooltip" id="ss-hovertip"><span className="ss-hovertip-arrow" aria-hidden="true" />{cur.hover}</div>}
 
           <div className="island ss-tr">
-            <span className="ss-faces" role="img" aria-label="Here now: you, AI editing, Tereza">
-              <span className="ss-face">M</span>
-              <span className="ss-face ss-face--ai"><Spark size={12} color="var(--spark)" /></span>
-              <span className="ss-face">T</span>
-            </span>
-            <span role="status"><Word s={cur} /></span>
-            {cur.action && state !== "access" ? <button className="ss-act" type="button">{cur.action}</button> : null}
-            <button className="icon-btn" type="button" aria-label="Hide panels">
+            <button className="icon-btn" type="button" aria-label="Show panels">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2.5" /><path d="M10 3v10" /></svg>
             </button>
-            <button className="btn btn--primary" type="button">{state === "access" ? "Ask to edit" : "Share"}</button>
+            <button className="btn btn--primary" type="button">Share</button>
           </div>
 
           <div className="island ss-ai-fold">
-            <button className="icon-btn" type="button" aria-label="Open the AI chat panel">
-              <Spark size={16} color="var(--spark)" />
+            <button className="icon-btn" type="button" aria-label={state === "ai" ? "Open the AI chat panel — AI is working" : "Open the AI chat panel"}>
+              <span className={state === "ai" ? "ss-spark-live" : ""}><Spark size={16} color="var(--spark)" /></span>
             </button>
+            {state === "ai" && <span className="ss-ai-badge" aria-hidden="true" />}
           </div>
 
           <div className="island dock ss-dock" role="toolbar" aria-label="Toolbar">
@@ -182,83 +166,24 @@ export default function ComponentsStatus() {
           </div>
         </div>
         <p className="ss-hero-cap">
-          The canvas never moves and no banner pushes your work down. The word is a quiet button:
-          a click opens Diagnostics › Sync. The AI shows as a face with the spark while it edits.
+          Five states, and the canvas never moves. The dot, a word, a spark — and only when something
+          is actually wrong, one sentence. No banner pushes your work down.
         </p>
 
         {/* ── Vocabulary ─────────────────────────────────────────────────── */}
-        <h2 data-no>The six words<span className="h2-aside">what each looks like and what it means</span></h2>
+        <h2 data-no>The signals<span className="h2-aside">what each looks like, where it sits, what hover adds</span></h2>
         <div className="ss-sigs">
-          {STATES.map((s) => (
-            <div className="ss-sig" key={s.id}>
-              <div className="ss-sig-demo">
-                <span className="ss-sig-pill">
-                  <Word s={s} bare />
-                  {s.action && s.id !== "access" ? <span className="ss-act">{s.action}</span> : null}
-                </span>
-              </div>
-              <strong>{s.word}</strong>
+          {SIGNALS.map((s) => (
+            <div className="ss-sig" key={s.key}>
+              <div className="ss-sig-demo">{s.demo}</div>
+              <strong>{s.name}</strong>
               <span>{s.means}</span>
               <dl>
-                <div><dt>Colour</dt><dd>{s.tone === "warn" ? "--status-warn-text" : s.tone === "error" ? "--status-error-text" : s.tone === "access" ? "--fg-1, medium" : "--fg-2"}</dd></div>
+                <div><dt>Lives</dt><dd>{s.lives}</dd></div>
                 <div><dt>Hover</dt><dd>{s.hover}</dd></div>
               </dl>
             </div>
           ))}
-        </div>
-
-        {/* ── Dot + word ─────────────────────────────────────────────────── */}
-        <h2 data-no>A dot and a word<span className="h2-aside">app · Diagnostics rows, import sheets, the design system panel</span></h2>
-        <div className="ss-row3">
-          <div className="island island--pad ss-swlist">
-            {SW.map((w) => (
-              <div className="ss-swrow" key={w.tone}>
-                <span className={`ss-sw ss-sw--${w.tone}`}><i aria-hidden="true" />{w.word}</span>
-                <span className="ss-swnote">{w.where}</span>
-              </div>
-            ))}
-          </div>
-          <p className="ss-note">
-            A 7 px dot and a word in the smallest size. The word always carries the meaning; the
-            dot only repeats it in colour, so nothing depends on colour alone. A plain value, such
-            as a version number, has no dot.
-          </p>
-        </div>
-
-        {/* ── Chips ──────────────────────────────────────────────────────── */}
-        <h2 data-no>Chips<span className="h2-aside">app · 22 px, a label that is not pressed</span></h2>
-        <div className="ss-row3">
-          <div className="island island--pad ss-chips">
-            <span className="chip">Draft</span>
-            <span className="chip chip--accent">Pricing · Pro card</span>
-            <span className="chip chip--spark"><Spark size={10} color="currentColor" />Made by AI</span>
-          </div>
-          <p className="ss-note">
-            Plain on the control fill; the accent tint marks what you selected for the AI; the spark
-            tint marks what the AI made. Medium weight, small corners, no border.
-          </p>
-        </div>
-
-        {/* ── Progress ───────────────────────────────────────────────────── */}
-        <h2 data-no>Progress<span className="h2-aside">app · a 6 px bar, and a ring on the Exports icon</span></h2>
-        <div className="ss-row3">
-          <div className="island island--pad ss-prog">
-            <div className="ss-prog-row">
-              <span>Sending 12 of 40 canvases</span>
-              <span className="ss-bar" role="progressbar" aria-valuemin={0} aria-valuemax={40} aria-valuenow={12} aria-label="Sending canvases"><i /></span>
-            </div>
-            <div className="ss-prog-row ss-prog-row--ring">
-              <span>Exporting Pricing.pdf</span>
-              <span className="icon-btn ss-ringbtn" role="img" aria-label="Exports, 60 percent">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 10V2.75M5.25 5.25L8 2.5l2.75 2.75M3 10.5v1.75A1.25 1.25 0 0 0 4.25 13.5h7.5A1.25 1.25 0 0 0 13 12.25V10.5" /></svg>
-                <svg className="ss-ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" /><circle cx="18" cy="18" r="15" className="ss-ring-v" strokeDasharray="56.5 100" /></svg>
-              </span>
-            </div>
-          </div>
-          <p className="ss-note">
-            The bar is for work with a known end, in a sheet. The ring wraps the Exports icon in
-            the Share cluster while an export runs, so you can keep working and still see it move.
-          </p>
         </div>
 
         {/* ── Shown vs operated ──────────────────────────────────────────── */}
@@ -267,10 +192,9 @@ export default function ComponentsStatus() {
           <figure className="ss-case">
             <div className="stage ss-mini">
               <div className="ss-mini-board" />
-              <div className="island ss-mini-pill"><PillMark size={20} /><span>Studio site</span></div>
-              <div className="island ss-mini-word"><Word s={STATES[0]} /></div>
+              <div className="island ss-mini-pill"><PillMark size={20} /><span>Studio site</span><span className="ss-dot ss-dot--ok" aria-hidden="true" /><span className="ss-vh">, synced</span></div>
             </div>
-            <figcaption><strong className="ss-ok">Right</strong> One word next to the faces. A click opens the detail. The canvas keeps the whole window.</figcaption>
+            <figcaption><strong className="ss-ok">Right</strong> One dot on the pill. Hover tells you who it's synced with. The canvas keeps the whole window.</figcaption>
           </figure>
           <figure className="ss-case">
             <div className="stage ss-mini">
@@ -294,21 +218,21 @@ export default function ComponentsStatus() {
         <div className="ss-ladder">
           <div className="ss-rung">
             <span className="ss-rung-n">1</span>
-            <div className="ss-rung-demo"><span className="ss-sig-pill"><Word s={STATES[0]} bare /></span></div>
+            <div className="ss-rung-demo"><span className="ss-sig-pill"><PillMark size={18} />Studio site<span className="ss-dot ss-dot--off" aria-hidden="true" /><span className="ss-vh">, offline</span></span></div>
             <strong>Shown</strong>
-            <span>A quiet word in the third text colour. You notice it if you look. Saved, Syncing…, Local project.</span>
+            <span>A dot or a word. You notice it if you look. Offline, saving, synced.</span>
           </div>
           <div className="ss-rung">
             <span className="ss-rung-n">2</span>
-            <div className="ss-rung-demo"><span className="ss-sig-pill"><Word s={STATES[2]} bare /></span></div>
+            <div className="ss-rung-demo"><span className="ss-sig-sentence"><span className="ss-dot ss-dot--warn" aria-hidden="true" />Connection lost. Trying again…</span></div>
             <strong>Said</strong>
-            <span>The word takes the warn colour and says where your work is. Still nothing to press.</span>
+            <span>One sentence when it lasts more than a few seconds. Still nothing to press.</span>
           </div>
           <div className="ss-rung">
             <span className="ss-rung-n">3</span>
-            <div className="ss-rung-demo"><span className="ss-sig-pill"><Word s={STATES[4]} bare /><span className="ss-act">Compare</span></span></div>
+            <div className="ss-rung-demo"><span className="ss-sig-ask"><b>Your copy and Tereza's both changed.</b><span className="btn btn--sm btn--primary">Compare</span></span></div>
             <strong>Asked</strong>
-            <span>Only when the choice is yours to make: the error colour and one text button, Retry or Compare.</span>
+            <span>Only when the choice is yours to make. One question, one button.</span>
           </div>
         </div>
 
@@ -320,7 +244,7 @@ export default function ComponentsStatus() {
             role="img"
             aria-label="The one menu open on the project pill, with its Diagnostics submenu: Sync, Up to date; Server, Running; AI setup, Ready; Logs; Reload canvas; Check AI setup again; Advanced."
           >
-            <div className="island ss-diag-pill"><PillMark size={22} /><span>Studio site</span><span className="ss-caret">⌄</span></div>
+            <div className="island ss-diag-pill"><PillMark size={22} /><span>Studio site</span><span className="ss-dot ss-dot--ok" /><span className="ss-caret">⌄</span></div>
             <div className="ss-menus">
               <div className="ss-menu">
                 {TOP.map((t, i) => {
@@ -343,7 +267,7 @@ export default function ComponentsStatus() {
                   ) : (
                     <div className="row-item" key={i}>
                       {d.label}
-                      {d.word ? <span className="ss-menu-k ss-sw ss-sw--ok"><i aria-hidden="true" />{d.word}</span> : null}
+                      {d.word ? <span className="ss-menu-k ss-menu-word"><span className="ss-dot ss-dot--ok" />{d.word}</span> : null}
                       {d.keys ? <span className="ss-menu-k">{d.keys}</span> : null}
                     </div>
                   ),
@@ -360,7 +284,7 @@ export default function ComponentsStatus() {
       </main>
       <footer className="specimen-ft">
         <span>maude-v2 · status</span>
-        <span>A word, a dot and a word, a chip, a bar</span>
+        <span>Shown, then said, then asked</span>
       </footer>
     </>
   );

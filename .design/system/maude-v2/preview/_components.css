@@ -4,8 +4,8 @@
  * Pulled in by _layout.css, so every specimen (and every canvas that imports
  * _layout.css) gets these classes. Specimens keep only demo-specific CSS inline.
  *
- * Material rule: chrome = .island (solid --bg-1, no blur, soft concentric radius,
- * 0.5px inner edge — the app's floating-panels.css rule). Controls inside an island are one radius step smaller
+ * Material rule: chrome = .island (frosted, ~88% opaque, soft concentric radius,
+ * 0.5px inner edge). Controls inside an island are one radius step smaller
  * (island 14 › control 10 › chip 6) so corners nest.
  *
  * Colour rule: --accent = action/selection/focus · --spark = AI only ·
@@ -14,7 +14,9 @@
 
 /* ─── Island — the floating-chrome material ──────────────────────────────── */
 .island {
-  background: var(--bg-1); /* solid in the app: no backdrop-filter on any panel */
+  background: var(--island-bg);
+  backdrop-filter: blur(var(--island-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--island-blur)) saturate(1.4);
   border-radius: var(--radius-lg);
   box-shadow: var(--island-shadow), inset 0 0 0 0.5px var(--island-edge);
   color: var(--fg-0);
@@ -61,8 +63,7 @@
 .btn:hover { background: var(--bg-4); }
 .btn:active { transform: scale(0.97); }
 .btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.btn[disabled], .btn[aria-disabled="true"] { background: var(--bg-3); color: var(--fg-3); cursor: not-allowed; transform: none; }
-.btn svg { flex: none; }
+.btn[disabled] { color: var(--fg-3); cursor: not-allowed; transform: none; }
 
 .btn--primary { background: var(--accent); color: var(--accent-fg); }
 .btn--primary:hover { background: var(--accent-hover); }
@@ -77,15 +78,8 @@
    Vermilion fills stay for AI presence (cursor, working tag) — never a button you are asked to press. */
 .btn--spark svg path, .ask .send svg path { fill: currentColor; }
 
-/* Destructive: the same quiet shape, the words in the error colour. Never a red fill. */
-.btn--danger { background: var(--bg-3); color: var(--status-error-text); }
-.btn--danger:hover { background: color-mix(in oklab, var(--status-error) 14%, var(--bg-3)); }
-.btn--ghost[disabled] { background: transparent; }
-
 .btn--lg { height: 40px; padding: 0 var(--space-4); font-size: var(--type-base); border-radius: var(--radius-lg); }
 .btn--sm { height: 26px; padding: 0 var(--space-2); font-size: var(--type-xs); border-radius: var(--radius-sm); }
-/* A .btn that holds only a glyph — 28 px square (a sheet's Close). */
-.btn--icon { width: 28px; height: 28px; padding: 0; }
 
 /* Square icon button — the unit of every island and the dock. */
 .icon-btn {
@@ -104,10 +98,7 @@
 .icon-btn:hover { background: var(--bg-3); }
 .icon-btn[aria-pressed="true"] { background: var(--accent-muted); color: var(--accent-text); }  /* the active tool is muted — Share stays the one solid azure */
 .icon-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.icon-btn:disabled { color: var(--fg-3); cursor: default; background: transparent; }
 .icon-btn svg { width: 16px; height: 16px; display: block; }
-/* The 28 px row / header variant (row actions, panel headers). */
-.icon-btn.k-icon-sm { width: 28px; height: 28px; color: var(--fg-1); }
 .dock .icon-btn { width: 40px; height: 40px; border-radius: calc(var(--radius-xl) - var(--space-2)); }
 .dock .icon-btn svg { width: 18px; height: 18px; }
 
@@ -126,13 +117,6 @@
   transition: box-shadow var(--dur-flip) var(--ease-out), background var(--dur-flip) var(--ease-out);
 }
 .input { height: 32px; }
-/* Every native select in the app: 28 px, 8 px side padding, room for the 12 px chevron on the right. */
-.select {
-  min-height: 28px; padding: 0 calc(var(--space-2) + 12px + var(--space-1)) 0 var(--space-2);
-  text-overflow: ellipsis; cursor: pointer;
-}
-.select:hover { background: var(--bg-4); }
-.select:disabled { color: var(--fg-3); cursor: default; background: var(--bg-3); }
 .textarea { min-height: 72px; resize: vertical; line-height: var(--lh-sm); }
 .input::placeholder, .textarea::placeholder { color: var(--fg-2); }
 .input:focus, .select:focus, .textarea:focus {
@@ -167,14 +151,11 @@
 /* ─── Segmented control + switch ─────────────────────────────────────────── */
 .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--bg-3); }
 .seg button {
-  appearance: none; display: inline-flex; align-items: center; border: 0; background: transparent; font: inherit; font-size: var(--type-xs);
-  color: var(--fg-1); padding: var(--space-1) var(--space-3); border-radius: calc(var(--radius-md) - 2px); white-space: nowrap; cursor: pointer;
+  appearance: none; border: 0; background: transparent; font: inherit; font-size: var(--type-sm);
+  color: var(--fg-1); padding: var(--space-1) var(--space-3); border-radius: calc(var(--radius-md) - 2px); cursor: pointer;
   transition: background var(--dur-flip) var(--ease-out), color var(--dur-flip) var(--ease-out);
 }
-.seg button:hover { color: var(--fg-0); }
-.seg button:is([aria-pressed="true"], [aria-checked="true"]) { background: var(--bg-2); color: var(--fg-0); box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--accent); }
-.seg button:disabled { color: var(--fg-3); cursor: default; }
-.switch:disabled { cursor: default; opacity: 0.5; }
+.seg button[aria-pressed="true"] { background: var(--bg-2); color: var(--fg-0); box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--accent); }
 
 .switch {
   appearance: none; position: relative; width: 34px; height: 20px; border-radius: var(--radius-pill);
@@ -194,13 +175,10 @@
   height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-sm);
   font-size: var(--type-xs); font-weight: var(--w-medium); color: var(--fg-1); background: var(--bg-3);
 }
-.chip { border: 0; font-family: inherit; white-space: nowrap; }
-button.chip { cursor: pointer; }
-button.chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .chip--accent { color: var(--accent-text); background: var(--accent-muted); }
 .chip--spark { color: var(--spark-text); background: var(--spark-muted); }
 .kbd {
-  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; line-height: 1;
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 var(--space-1);
   border-radius: var(--radius-xs); font-size: var(--type-xs); font-family: var(--font-body);
   color: var(--fg-1); background: var(--bg-2); box-shadow: inset 0 -1px 0 var(--border-default), inset 0 0 0 0.5px var(--border-default);
 }
@@ -209,11 +187,10 @@ button.chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset
 .row-item {
   display: flex; align-items: center; gap: var(--space-2);
   padding: var(--space-1) var(--space-2); min-height: 30px;
-  border-radius: var(--radius-sm); font-size: var(--type-sm); color: var(--fg-1);
+  border-radius: var(--radius-sm); font-size: var(--type-sm); color: var(--fg-0);
 }
-/* As the app's .cv-row (canvas list): fg-1 words, a --bg-2 hover, the current row on --accent-muted in fg-0 semibold. */
-.row-item:hover { background: var(--bg-2); }
-.row-item[aria-current="true"] { background: var(--accent-muted); color: var(--fg-0); font-weight: var(--w-semibold); }
+.row-item:hover { background: var(--bg-3); }
+.row-item[aria-current="true"] { background: var(--accent-muted); font-weight: var(--w-semibold); }
 .row-item .thumb { width: 22px; height: 16px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 0.5px var(--border-default); flex: none; }
 
 /* ─── Canvas objects — colour lives here ─────────────────────────────────── */
@@ -294,33 +271,31 @@ button.chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset
   transition: transform var(--dur-flip) var(--ease-out);
 }
 
-/* Callout ← the app's .sh-callout (v2/shell/callouts.css): the floating plate, icon disc first */
+/* Callout ← components-callout.css .co */
 :where(.ds) .callout {
-  display: flex; align-items: center; gap: var(--space-3);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--bg-2);
-  box-shadow: var(--shadow-lg), inset 0 0 0 0.5px var(--x-island-edge);
-  font-size: var(--type-sm); line-height: var(--lh-sm); color: var(--fg-0);
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--type-sm); line-height: var(--lh-sm); color: var(--fg-1);
 }
 
-/* Dialog ← the app's kit dialog .gi-dialog (v2/ai/chat.css); the specimen stage places it */
+/* Dialog ← components-dialogs.css .dg-sheet (its absolute placement belongs to the specimen stage) */
 :where(.ds) .dialog {
-  display: flex; flex-direction: column; gap: var(--space-3);
-  padding: var(--space-5);
+  display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-4);
   background: var(--bg-2);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg), inset 0 0 0 0.5px var(--x-island-edge);
   color: var(--fg-0);
 }
 
-/* Tooltip ← the app's dark tip .sh-tip (v2/shell/share-cluster.css) */
+/* Tooltip ← components-tooltips.css .tt-tip */
 :where(.ds) .tooltip {
   position: relative;
   display: inline-flex; align-items: center; gap: var(--space-1);
   width: max-content; padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
-  background: var(--fg-0); color: var(--bg-2);
+  background: var(--fg-0); color: var(--bg-1);
   font-size: var(--type-xs); font-weight: var(--weight-medium); line-height: var(--lh-xs);
   box-shadow: var(--shadow-md);
 }

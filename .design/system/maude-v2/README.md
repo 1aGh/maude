@@ -37,10 +37,7 @@ like FigJam only where play belongs: on the canvas and in the AI's moments.
 3. **Motion — gentle, with a drop of spring.** Panels collapse and open on
    `--dur-panel` + `--ease-out`. Feedback starts within one frame; chrome motion finishes within 280 ms (`--dur-route`), most of it far sooner. `--ease-spring` /
    `--dur-spring` are reserved for playful moments only (AI finished, a new sticky
-   lands). Reduced motion collapses every duration to 1 ms. The full spec — chrome
-   motion, the illustration build, GSAP, sound and haptics, each with its status — is
-   [`MOTION.md`](MOTION.md). Illustrations are hand-drawn scenes from `preview/_pencil`
-   (specimen `preview/illustration`), built in stages, with one accent per scene.
+   lands). Reduced motion collapses every duration to 1 ms.
 
 ## Contract
 

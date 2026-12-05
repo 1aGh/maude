@@ -1,81 +1,65 @@
 /**
  * SPECIMEN — components-shortcuts-overlay · maude-v2
  *
- * DEMONSTRATES: the "?" sheet as shipped — `.so-overlay.so-overlay--v2` on `.sh-scrim`: up to
- *   880 wide, --bg-1, 1 px --border-default, --radius-lg, --shadow-lg, 24 px padding · header:
- *   the title (display, --type-lg), the "Find a shortcut" field (--bg-2, --radius-md, max 280)
- *   and a 24 px × · groups flow down three columns, each under a --type-xs semibold heading
- *   with a hairline · rows `.so-pair`: label --type-sm --fg-1, key caps at the right, one cap
- *   per chord, "or" between two ways · the Advanced fold (keys for Advanced panels, the tool
- *   keys in each mode, keys that moved) · a sticky footer: "close with esc" and the key count.
- * COMPOSITION: the live sheet over a slice of the app (type to filter, open Advanced, esc
- *   closes, ? opens) · the empty answer · the facts.
- * COPY VOICE: the app's group names and labels, from the action registry (actions/help.ts).
- * NOTES: the rows here are a part of each group; the app lists every bound action. In a
- *   browser a row shows its menu path in place of keys the browser keeps for itself.
+ * DEMONSTRATES: the ? sheet — every shortcut on one large, calm surface that opens over the
+ *   canvas: grouped by what you're doing (Tools · Edit · Tools · Preview · Canvas · Panels & AI ·
+ *   Search · Edit · File — the two tool groups are CONTRACT §2's two toolbars),
+ *   searchable as you type, with an Advanced switch for the shortcuts of panels kept under
+ *   Advanced (Inspector, Timeline…). Keys are CONTRACT §2 exactly, modifiers in macOS order
+ *   (⌥⇧⌘). A soft veil quiets the canvas behind; it never lets the work peek through.
+ *   Closing it (esc, ×, a click on the veil) returns focus to the "Show" button that brings
+ *   it back; opening it puts focus in its search field.
+ * COMPOSITION: hero = the live sheet over a slice of the app — search, flip Advanced, press
+ *   esc (or the close button) and it folds away with a one-line hint; press ? to bring it
+ *   back. Then an anchored reading guide, how the sheet reflows at three window widths, the
+ *   hand-off to ⌘K when a search finds no shortcut, and "keep or kill" label copy.
+ * COPY VOICE: short verbs that never repeat the key ("Sticky", not "Press N for sticky").
+ * NOTES: popover plane (--bg-2, --shadow-lg, island edge) at the sheet radius (--radius-xl).
+ *   Open/close animates transform + opacity on --dur-panel; reduced motion collapses it.
+ *   Advanced is a fold inside the sheet, not a second sheet.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./_layout.css";
 import "./components-shortcuts-overlay.css";
-import { SpecimenHeader } from "./_specimen-controls";
+import { Spark, SpecimenHeader } from "./_specimen-controls";
 
-type Row = { label: string; keys: string[]; alt?: string[] };
-type Group = { title: string; rows: Row[]; note?: string };
+type Row = { label: string; keys: string[]; hold?: boolean };
+type Group = { title: string; rows: Row[]; advanced?: boolean; note?: string };
 
-/** HELP_GROUPS order (actions/help.ts). */
 const GROUPS: Group[] = [
-  { title: "Edit tools", rows: [
+  { title: "Tools · Edit", rows: [
     { label: "Select", keys: ["V"] }, { label: "Hand", keys: ["H"] }, { label: "Frame", keys: ["F"] },
     { label: "Shape", keys: ["R"] }, { label: "Pen", keys: ["P"] }, { label: "Text", keys: ["T"] },
-    { label: "Image", keys: ["I"] }, { label: "Component", keys: ["⇧I"] },
+    { label: "Image", keys: ["I"] }, { label: "Component", keys: ["⇧", "I"] },
   ] },
-  { title: "Preview tools", note: "From Edit, the key switches to Preview", rows: [
+  { title: "Tools · Preview", note: "pressed in Edit, they switch to Preview", rows: [
     { label: "Sticky", keys: ["N"] }, { label: "Comment", keys: ["C"] }, { label: "Marker", keys: ["M"] },
     { label: "Arrow", keys: ["A"] }, { label: "Stickers", keys: ["E"] }, { label: "Section", keys: ["S"] },
   ] },
-  { title: "File", rows: [
-    { label: "New canvas", keys: ["⌘N"] }, { label: "New project…", keys: ["⇧⌘N"] },
-    { label: "Export…", keys: ["⇧⌘E"] }, { label: "Handoff to production", keys: ["⇧⌘H"] },
-  ] },
-  { title: "Tabs and windows", rows: [
-    { label: "Show Home", keys: ["⌘T"] }, { label: "Close tab", keys: ["⌘W"] },
-    { label: "Show all tabs", keys: ["⇧⌘\\"] }, { label: "Pick a tab", keys: ["⌘1"], alt: ["⌘9"] },
-  ] },
-  { title: "Finding a canvas", rows: [
-    { label: "Search", keys: ["⌘K"] }, { label: "Search canvases", keys: ["/"] },
-    { label: "Open project…", keys: ["⌘O"] }, { label: "Version history", keys: ["⌥⌘H"] },
-  ] },
   { title: "Canvas", rows: [
-    { label: "Zoom in", keys: ["⌘+"] }, { label: "Zoom out", keys: ["⌘−"] },
-    { label: "Zoom to fit", keys: ["⌘0"] }, { label: "Actual size", keys: ["⇧0"] },
+    { label: "Pan", keys: ["Space"], hold: true }, { label: "Zoom in", keys: ["⌘", "+"] }, { label: "Zoom out", keys: ["⌘", "−"] },
+    { label: "Zoom to fit", keys: ["⌘", "0"] }, { label: "Actual size", keys: ["⌘", "1"] },
   ] },
-  { title: "Panels and AI", rows: [
-    { label: "Hide panels", keys: ["⌘\\"] }, { label: "Ask AI", keys: ["⌘/"] },
-    { label: "Comments", keys: ["⇧⌘M"] }, { label: "Settings…", keys: ["⌘,"] },
+  { title: "Panels & AI", rows: [
+    { label: "Hide / show panels", keys: ["⌘", "\\"] }, { label: "Ask AI", keys: ["⌘", "/"] }, { label: "Comments", keys: ["⇧", "⌘", "M"] },
   ] },
-  { title: "Objects", rows: [
-    { label: "Undo", keys: ["⌘Z"] }, { label: "Redo", keys: ["⇧⌘Z"] }, { label: "Copy", keys: ["⌘C"] },
-    { label: "Duplicate", keys: ["⌘D"] }, { label: "Lock", keys: ["⇧⌘L"] }, { label: "Rename", keys: ["↵"] },
+  { title: "Search", rows: [
+    { label: "Search", keys: ["⌘", "K"] }, { label: "All shortcuts", keys: ["?"] }, { label: "Step back", keys: ["esc"] },
   ] },
-  { title: "Timeline", rows: [{ label: "Play or pause", keys: ["space"] }] },
-  { title: "Present", rows: [{ label: "Next artboard", keys: ["→"], alt: ["space"] }, { label: "Leave Present", keys: ["esc"] }] },
-];
-
-/** The Advanced fold: keys of panels kept under Advanced, with the menu path each has. */
-const ADVANCED: { label: string; path: string; keys: string }[] = [
-  { label: "Inspector", path: "View › Inspector", keys: "⇧⌘I" },
-  { label: "Annotations", path: "View › Annotations", keys: "⇧P" },
-  { label: "Reload canvas", path: "Diagnostics › Reload canvas", keys: "⌘R" },
-];
-const MODES = [
-  { key: "V", edit: "Select", preview: "Select" },
-  { key: "R", edit: "Shape, a design one", preview: "Shape, an annotation" },
-  { key: "N", edit: "Sticky, in Preview", preview: "Sticky" },
-];
-const MOVED = [
-  { was: "Actual size ⌘1", now: "⇧0", note: "⌘1–9 pick a tab" },
-  { was: "Search canvases ⌘/", now: "/", note: "⌘/ asks AI" },
-  { was: "N new board", now: "⌘N", note: "N is Sticky" },
+  { title: "Edit", rows: [
+    { label: "Undo", keys: ["⌘", "Z"] }, { label: "Redo", keys: ["⇧", "⌘", "Z"] }, { label: "Duplicate", keys: ["⌘", "D"] },
+    { label: "Delete", keys: ["⌫"] }, { label: "Select all", keys: ["⌘", "A"] },
+  ] },
+  { title: "File", rows: [
+    { label: "New canvas", keys: ["⌘", "N"] }, { label: "New project…", keys: ["⇧", "⌘", "N"] }, { label: "Open project…", keys: ["⌘", "O"] },
+    { label: "Version history", keys: ["⌥", "⌘", "H"] }, { label: "Export…", keys: ["⇧", "⌘", "E"] },
+  ] },
+  { title: "Advanced", advanced: true, rows: [
+    { label: "Inspector", keys: ["⇧", "⌘", "I"] }, { label: "Timeline", keys: ["⇧", "⌘", "T"] },
+    { label: "Annotations", keys: ["⇧", "P"] }, { label: "Select all annotations", keys: ["⇧", "⌘", "A"] },
+    { label: "Handoff to production", keys: ["⇧", "⌘", "H"] }, { label: "Reload canvas", keys: ["⌘", "R"] },
+    { label: "Settings…", keys: ["⌘", ","] },
+  ] },
 ];
 
 /** Edit toolbar glyphs, left → right (CONTRACT §2) — copied verbatim from iconography.tsx GLYPHS. */
@@ -91,11 +75,11 @@ const TOOLBAR = [
   <g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.1" /><circle cx="8" cy="8" r="1.1" /><circle cx="12.5" cy="8" r="1.1" /></g>,
 ];
 
-function Keys({ keys, alt = [] }: { keys: string[]; alt?: string[] }) {
+function Keys({ keys, hold }: { keys: string[]; hold?: boolean }) {
   return (
-    <span className="so-combos">
-      {keys.map((k) => <span className="kbd" key={k}>{k}</span>)}
-      {alt.map((a) => <span className="so-alt" key={a}><span className="so-or">or</span><span className="kbd">{a}</span></span>)}
+    <span className="so-keys">
+      {hold ? <span className="so-hold">hold</span> : null}
+      {keys.map((k, i) => <span className="kbd" key={i}>{k}</span>)}
     </span>
   );
 }
@@ -143,8 +127,9 @@ function Sheet() {
 
   const needle = q.trim().toLowerCase();
   const visible = useMemo(() => GROUPS
+    .filter((g) => !g.advanced || adv || needle)
     .map((g) => ({ ...g, rows: g.rows.filter((r) => !needle || r.label.toLowerCase().includes(needle) || g.title.toLowerCase().includes(needle)) }))
-    .filter((g) => g.rows.length), [needle]);
+    .filter((g) => g.rows.length), [adv, needle]);
   const count = visible.reduce((n, g) => n + g.rows.length, 0);
 
   return (
@@ -162,86 +147,72 @@ function Sheet() {
         </div>
       </div>
 
-      {open ? <div className="sh-scrim" aria-hidden="true" onClick={close} /> : null}
+      <div className={`so-veil${open ? " is-open" : ""}`} aria-hidden="true" onClick={close} />
 
-      {open ? (
-        <section ref={sheetRef} className="so-overlay so-overlay--v2" role="dialog" aria-modal="false" aria-label="Keyboard shortcuts">
-          <div className="so-overlay-hd">
-            <h3 className="so-title">Keyboard shortcuts</h3>
-            <label className="so-find">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25" /><path d="M10.25 10.25l3.25 3.25" /></svg>
-              <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a shortcut" aria-label="Find a shortcut" />
-            </label>
-            <button type="button" className="so-close" aria-label="Close" onClick={close}>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
-            </button>
-          </div>
+      <section ref={sheetRef} className={`so-sheet${open ? " is-open" : ""}`} role="dialog" aria-modal="false" aria-label="Keyboard shortcuts" aria-hidden={!open}>
+        <header className="so-hd">
+          <h3 className="so-title">Keyboard shortcuts</h3>
+          <label className="so-search">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25" /><path d="M10.25 10.25l3.25 3.25" /></svg>
+            <input ref={searchRef} className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search shortcuts" aria-label="Search shortcuts" tabIndex={open ? 0 : -1} />
+          </label>
+          <label className="so-adv">
+            <span>Advanced</span>
+            <button type="button" className="switch" role="switch" aria-checked={adv} aria-label="Show Advanced shortcuts" onClick={() => setAdv((a) => !a)} tabIndex={open ? 0 : -1} />
+          </label>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={close} tabIndex={open ? 0 : -1}>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </header>
 
-          {count ? null : <p className="so-none">Nothing called “{q.trim()}”. Try another word.</p>}
-          <div className="so-columns so-columns--3">
+        {count ? (
+          <div className="so-cols">
             {visible.map((g) => (
-              <section className="so-section" key={g.title}>
-                <h4 className="so-section-hd">{g.title}</h4>
-                {g.note ? <p className="so-note">{g.note}</p> : null}
-                <dl className="so-list">
+              <div className={`so-group${g.advanced ? " is-adv" : ""}`} key={g.title}>
+                <p className="island-title so-gt">{g.title}{g.advanced ? <span className="so-gt-note">for panels under Advanced</span> : g.note ? <span className="so-gt-note">{g.note}</span> : null}</p>
+                <dl>
                   {g.rows.map((r) => (
-                    <div className="so-pair" key={r.label}>
+                    <div className="so-row" key={r.label}>
                       <dt><Hi text={r.label} q={q.trim()} /></dt>
-                      <dd><Keys keys={r.keys} alt={r.alt} /></dd>
+                      <dd><Keys keys={r.keys} hold={r.hold} /></dd>
                     </div>
                   ))}
                 </dl>
-              </section>
+              </div>
             ))}
           </div>
-
-          {needle ? null : (
-            <div className="so-adv" data-open={adv || undefined}>
-              <button type="button" className="so-adv-btn" aria-expanded={adv} onClick={() => setAdv((a) => !a)}>
-                <span className="so-adv-ch" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M6 4.5l3.5 3.5L6 11.5" /></svg></span>
-                Advanced
-                <span className="so-adv-count">{ADVANCED.length} keys · {MOVED.length} moved</span>
-              </button>
-              {adv ? (
-                <div className="so-adv-body">
-                  {ADVANCED.map((r) => (
-                    <div className="so-pair so-pair--adv" key={r.label}>
-                      <span className="so-adv-label">{r.label}</span>
-                      <span className="so-adv-path">{r.path}</span>
-                      <Keys keys={[r.keys]} />
-                    </div>
-                  ))}
-                  <h4 className="so-sub">Tool keys in each mode</h4>
-                  <table className="so-modes">
-                    <thead><tr><th scope="col">Key</th><th scope="col">In Edit</th><th scope="col">In Preview</th></tr></thead>
-                    <tbody>
-                      {MODES.map((m) => (
-                        <tr key={m.key}><th scope="row"><span className="kbd">{m.key}</span></th><td>{m.edit}</td><td>{m.preview}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <h4 className="so-sub">Keys and tools that moved</h4>
-                  <ul className="so-moved">
-                    {MOVED.map((m) => (
-                      <li className="so-mv" key={m.was}><span className="so-mv-was">{m.was}</span><span className="so-mv-now">{m.now}</span><span className="so-mv-note">{m.note}</span></li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-            </div>
-          )}
-
-          <div className="so-overlay-ft">
-            <span>close with <span className="kbd">esc</span></span>
-            <span className="so-count" role="status">{count} keys</span>
+        ) : (
+          <div className="so-empty">
+            <p><strong>No shortcut for “{q.trim()}”.</strong> It may still be one search away.</p>
+            <button type="button" className="btn" tabIndex={open ? 0 : -1}>Search for “{q.trim()}” with <span className="kbd">⌘</span><span className="kbd">K</span></button>
           </div>
-        </section>
-      ) : (
-        <button type="button" ref={showRef} className="btn so-show" onClick={show}>Show the sheet <span className="kbd">?</span></button>
-      )}
+        )}
+
+        <footer className="so-ft">
+          <span>Press <span className="kbd">?</span> anywhere to open this, <span className="kbd">esc</span> to close.</span>
+          <span className="so-count" role="status">{count} {count === 1 ? "shortcut" : "shortcuts"}{!adv && !needle ? " · more under Advanced" : ""}</span>
+        </footer>
+      </section>
+
+      <div className={`island so-hint${open ? "" : " is-shown"}`} role="status" aria-hidden={open}>
+        <span>Shortcuts hidden. Press <span className="kbd">?</span> to see them again.</span>
+        <button type="button" ref={showRef} className="btn btn--sm" onClick={show} tabIndex={open ? -1 : 0}>Show</button>
+      </div>
     </div>
   );
 }
+
+/* ─── Reading guide pins ─────────────────────────────────────────────────── */
+function Pin({ n }: { n: number }) {
+  return <span className="so-pin" aria-hidden="true">{n}</span>;
+}
+
+const KEEP_KILL = [
+  { keep: "Sticky", kill: "Create a new sticky note object (N)" },
+  { keep: "Pan", kill: "Hold the space bar to temporarily activate the Hand tool" },
+  { keep: "Hide / show panels", kill: "Toggle sidebar visibility state" },
+  { keep: "Version history", kill: "Open the Git changes panel" },
+];
 
 export default function ComponentsShortcutsOverlay() {
   return (
@@ -249,45 +220,100 @@ export default function ComponentsShortcutsOverlay() {
       <SpecimenHeader crumbs={["Components", "Shortcuts sheet"]} />
       <main className="specimen">
         <section className="specimen-title">
-          <h1>The shortcuts sheet</h1>
+          <h1>Press ? and every shortcut is there. Press it again, it's gone.</h1>
           <p className="lede">
-            Press ? and every key is on one sheet over the canvas, grouped by what you are doing.
-            Type to find one. Esc closes it.
+            No cheat sheet pinned to the side of your canvas. The sheet opens over your work when you ask,
+            sorted by what you're doing, and searchable as you type. The shortcuts for panels kept under
+            Advanced wait behind its switch.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Opens with</dt><dd>? · Help › Keyboard shortcuts</dd></div>
-          <div><dt>Sheet</dt><dd><span className="mono">.so-overlay--v2</span> · up to 880 wide</dd></div>
-          <div><dt>Surface</dt><dd>--bg-1 · --radius-lg · --shadow-lg</dd></div>
-          <div><dt>Columns</dt><dd>three, groups flow down</dd></div>
+          <div><dt>Opens with</dt><dd>? — anywhere but a text field</dd></div>
+          <div><dt>Closes with</dt><dd>esc, ?, or a click on the canvas</dd></div>
+          <div><dt>Groups</dt><dd>Tools · Edit · Tools · Preview · Canvas · Panels & AI · Search · Edit · File</dd></div>
+          <div><dt>Advanced</dt><dd>a switch inside the sheet</dd></div>
         </dl>
 
-        <h2 data-no>The sheet<span className="h2-aside">type to find a key, open Advanced, press esc</span></h2>
+        <h2 data-no>The sheet<span className="h2-aside">search it, flip Advanced, press esc — then ?</span></h2>
         <Sheet />
 
-        <h2 data-no>Nothing found</h2>
-        <div className="stage so-none-stage">
-          <div className="so-overlay so-overlay--v2 so-overlay--static">
-            <div className="so-overlay-hd">
-              <h3 className="so-title">Keyboard shortcuts</h3>
-              <span className="so-find"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25" /><path d="M10.25 10.25l3.25 3.25" /></svg><span className="so-find-v">crop</span></span>
-              <span className="so-close" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg></span>
-            </div>
-            <p className="so-none">Nothing called “crop”. Try another word.</p>
-            <div className="so-overlay-ft"><span>close with <span className="kbd">esc</span></span><span className="so-count">0 keys</span></div>
+        <h2 data-no>How it reads</h2>
+        <div className="so-guide">
+          <div className="so-guide-sheet">
+            <p className="island-title so-gt so-rel">Panels & AI<Pin n={1} /></p>
+            <dl>
+              <div className="so-row so-rel"><dt>Hide / show panels</dt><dd><Keys keys={["⌘", "\\"]} /></dd><Pin n={2} /></div>
+              <div className="so-row so-row--hover so-rel"><dt><span className="so-ai"><Spark size={10} color="var(--spark)" /></span>Ask AI</dt><dd><Keys keys={["⌘", "/"]} /></dd><Pin n={3} /></div>
+              <div className="so-row"><dt>Comments</dt><dd><Keys keys={["⇧", "⌘", "M"]} /></dd></div>
+            </dl>
+            <p className="island-title so-gt so-rel">Advanced<span className="so-gt-note">for panels under Advanced</span><Pin n={4} /></p>
+            <dl>
+              <div className="so-row"><dt>Inspector</dt><dd><Keys keys={["⇧", "⌘", "I"]} /></dd></div>
+              <div className="so-row"><dt>Timeline</dt><dd><Keys keys={["⇧", "⌘", "T"]} /></dd></div>
+            </dl>
           </div>
+          <ol className="so-legend">
+            <li><span className="so-pin">1</span><span><strong>Group title</strong> Named after what you're doing, not after a menu. Seven groups, always in the same order.</span></li>
+            <li><span className="so-pin">2</span><span><strong>Label, then keys</strong> A short verb on the left, caps on the right edge, so your eye runs down one column of keys.</span></li>
+            <li><span className="so-pin">3</span><span><strong>Hover</strong> The row lifts to <code>--bg-3</code>. The spark marks the one AI row, nothing else.</span></li>
+            <li><span className="so-pin">4</span><span><strong>Advanced</strong> Off by default; on when you switch it or when your search matches it.</span></li>
+          </ol>
         </div>
 
-        <div className="so-facts">
-          <div><strong>A row</strong>The label is --type-sm in --fg-1; the keys sit at the right edge. One cap holds a whole chord (⇧⌘E). Two ways to do it are joined by “or”. Hover is --bg-2.</div>
-          <div><strong>A group</strong>A --type-xs semibold heading in --fg-2 over a hairline. A note under it is --type-xs. Groups never break across columns.</div>
-          <div><strong>Advanced</strong>A fold at the end: keys of panels kept under Advanced with their menu path, the tool keys in each mode, and the keys that moved.</div>
+        <h2 data-no>Any window size<span className="h2-aside">the groups reflow; the order never changes</span></h2>
+        <div className="so-sizes">
+          {[
+            { name: "Wide", cols: 3, w: "so-sz-wide" },
+            { name: "Laptop", cols: 2, w: "so-sz-mid" },
+            { name: "Narrow", cols: 1, w: "so-sz-narrow" },
+          ].map((s) => (
+            <figure className="so-size" key={s.name}>
+              <div className={`stage so-sz ${s.w}`}>
+                <div className="so-sz-sheet" style={{ columns: s.cols }}>
+                  {["Tools · Edit", "Tools · Preview", "Canvas", "Panels & AI", "Search", "Edit", "File"].slice(0, s.cols === 1 ? 3 : 7).map((g, i) => (
+                    <div className="so-sz-g" key={g}>
+                      <span className="so-sz-t">{g}</span>
+                      {Array.from({ length: [5, 4, 3, 3, 3, 4, 4][i] }).map((_, j) => <span className="so-sz-r" key={j}><i /><b /></span>)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <figcaption><strong>{s.name}</strong> {s.cols} {s.cols === 1 ? "column" : "columns"}{s.cols === 1 ? " — the sheet scrolls, search stays on top" : ""}</figcaption>
+            </figure>
+          ))}
+        </div>
+
+        <h2 data-no>No shortcut? Hand it to Search, ⌘K</h2>
+        <div className="so-hand">
+          <div className="so-hand-sheet">
+            <div className="so-hand-field"><span>export layers</span></div>
+            <p className="so-hand-msg"><strong>No shortcut for “export layers”.</strong></p>
+            <span className="btn btn--sm">Search with <span className="kbd">⌘</span><span className="kbd">K</span></span>
+          </div>
+          <svg className="so-hand-arrow" width="64" height="24" viewBox="0 0 64 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12h52M48 5l8 7-8 7" /></svg>
+          <div className="so-hand-pal">
+            <div className="so-hand-field"><span>export layers</span></div>
+            <div className="so-hand-row" aria-current="true"><span className="so-hand-ic" />Export…<span className="so-hand-keys"><span className="kbd">⇧</span><span className="kbd">⌘</span><span className="kbd">E</span></span></div>
+            <div className="so-hand-row"><span className="so-hand-ai"><Spark size={10} color="var(--spark-fg)" /></span>Ask AI: “export layers”</div>
+          </div>
+          <p className="so-hand-note">The sheet only knows keys. Search knows everything — so the sheet never dead-ends.</p>
+        </div>
+
+        <h2 data-no>Keep or kill<span className="h2-aside">labels on the sheet</span></h2>
+        <div className="so-kk">
+          <div className="so-kk-hd"><span className="so-ok">Keep</span><span className="so-bad">Kill</span></div>
+          {KEEP_KILL.map((r) => (
+            <div className="so-kk-row" key={r.keep}>
+              <span className="so-kk-keep">{r.keep}</span>
+              <span className="so-kk-kill">{r.kill}</span>
+            </div>
+          ))}
         </div>
       </main>
       <footer className="specimen-ft">
         <span>maude-v2 · shortcuts sheet</span>
-        <span>From dialogs/shortcuts-overlay.jsx, search.css and actions/help.ts</span>
+        <span>Key caps: see Keyboard · searching beyond keys: see Command palette</span>
       </footer>
     </>
   );

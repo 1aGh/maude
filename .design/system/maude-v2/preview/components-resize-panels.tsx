@@ -5,16 +5,10 @@
  *   canvas that folds into its own icon (per panel, or all at once with ⌘\ — "Hide panels") and
  *   unfolds from the same spot — transform + opacity on --dur-panel · --ease-out. The ADVANCED
  *   option is DOCKED (Menu › View › Advanced › "Pin panels to the side", CONTRACT.md §1): flush side
- *   panels with drag handles.
- * AS SHIPPED: an island is SOLID — --bg-1, --radius-lg, --island-shadow and a 0.5px --island-edge,
- *   no blur and no see-through (app floating-panels.css). The resize handle (`.sh-grip`, dock.jsx
- *   PanelGrip) sits on the inner edge of FLOATING and docked panels alike: an 8 px hit area that
- *   draws nothing at rest; hover = a 2 px --accent line and three dots; held or focused = a 6 × 32
- *   --accent pill and the chip "Drag · double-click resets · ← → move 8". Arrow keys move 8
- *   (⇧ 24), Home / End jump to min / max, double-click resets, widths are remembered per Mac.
- *   Limits are the app's: Canvases 200 / 264 / 420, Inspector 248 / 264 / 480, Version history
- *   320 / 372 / 520, AI chat 296 / 356 / 576. The live floating hero below does not wire the
- *   handles; the docked stage does.
+ *   panels with drag handles (the reference template's split-pane resizer) — and that is the only
+ *   place resize handles exist. Handle = 1 px hairline in an 8 px hit area, --accent on
+ *   hover / drag / focus, min and max per panel, double-click resets, arrow keys move 8 (⇧ 32),
+ *   Home / End jump to min / max, widths remembered.
  * COMPOSITION: hero = a live floating stage — fold any island, ⌘\ folds all, a dashed ghost shows
  *   where a folded island will come back · four folded states side by side · the Advanced
  *   "Panel layout" setting driving a live docked layout with working handles · the handle up close
@@ -341,20 +335,8 @@ const STATES: { f: Folds; t: string; d: string }[] = [
 
 /* ─── 3 · docked (Advanced) ──────────────────────────────────────────────── */
 type Lim = { min: number; def: number; max: number };
-/* The app's own limits (use-shell-core.jsx `maude-sb-w`; panel-sizes.js PANEL_SIZES.inspector). */
-const LEFT: Lim = { min: 200, def: 264, max: 420 };
-const RIGHT: Lim = { min: 248, def: 264, max: 480 };
-/** The chip beside a handle while it is held or focused (app dock.jsx GRIP_TIP, verbatim). */
-const GRIP_TIP = "Drag · double-click resets · ← → move 8";
-function GripDots() {
-  return (
-    <svg className="rp-handle-dots" viewBox="0 0 6 18" aria-hidden="true">
-      <circle cx="3" cy="3" r="1.1" fill="currentColor" />
-      <circle cx="3" cy="9" r="1.1" fill="currentColor" />
-      <circle cx="3" cy="15" r="1.1" fill="currentColor" />
-    </svg>
-  );
-}
+const LEFT: Lim = { min: 200, def: 240, max: 340 };
+const RIGHT: Lim = { min: 240, def: 280, max: 380 };
 const KEY = "maude-v2:design:resize-panels";
 const clamp = (v: number, l: Lim) => Math.max(l.min, Math.min(l.max, Math.round(v)));
 
@@ -389,7 +371,7 @@ function Handle({ label, value, lim, dir, onChange }: { label: string; value: nu
     setDrag(false);
   }
   function key(e: ReactKeyboardEvent<HTMLDivElement>) {
-    const step = e.shiftKey ? 24 : 8;
+    const step = e.shiftKey ? 32 : 8;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       onChange(clamp(value - dir * step, lim));
@@ -402,6 +384,9 @@ function Handle({ label, value, lim, dir, onChange }: { label: string; value: nu
     } else if (e.key === "End") {
       e.preventDefault();
       onChange(lim.max);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      onChange(lim.def);
     }
   }
 
@@ -425,9 +410,12 @@ function Handle({ label, value, lim, dir, onChange }: { label: string; value: nu
       title="Drag to resize · double-click to reset"
     >
       <span className="rp-handle-line" />
-      <GripDots />
-      <span className="rp-handle-pill" aria-hidden="true" />
-      {drag ? <span className={`rp-handle-tip rp-handle-tip--${dir > 0 ? "l" : "r"}`}>{GRIP_TIP}</span> : null}
+      {drag ? (
+        <span className="rp-handle-tip">
+          {value}
+          {value === lim.min ? " · min" : value === lim.max ? " · max" : ""}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -561,7 +549,7 @@ function LayoutSetting() {
         </div>
         <p className="rp-setting-note">
           Some people want the room fixed — a layers tree that never moves, an inspector at a set width. That's an Advanced choice under Menu › View, remembered
-          per project. The handles are the same ones the floating panels have. Try the switch.
+          per project, and it's the only layout with resize handles. Try the switch.
         </p>
       </div>
       {docked ? (
@@ -580,8 +568,9 @@ function LayoutSetting() {
 const KEYS: [string, string][] = [
   ["Drag", "width follows the pointer, no easing"],
   ["Double-click", "back to the default width"],
-  ["← →", "8 at a time · with ⇧, 24"],
+  ["← →", "8 at a time · with ⇧, 32"],
   ["Home · End", "jump to the narrowest · widest"],
+  ["↵", "back to the default width"],
 ];
 
 export default function ComponentsResizePanels() {
@@ -592,8 +581,8 @@ export default function ComponentsResizePanels() {
         <section className="specimen-title">
           <h1>Panels float. Hide them, or dock them to the side if you want the room fixed.</h1>
           <p className="lede">
-            By default every panel floats over your canvas as a solid card. It folds into its icon and comes back from the same spot, and you can drag its
-            inner edge to make it wider or narrower. Docking panels to the side is an Advanced choice.
+            By default every panel floats over your canvas. You don't size it — it folds into its icon and comes back from the same spot. Docking panels to the
+            side is an Advanced choice, and only docked panels get a handle to drag.
           </p>
         </section>
 
@@ -612,7 +601,7 @@ export default function ComponentsResizePanels() {
           </div>
           <div>
             <dt>Resize handles</dt>
-            <dd>on every panel's inner edge · 8 px to grab</dd>
+            <dd>docked only</dd>
           </div>
         </dl>
 
@@ -641,19 +630,19 @@ export default function ComponentsResizePanels() {
         </div>
 
         <h2 data-no>
-          Docked panels<span className="h2-aside">an Advanced option, off by default</span>
+          Docked panels<span className="h2-aside">an Advanced option, off by default — the only place panels resize</span>
         </h2>
         <LayoutSetting />
 
         <h2 data-no>
-          The handle, up close<span className="h2-aside">app · floating and docked panels alike · 8 px you can grab</span>
+          The handle, up close<span className="h2-aside">1 px you see, 8 px you can grab</span>
         </h2>
         <div className="rp-anat">
           <div className="rp-anat-states">
             {[
-              { k: "Rest", s: "rest", d: "Nothing drawn. The panel's own edge is the seam." },
-              { k: "Hover", s: "hover", d: "A 2 px accent line and three dots; the pointer becomes ↔." },
-              { k: "Held or focused", s: "drag", d: "A 6 × 32 accent pill on the seam, and a chip that says what it does." },
+              { k: "Rest", s: "rest", d: "A hairline — the seam between panel and canvas." },
+              { k: "Hover", s: "hover", d: "Turns azure and 2 px; the pointer becomes ↔." },
+              { k: "Dragging", s: "drag", d: "Stays azure; a small tag shows the width and the limit." },
             ].map((x) => (
               <figure className="rp-anat-case" key={x.k}>
                 <div className="rp-anat-stage" aria-hidden="true">
@@ -661,9 +650,7 @@ export default function ComponentsResizePanels() {
                   <span className={`rp-handle rp-handle--demo rp-handle--${x.s}`}>
                     <span className="rp-handle-line" />
                     <span className="rp-hit" />
-                    <GripDots />
-                    <span className="rp-handle-pill" />
-                    {x.s === "drag" ? <span className="rp-handle-tip rp-handle-tip--l">{GRIP_TIP}</span> : null}
+                    {x.s === "drag" ? <span className="rp-handle-tip">340 · max</span> : null}
                   </span>
                   <span className="rp-anat-canvas" />
                 </div>
@@ -687,7 +674,7 @@ export default function ComponentsResizePanels() {
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Canvases · Layers</th>
+                  <th scope="row">Layers</th>
                   <td>{LEFT.min}</td>
                   <td>{LEFT.def}</td>
                   <td>{LEFT.max}</td>
@@ -699,20 +686,8 @@ export default function ComponentsResizePanels() {
                   <td>{RIGHT.max}</td>
                 </tr>
                 <tr>
-                  <th scope="row">Version history</th>
-                  <td>320</td>
-                  <td>372</td>
-                  <td>520</td>
-                </tr>
-                <tr>
-                  <th scope="row">AI chat</th>
-                  <td>296</td>
-                  <td>356</td>
-                  <td>576</td>
-                </tr>
-                <tr>
                   <th scope="row">Canvas</th>
-                  <td colSpan={3}>whatever is left</td>
+                  <td colSpan={3}>whatever is left — never under 320</td>
                 </tr>
               </tbody>
             </table>
@@ -736,7 +711,7 @@ export default function ComponentsResizePanels() {
               </div>
             </div>
             <figcaption>
-              <strong className="rp-ok">Right</strong> Floating panels. A panel that's in the way folds into its icon; its handle shows only when you point at the edge.
+              <strong className="rp-ok">Right</strong> Floating panels with no grips. A panel that's in the way folds into its icon.
             </figcaption>
           </figure>
           <figure className="rp-case">
@@ -768,7 +743,7 @@ export default function ComponentsResizePanels() {
       </main>
       <footer className="specimen-ft">
         <span>maude-v2 · panels — float, fold, dock</span>
-        <span>Solid panels · a handle on every inner edge · docking is Advanced</span>
+        <span>Resize handles exist only with Menu › View › Advanced › Pin panels to the side</span>
       </footer>
     </>
   );

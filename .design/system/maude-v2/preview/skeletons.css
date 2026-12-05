@@ -1,7 +1,8 @@
 /* skeletons — demonstration-specific styles (anatomy lives in _components.css). */
 
-/* As shipped (app floating-panels.css `.skel`): a block on --bg-3 that pulses on opacity, 0.45 → 0.95.
-   There is no sheen and nothing slides. */
+/* The sheen is a lighter surface sliding over the grey — a functional loading cue, not decoration. */
+:root { --sk-sheen: var(--bg-2); }
+.maude-v2[data-theme="dark"] { --sk-sheen: var(--border-strong); }
 
 .sk-sr {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
@@ -9,14 +10,22 @@
 }
 
 /* ─── The skeleton primitive ───────────────────────────────────────────── */
+/* overflow: hidden bounds the moving sheen to its own box (ANIMATION SAFETY). */
 .sk {
-  position: relative; display: block;
-  background: var(--bg-3); border-radius: var(--radius-xs);
-  animation: sk-pulse calc(var(--dur-route) * 3) var(--ease-in-out) infinite alternate;
+  position: relative; display: block; overflow: hidden;
+  background: var(--bg-4); border-radius: var(--radius-xs);
 }
-@keyframes sk-pulse {
-  from { opacity: 0.45; }
-  to   { opacity: 0.95; }
+.sk::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, var(--sk-sheen) 50%, transparent);
+  opacity: 0.85;
+  transform: translateX(-100%);
+  animation: sk-sheen calc(var(--dur-spring) * 4) var(--ease-in-out) infinite alternate;
+  animation-delay: calc(var(--i, 0) * var(--dur-flip));
+}
+@keyframes sk-sheen {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(100%); }
 }
 @keyframes sk-breathe {
   from { transform: scale(0.82); opacity: 0.55; }
@@ -220,19 +229,19 @@
 
 /* ─── Reduced motion: the shapes stay, the motion stops ────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  .sk { animation: none; opacity: 0.7; }
+  .sk::after { animation: none; opacity: 0; }
   .sk-ai-spark svg, .sk-ring svg { animation: none; }
   .sk-card-ghost, .sk-card-real { transition: none; }
 }
-:root[data-reduced-motion="true"] .sk,
-.sk-still .sk { animation: none; opacity: 0.7; }
+:root[data-reduced-motion="true"] .sk::after,
+.sk-still .sk::after { animation: none; opacity: 0; }
 :root[data-reduced-motion="true"] .sk-ai-spark svg,
 :root[data-reduced-motion="true"] .sk-ring svg,
 .sk-still .sk-ai-spark svg,
 .sk-still .sk-ring svg { animation: none; }
 
-/* The anatomy plate holds one frame of the pulse so it can be read. */
-.sk-rules .sk.sk-frozen { animation: none; opacity: 0.95; }
+/* The anatomy plate holds one frame of the sheen so it can be read. */
+.sk-rules .sk.sk-frozen::after { animation: none; opacity: 0.85; transform: translateX(-12%); }
 
 @media (max-width: 860px) {
   .sk-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }

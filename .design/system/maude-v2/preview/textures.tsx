@@ -2,32 +2,26 @@
  * SPECIMEN — textures · maude-v2
  *
  * The organic layer seeded by the draw engine from the maude-v2 palette: two
- * full-bleed backgrounds (with dark twins) and a pattern sheet (canvas dots, frost
- * grain, sticky confetti). Assets live in system/maude-v2/assets/organic/ and are
- * referenced by their real repo path (RELATIVE-URL SAFETY). Backgrounds swap with the theme.
- *
- * ILLUSTRATIONS moved to their own specimen (./illustration.tsx): the hand-drawn scenes of
- * ./_illo-scenes, drawn by ./_pencil. This page only points there and shows three of them.
- * They are built in the design system; the app still draws the older spots
- * (assets/organic/spot-*.svg — three of those files carry hard-coded colours and are no
- * longer shown here).
+ * full-bleed backgrounds (with dark twins), a pattern sheet (canvas dots, frost
+ * grain, sticky confetti) and three spot illustrations for empty states. Assets live
+ * in system/maude-v2/assets/organic/ and are referenced by their real repo path
+ * (RELATIVE-URL SAFETY). Backgrounds swap with the theme; spot art follows it when inlined.
  */
 import "./_layout.css";
-import "./illustration.css";
 import "./textures.css";
 import { SpecimenHeader } from "./_specimen-controls";
-import { Illo, PencilDefs } from "./_pencil";
-import { SCENES } from "./_illo-scenes";
 
 const A = "/.design/system/maude-v2/assets/organic";
 
-/** Three of the eight scenes — the full set is the illustration specimen. */
-const SHOWN = SCENES.filter((s) => s.name === "canvas" || s.name === "none" || s.name === "ai");
+const SPOTS = [
+  { file: "spot-empty-canvas.svg", title: "Empty canvas", line: "Your canvas is ready. Ask AI for a first draft, or start drawing." },
+  { file: "spot-no-results.svg", title: "No results", line: "Nothing called “pricng”. Try another word, or ask AI to find it." },
+  { file: "spot-ai-ready.svg", title: "AI is ready", line: "Describe it in a sentence. AI puts a first draft on the canvas." },
+];
 
 export default function Textures() {
   return (
     <>
-      <PencilDefs />
       <SpecimenHeader crumbs={["Brand", "Textures"]} />
       <main className="specimen">
         <section className="specimen-title">
@@ -79,16 +73,11 @@ export default function Textures() {
           behind a canvas you're working on.
         </p>
 
-        <h2 data-no>Illustrations<span className="h2-aside">see the Illustration specimen</span><span className="st st--built">Built in the design system</span></h2>
-        <p>
-          Drawings for empty states and for the site are no longer flat spot files. They are eight hand-drawn scenes,
-          built in stages, with one punchline each — documented in <code>preview/illustration</code>, and how they
-          build in <code>preview/motion</code>. Three of them:
-        </p>
-        <div className="ill-grid ill-grid--3">
-          {SHOWN.map((s) => (
-            <figure key={s.name} className="ill-fig">
-              <Illo parts={s.build()} title={s.title} width="100%" />
+        <h2 data-no>Spot art<span className="h2-aside">empty states · ~240 × 160</span></h2>
+        <div className="tx-spots">
+          {SPOTS.map((s) => (
+            <figure key={s.file} className="island tx-spot">
+              <img src={`${A}/${s.file}`} alt="" />
               <figcaption>
                 <strong>{s.title}</strong>
                 <span>{s.line}</span>
@@ -96,10 +85,6 @@ export default function Textures() {
             </figure>
           ))}
         </div>
-        <p>
-          The app still draws the older spots today (<code>assets/organic/spot-*.svg</code>); the scenes replace
-          them when the app adopts the pencil engine.
-        </p>
       </main>
       <footer className="specimen-ft">
         <span>maude-v2 · textures — seeded by the draw engine from the DS palette</span>
