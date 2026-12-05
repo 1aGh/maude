@@ -24,7 +24,9 @@ Locked direction: [`ui/v2/maude-v2-moodboard.tsx`](../../ui/v2/maude-v2-moodboar
    slash commands) is never in the default view — it lives in the icon menu ▸ Diagnostics, ⌘K or a
    panel's own Advanced section. Advanced is a layer inside a panel, not an app mode.
 5. **Motion:** gentle `--ease-out`, feedback starts at once and chrome motion ends within 280 ms; `--ease-spring`/`--dur-spring` only for
-   playful moments (AI done, sticky lands). Prefer canvas-lib `<MotionDemo role>` (DDR-049).
+   playful moments (AI done, sticky lands). Prefer canvas-lib `<MotionDemo role>` (DDR-049). Full spec: `MOTION.md`.
+   Illustrations are hand-drawn scenes from `preview/_pencil` (`<Illo parts={scene(name)} />`, `<PencilDefs />` once per page),
+   built in stages; one accent per scene, token colours only, the spark only where the AI acted.
 6. **Light is default**, dark is equal-status; every family token exists in both themes.
 7. **Menu, shortcuts, words, voice:** follow [`CONTRACT.md`](./CONTRACT.md) exactly — it wins over any specimen.
 8. **Voice:** quiet pro with a warm touch; everyday nouns (canvas, artboard, project tab, AI chat

@@ -1,70 +1,61 @@
 /**
  * SPECIMEN — components-callout · maude-v2
  *
- * DEMONSTRATES: four callout tones — quiet note (no fill, --fg-2 icon), heads-up (--bg-3 fill,
- *               --status-warn icon), error (--bg-3 fill, --status-error icon, ONE action) and the
- *               AI suggestion (--spark-muted fill, the spark) · colour on the icon, ink on the
- *               words · --radius-md inside islands · the Details disclosure that keeps raw text.
- * COMPOSITION:  hero = a slice of the app with three callouts living where they belong: an
- *               offline note at the foot of the Canvases island, an export error inside the
- *               Export popover, an AI suggestion in the AI chat panel pointing at the headline it
- *               means · the four tones as anatomy cards · "say it like a person": developer
- *               messages rewritten, the original kept under Details · callout vs toast vs dialog ·
- *               four rules.
- * COPY VOICE:   the first words are the takeaway ("You're offline.", "Couldn't export Pricing.");
- *               the rest says what's safe and what you can do. No codes, no exclamation marks.
+ * DEMONSTRATES: (1) THE CALLOUT as shipped — `.sh-callout` in the `.sh-callouts` stack, top
+ *               centre under the pill row, up to 560 wide: --bg-2, --radius-lg, --shadow-lg + the
+ *               0.5 px island edge, --type-sm · a 28 px round --bg-3 plate with the glyph in the
+ *               tone's text colour (a warn or error plate adds a 1 px ring) · title, then a --type-xs
+ *               --fg-2 detail · one small primary action · a × unless the action is "Got it" ·
+ *               the Advanced fold for the raw facts. (2) THE TOUR STEP `.mdcc-tour__card`.
+ *               (3) The inline notices: the banner `.v2ac-banner`, the chat mode notice
+ *               `.ai-modebar`, the hint line `.v2sh-hint`, the legacy `.callout`.
+ * COMPOSITION:  the stack over a slice of the app · the four tones · the fold open · the tour
+ *               step on its spot · the inline notices with where each is used.
+ * COPY VOICE:   the app's own sentences (callouts.jsx, collab-tour.js).
  * WHEN SCAFFOLDED: universal (default-on).
- * NOTES:        A callout is inline — it sits in the flow next to what it's about, and stays only
- *               while it's true. It is not a toast (comes and goes) and not a dialog (asks).
- *               No coloured side bars, no boxed hairlines: a soft fill and an icon do the work.
+ * NOTES:        A callout stays while it is true and at most three stack. There is no AI-tone
+ *               callout in the app; AI speaks in the chat panel.
  */
 import type { ReactNode } from "react";
 import "./_layout.css";
 import "./components-callout.css";
-import { Mark, Spark, SpecimenHeader } from "./_specimen-controls";
+import { Mark, SpecimenHeader } from "./_specimen-controls";
 
-type Tone = "quiet" | "heads" | "error" | "ai";
+type Tone = "ok" | "info" | "warn" | "error";
 
-function ToneIcon({ tone, size = 16 }: { tone: Tone; size?: number }) {
-  if (tone === "ai") return <span className="co-ico co-ico--ai"><Spark size={size - 2} color="var(--spark)" /></span>;
+const TONE_GLYPH: Record<Tone, ReactNode> = {
+  ok: <><circle cx="8" cy="8" r="5.75" /><path d="M5.5 8.25l1.75 1.75 3.25-3.75" /></>,
+  info: <><circle cx="8" cy="8" r="5.75" /><path d="M8 7.25v3.5M8 5.25h.01" /></>,
+  warn: <><path d="M8 2.75l5.75 10H2.25z" /><path d="M8 6.75v2.5M8 11h.01" /></>,
+  error: <><path d="M8 2.75l5.75 10H2.25z" /><path d="M8 6.75v2.5M8 11h.01" /></>,
+};
+
+function Callout({ tone, title, detail, action, close = true, children }: { tone: Tone; title: string; detail?: string; action?: string; close?: boolean; children?: ReactNode }) {
   return (
-    <svg className={`co-ico co-ico--${tone}`} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {tone === "quiet" && <><path d="M4.6 11.8h6.6a2.7 2.7 0 0 0 .4-5.4 3.6 3.6 0 0 0-6.9-.6A3 3 0 0 0 4.6 11.8z" /><path d="M2.5 2.5l11 11" /></>}
-      {tone === "heads" && <><path d="M8 2.4l6.1 10.6H1.9z" /><path d="M8 6.6v2.8" /><circle cx="8" cy="11.3" r="0.4" fill="currentColor" /></>}
-      {tone === "error" && <><circle cx="8" cy="8" r="6.2" /><path d="M6 6l4 4M10 6l-4 4" /></>}
-    </svg>
-  );
-}
-
-function Callout({ tone, title, children, action, details, className = "" }: { tone: Tone; title: string; children?: ReactNode; action?: ReactNode; details?: ReactNode; className?: string }) {
-  return (
-    <div className={`co co--${tone} ${className}`} role={tone === "error" ? "alert" : "note"}>
-      <ToneIcon tone={tone} />
-      <div className="co-body">
-        <p className="co-text"><strong>{title}</strong>{children ? <> {children}</> : null}</p>
-        {(action || details) && (
-          <div className="co-foot">
-            {action}
-            {details}
-          </div>
-        )}
-      </div>
+    <div className={`sh-callout sh-callout--${tone}${children ? " sh-callout--fold" : ""}`} role={tone === "error" ? "alert" : "status"}>
+      <span className="sh-callout-ic" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">{TONE_GLYPH[tone]}</svg>
+      </span>
+      <span className="sh-callout-t">{title}{detail ? <span>{detail}</span> : null}</span>
+      {action ? <button type="button" className="btn btn--sm btn--primary">{action}</button> : null}
+      {close ? <button type="button" className="sh-callout-x" aria-label="Dismiss" title="Dismiss">×</button> : null}
+      {children}
     </div>
   );
 }
 
-const TONES: { tone: Tone; name: string; use: string; title: string; body: string; action?: string }[] = [
-  { tone: "quiet", name: "Quiet note", use: "Something is true right now, and nothing needs doing.", title: "You're offline.", body: "Changes are kept on this Mac and sync when you're back." },
-  { tone: "heads", name: "Heads-up", use: "It'll work, but you might want to look first.", title: "Jonas is editing this artboard.", body: "Your changes will land after his." },
-  { tone: "error", name: "Error", use: "Something didn't happen. Say why, offer one way forward.", title: "Couldn't export Pricing.", body: "A font isn't on this Mac.", action: "Use a similar font" },
-  { tone: "ai", name: "AI suggestion", use: "AI noticed something and can fix it, if you want.", title: "The headline is hard to read on the photo.", body: "A slightly darker photo would fix it.", action: "Fix it" },
+const TONES: { tone: Tone; name: string; el: ReactNode }[] = [
+  { tone: "ok", name: "Good news · --status-success-text", el: <Callout tone="ok" title="Maude updated" detail="Restart to use the new version. Your work is saved." action="Restart now" /> },
+  { tone: "info", name: "For your information · --status-info", el: <Callout tone="info" title="You can look at this project, not change it." action="Got it" close={false} /> },
+  { tone: "warn", name: "Needs a look · --status-warn-text, with a ring", el: <Callout tone="warn" title="“Pricing” changed in two places" detail="Kept your newer version. The other one is saved in Version history." /> },
+  { tone: "error", name: "Did not happen · --status-error-text, with a ring", el: <Callout tone="error" title="2 canvases not syncing" detail="The cloud refused them. Your edits are kept on this Mac." /> },
 ];
 
-const REWRITES = [
-  { raw: "WebSocket closed (1006). Reconnecting in 4s…", human: "Connection lost. Trying again…", tone: "quiet" as Tone },
-  { raw: "SYNC_DIVERGED: local ahead by 3, remote ahead by 1", human: "Your copy and Tereza's both changed. Pick which to keep.", tone: "heads" as Tone },
-  { raw: "ENOENT: no such file .design/ui/pricing.tsx", human: "Pricing was moved or deleted in Finder. Find it to keep working.", tone: "error" as Tone },
-  { raw: "hub 401 Unauthorized (token expired)", human: "Your sign-in expired. Sign in again to keep syncing.", tone: "error" as Tone },
+const INLINE: { cls: string; where: string; el: ReactNode }[] = [
+  { cls: ".v2ac-banner", where: "Top centre of the canvas, when the canvas you are on was moved to the trash", el: <div className="island v2ac-banner"><span className="v2ac-banner-ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5" /></svg></span><span className="v2ac-banner-t">Tereza moved Onboarding to the trash<span>You can keep looking. Your unsent changes stay with it.</span></span><button type="button" className="btn btn--sm btn--primary">Restore</button></div> },
+  { cls: ".ai-modebar", where: "Above the thread in the AI chat panel, while AI may only suggest", el: <div className="ai-modebar"><span className="ai-modebar-t"><strong>AI is set to suggest only.</strong> The canvas won't change.</span><button type="button" className="btn btn--sm">Allow changes</button></div> },
+  { cls: ".v2sh-hint", where: "Under a field in the Share sheet", el: <p className="v2sh-hint">Invites send when this Mac is online.</p> },
+  { cls: ".callout", where: "The older bordered note, still used in Settings and Help", el: <div className="callout callout--warn"><strong>Sign in again.</strong> Your session ended, so sync is paused.</div> },
 ];
 
 export default function ComponentsCallout() {
@@ -73,158 +64,98 @@ export default function ComponentsCallout() {
       <SpecimenHeader crumbs={["Components", "Callouts"]} />
       <main className="specimen">
         <section className="specimen-title">
-          <h1>A quiet sentence in the flow, right next to what it's about.</h1>
+          <h1>Callouts</h1>
           <p className="lede">
-            Callouts tell you how your work is doing in plain words. When nothing needs doing they're
-            barely there. When something went wrong they say why and offer one way forward. When AI
-            has an idea, the spark says so.
+            A callout is one floating line at the top of the canvas that says how your work is doing.
+            It stays while it is true and offers one action at most.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Fill</dt><dd>none · --bg-3 · --spark-muted</dd></div>
-          <div><dt>Colour</dt><dd>on the icon, never the words</dd></div>
-          <div><dt>Actions</dt><dd>one at most</dd></div>
-          <div><dt>Raw text</dt><dd>kept under Details</dd></div>
+          <div><dt>Callout</dt><dd><span className="mono">.sh-callout</span> · up to 560 wide</dd></div>
+          <div><dt>Surface</dt><dd>--bg-2 · --radius-lg · --shadow-lg</dd></div>
+          <div><dt>Icon</dt><dd>28 px round, --bg-3</dd></div>
+          <div><dt>Action</dt><dd>one small primary button</dd></div>
         </dl>
 
-        {/* ── Hero ─────────────────────────────────────────────────────── */}
-        <h2 data-no>Where they live<span className="h2-aside">inside the island they're about, never floating on their own</span></h2>
+        <h2 data-no>In the app<span className="h2-aside">top centre, under the pill row</span></h2>
         <div className="stage co-hero">
-          <div className="co-board">
-            <div className="co-board-img"><span className="co-headline">Plans for every studio</span><span className="co-ai-mark" aria-hidden="true" /></div>
+          <div className="co-board" aria-hidden="true">
+            <div className="co-board-img" />
             <div className="co-board-body"><strong>Homepage</strong><span>Hero, pricing and footer.</span></div>
           </div>
-
-          <div className="sticky sticky--green co-st1">Use the new photo</div>
-          <div className="sticky sticky--lilac co-st2">Ask Tereza about the fonts</div>
-
-          <div className="island co-pill"><Mark size={22} /><span>Studio site</span><svg className="co-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg></div>
-
-          <div className="island island--pad co-list">
-            <p className="island-title">Canvases</p>
-            <div className="row-item" aria-current="true"><span className="thumb co-th-sky" aria-hidden="true" />Homepage</div>
-            <div className="row-item"><span className="thumb co-th-yellow" aria-hidden="true" />Onboarding</div>
-            <div className="row-item"><span className="thumb co-th-coral" aria-hidden="true" />Pricing</div>
-            <div className="row-item"><span className="thumb co-th-lilac" aria-hidden="true" />Mobile — detail</div>
-            <Callout tone="quiet" title="You're offline." className="co-in-list">Changes are kept on this Mac.</Callout>
-          </div>
-
-          <div className="island co-tr">
-            <button className="btn btn--ghost co-export-on" type="button" aria-expanded="true">Export</button>
-            <button className="btn btn--primary" type="button">Share</button>
-          </div>
-          <div className="co-pop" role="dialog" aria-label="Export Pricing">
-            <div className="co-pop-hd"><strong>Export “Pricing”</strong><span className="chip">PDF</span></div>
-            <Callout
-              tone="error"
-              title="Couldn't export Pricing."
-              action={<button className="btn btn--sm" type="button">Use a similar font</button>}
-              details={<details className="co-details"><summary>Details</summary><code>font "Söhne Buch" not found · pricing.pdf</code></details>}
-            >
-              The headline font isn't on this Mac.
-            </Callout>
-            <div className="co-pop-ft"><button className="btn btn--ghost btn--sm" type="button">Cancel</button><button className="btn btn--primary btn--sm" type="button" disabled>Export</button></div>
-          </div>
-
-          <div className="island island--pad co-ai" role="region" aria-label="AI chat panel">
-            <div className="co-ai-hd"><Spark size={14} color="var(--spark)" /> AI</div>
-            <p className="co-ai-msg">Done — the hero now uses the new photo.</p>
-            <Callout
-              tone="ai"
-              title="The headline is hard to read on the photo."
-              action={<button className="btn btn--spark btn--sm" type="button">Fix it</button>}
-            >
-              A slightly darker photo behind it would fix it.
-            </Callout>
-            <div className="ask">
-              <input aria-label="Ask AI" placeholder="Ask AI…" />
-              <span className="send" aria-hidden="true"><Spark size={12} color="var(--spark-fg)" /></span>
-            </div>
+          <div className="island co-pill" aria-hidden="true"><Mark size={22} title="" /><span>Studio site</span><span className="co-pill-sep">/</span><span className="co-pill-canvas">Homepage</span></div>
+          <div className="island co-tr" aria-hidden="true"><span className="btn btn--primary btn--sm">Share</span></div>
+          <div className="sh-callouts">
+            <Callout tone="warn" title="“Pricing” changed in two places" detail="Kept your newer version. The other one is saved in Version history." />
+            <Callout tone="ok" title="Repo state changed" detail="Reload to pick up the new files." action="Reload" />
           </div>
         </div>
-        <div className="co-hero-notes">
-          <p><strong>Offline</strong> is a fact, not a problem — a quiet line at the foot of the list, no colour, no button.</p>
-          <p><strong>The export error</strong> says why in words you'd use, offers the one fix, and keeps the raw message under Details.</p>
-          <p><strong>AI's idea</strong> carries the spark, points at the headline it means and offers one action. Ignoring it is fine — it clears once the headline changes.</p>
-        </div>
 
-        {/* ── Four tones ───────────────────────────────────────────────── */}
-        <h2 data-no>Four tones<span className="h2-aside">from barely there to “here's a fix”</span></h2>
+        <h2 data-no>Four tones<span className="h2-aside">the colour is on the glyph, the words stay ink</span></h2>
         <div className="co-tones">
           {TONES.map((t) => (
             <div className="co-tone" key={t.tone}>
-              <div className="co-tone-demo">
-                <Callout
-                  tone={t.tone}
-                  title={t.title}
-                  action={t.action ? <button className={`btn btn--sm${t.tone === "ai" ? " btn--spark" : ""}`} type="button">{t.action}</button> : undefined}
-                >
-                  {t.body}
-                </Callout>
-              </div>
-              <div className="co-tone-meta">
-                <strong>{t.name}</strong>
-                <span>{t.use}</span>
-                <code>{t.tone === "quiet" ? "no fill · --fg-2 icon" : t.tone === "heads" ? "--bg-3 · --status-warn icon" : t.tone === "error" ? "--bg-3 · --status-error icon" : "--spark-muted · spark"}</code>
-              </div>
+              <div className="co-tone-demo">{t.el}</div>
+              <span>{t.name}</span>
             </div>
           ))}
         </div>
 
-        {/* ── Rewrites ─────────────────────────────────────────────────── */}
-        <h2 data-no>Say it like a person<span className="h2-aside">the original message isn't thrown away — it moves under Details</span></h2>
-        <div className="co-rewrites">
-          {REWRITES.map((r) => (
-            <div className="co-rw" key={r.raw}>
-              <code className="co-rw-raw">{r.raw}</code>
-              <span className="co-rw-arrow" aria-hidden="true">→</span>
-              <span className="co-rw-human"><ToneIcon tone={r.tone} size={14} />{r.human}</span>
+        <h2 data-no>With the facts folded in<span className="h2-aside">Advanced keeps the raw detail</span></h2>
+        <div className="stage co-fold-stage">
+          <Callout tone="info" title="3 changes are waiting to reach the cloud." detail="They're safe on this Mac. The cloud is busy and asked to wait — the next try is in 40 seconds, by itself." action="Try now">
+            <div className="sh-callout-fold">
+              <span className="sh-callout-fold-hd"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 6.5l3 3 3-3" /></svg>Advanced</span>
+              <div className="sh-callout-row"><span>Reply</span><span className="sh-callout-mono">429 · rate limited</span></div>
+              <div className="sh-callout-row"><span>Next try</span><span className="sh-callout-mono">14:02:40</span></div>
+              <div className="sh-callout-row sh-callout-row--sub"><span>Waiting · 3</span><button type="button" className="btn btn--ghost btn--sm">Copy</button></div>
+              <div className="sh-callout-files sh-callout-mono"><span>ui/Homepage.tsx</span><span>ui/Pricing.tsx</span><span>ui/Pricing.meta.json</span></div>
+              <p className="sh-callout-hint">A full compare is Resync now, in Menu › Diagnostics › Advanced.</p>
             </div>
-          ))}
-        </div>
-        <div className="co-detail-demo">
-          <Callout
-            tone="error"
-            title="Your sign-in expired."
-            action={<button className="btn btn--sm" type="button">Sign in again</button>}
-            details={<details className="co-details" open><summary>Details</summary><code>hub 401 Unauthorized (token expired) · studio-site</code></details>}
-          >
-            Sign in again to keep syncing Studio site.
           </Callout>
-          <p>Details is closed by default. Open it and the exact message is there to copy into a bug report — mono type appears only inside it.</p>
+        </div>
+        <div className="co-facts">
+          <div><strong>Plate</strong>--bg-2 on --radius-lg with --shadow-lg and the 0.5 px island edge. Padding 8, with 12 before the icon.</div>
+          <div><strong>Words</strong>The title is --type-sm in --fg-0. The detail under it is --type-xs in --fg-2.</div>
+          <div><strong>Leaving</strong>The × dismisses. A callout whose action is “Got it” has no ×. At most three show at once.</div>
         </div>
 
-        {/* ── Callout vs toast vs dialog ──────────────────────────────── */}
-        <h2 data-no>Callout, toast or dialog<span className="h2-aside">how long it stays decides which</span></h2>
-        <div className="co-which">
-          <div className="co-w">
-            <div className="co-w-art co-w-art--callout" aria-hidden="true"><span className="co-w-panel"><span /><span /><span className="co-w-note" /></span></div>
-            <strong>Callout</strong>
-            <span>Stays while it's true, inside the thing it's about. “You're offline.”</span>
-          </div>
-          <div className="co-w">
-            <div className="co-w-art co-w-art--toast" aria-hidden="true"><span className="co-w-toast" /></div>
-            <strong>Toast</strong>
-            <span>Says something happened, then goes. “Saved.” “Exported to Downloads.”</span>
-          </div>
-          <div className="co-w">
-            <div className="co-w-art co-w-art--dialog" aria-hidden="true"><span className="co-w-veil" /><span className="co-w-sheet" /></div>
-            <strong>Dialog</strong>
-            <span>Needs a decision before anything else happens. “Move “Onboarding” to the trash?”</span>
+        <h2 data-no>The tour step<span className="h2-aside">Help › Take the tour</span></h2>
+        <div className="stage co-tour-stage">
+          <div className="co-tour-scrim" aria-hidden="true" />
+          <div className="island co-tour-target" aria-hidden="true"><span className="co-face co-face--sky">T</span><span className="co-face co-face--green">J</span></div>
+          <div className="mdcc-tour__card" role="dialog" aria-label="Who is here">
+            <div className="mdcc-tour__step">2 / 6</div>
+            <div className="mdcc-tour__title">Who is here</div>
+            <div className="mdcc-tour__body">Everyone in this canvas shows as a face, and their cursor moves on the canvas live. Pick a face to follow that person.</div>
+            <div className="mdcc-tour__hint"><span className="mdcc-tour__hint-dot" aria-hidden="true" />Open any canvas from the sidebar to follow along.</div>
+            <div className="mdcc-tour__actions">
+              <button type="button" className="mdcc-tour__skip">Skip</button>
+              <div className="mdcc-tour__nav"><button type="button" className="mdcc-tour__back">Back</button><button type="button" className="mdcc-tour__next">Next</button></div>
+            </div>
           </div>
         </div>
+        <div className="co-facts">
+          <div><strong>Card</strong>--bg-2 with a 1 px --border-strong line, --radius-lg, --shadow-lg, 16 px padding.</div>
+          <div><strong>Spot</strong>The control it is about gets a 2 px --accent ring; the rest is under --bg-0 at 55 %.</div>
+          <div><strong>Words</strong>The step count in mono, a display title, a body in --fg-1, and a tinted line when you have to do something first.</div>
+        </div>
 
-        <div className="co-rules">
-          <div><strong>One action, at most</strong><span>If there are two ways forward, the second goes into a menu. No “Leave it” button — a callout clears itself.</span></div>
-          <div><strong>No boxes, no bars</strong><span>A soft fill and an icon. Coloured side stripes and hairline frames are not used.</span></div>
-          <div><strong>Quiet when it's fine</strong><span>If nothing needs doing, no fill and no colour — just the sentence.</span></div>
-          <div><strong>The spark is AI</strong><span>Only a suggestion from AI wears it. A warning never does.</span></div>
+        <h2 data-no>Inline notices<span className="h2-aside">inside a panel or a sheet</span></h2>
+        <div className="co-inline">
+          {INLINE.map((n) => (
+            <div className="co-inline-cell" key={n.cls}>
+              <div className="co-inline-demo">{n.el}</div>
+              <span className="mono">{n.cls}</span>
+              <span>{n.where}</span>
+            </div>
+          ))}
         </div>
       </main>
       <footer className="specimen-ft">
         <span>maude-v2 · callouts</span>
-        <span>The takeaway first, then what's safe, then one way forward</span>
+        <span>From v2/shell/callouts.css, v2/help/help.css and v2/access/access.css</span>
       </footer>
     </>
   );

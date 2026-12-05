@@ -1,9 +1,11 @@
 /**
  * SPECIMEN — components-buttons · maude-v2
  *
- * DEMONSTRATES: .btn (secondary) · .btn--primary (azure) · .btn--ghost · .btn--spark (the AI only) ·
- *               .btn--sm / .btn--lg · .icon-btn (island 32, dock 40) · .kbd hints ·
- *               --accent / --accent-hover / --accent-active / --accent-fg · --spark / --spark-fg ·
+ * DEMONSTRATES: .btn (secondary) · .btn--primary (azure) · .btn--ghost · .btn--danger (error-coloured words
+ *               on the quiet fill) · .btn--spark (azure fill, the spark only as its glyph) ·
+ *               .btn--sm / .btn--lg · .btn--icon (28) · .icon-btn (island 32, toolbar 40) ·
+ *               .icon-btn.k-icon-sm (28, rows and panel headers) · .kbd hints ·
+ *               --accent / --accent-hover / --accent-active / --accent-fg · --status-error-text ·
  *               --bg-3 / --bg-4 · --radius-md / --radius-lg / --radius-xl · --dur-flip + --ease-out.
  * COMPOSITION:  hero = a slice of the app with a "primaries only" lens that dims every other button,
  *               so you can count exactly one azure per island (the teaching device) · the four-step
@@ -17,9 +19,12 @@
  *               Select · Hand · Frame · Shape · Pen · Text · Image · Component · More (Edit; the AI is the AI
  *               chat panel, never a toolbar slot); keys per CONTRACT §2; a callout carries one
  *               action; dialogs pair the title's verb with the button and say "Cancel".
- * NOTES:        Disabled never relies on colour alone: it says why, next to the button. Destructive is a
- *               quiet button with error-coloured words and an in-place confirm, never a red fill.
- *               The spark fill is only ever on something the AI will do.
+ * AS SHIPPED:   every class and value here is the app's (apps/studio/client/styles/3-kit-maude-v2.css):
+ *               32 px, borderless, --bg-3 rest, --radius-md, semibold --type-sm; disabled = --bg-3 with
+ *               --fg-3 words for every variant (ghost stays clear).
+ * NOTES:        Disabled never relies on colour alone: it says why, next to the button. Destructive is
+ *               .btn--danger: a quiet button with error-coloured words and an in-place confirm, never a
+ *               red fill. An AI action is azure like any action; only its glyph is the spark.
  */
 import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -161,7 +166,8 @@ const LADDER = [
   { k: "Primary", cls: "btn btn--primary", label: "Share", role: "The one thing this island is for. Azure, one per surface.", tok: "--accent · --accent-fg" },
   { k: "Secondary", cls: "btn", label: "Duplicate", role: "A real alternative that sits next to the primary. A quiet well.", tok: "--bg-3 · --fg-0" },
   { k: "Ghost", cls: "btn btn--ghost", label: "Cancel", role: "Ways out and small extras. No fill until you point at it.", tok: "transparent · --fg-1" },
-  { k: "Spark", cls: "btn btn--spark", label: "Ask AI", role: "Only for something the AI will do. Never a second accent.", tok: "--spark · --spark-fg", spark: true },
+  { k: "Danger", cls: "btn btn--danger", label: "Move to trash", role: "Takes something away. The quiet well, the words in the error colour.", tok: "--bg-3 · --status-error-text" },
+  { k: "Spark", cls: "btn btn--spark", label: "Ask AI", role: "Something the AI will do. Azure like any action; the spark is its glyph.", tok: "--accent · spark glyph", spark: true },
 ];
 
 /* ─── Lifecycles ─────────────────────────────────────────────────────────── */
@@ -221,14 +227,14 @@ export default function ComponentsButtons() {
           <h1>One azure button per island. Everything else stays quiet.</h1>
           <p className="lede">
             Every island has one thing it is for, and that one button is azure. Alternatives sit in a
-            quiet well, ways out have no fill at all, and the spark button only appears when the AI is
-            about to do the work.
+            quiet well, ways out have no fill at all, and a button that takes something away keeps the
+            quiet well with its words in the error colour. An AI action is azure too, with the spark as its glyph.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Variants</dt><dd>primary · secondary · ghost · spark</dd></div>
-          <div><dt>Heights</dt><dd>26 · 32 · 40</dd></div>
+          <div><dt>Variants</dt><dd>primary · secondary · ghost · danger · spark</dd></div>
+          <div><dt>Heights</dt><dd>26 · 32 · 40 · icon 28 / 32</dd></div>
           <div><dt>Corner</dt><dd>10 inside a 14 island</dd></div>
           <div><dt>Press</dt><dd>scale 0.97 · 120 ms</dd></div>
         </dl>
@@ -236,7 +242,7 @@ export default function ComponentsButtons() {
         <h2 data-no>One primary per surface<span className="h2-aside">a slice of the app — switch the lens and count</span></h2>
         <PrimaryLens />
 
-        <h2 data-no>Four steps of loudness</h2>
+        <h2 data-no>Five kinds of button</h2>
         <div className="bt-ladder">
           {LADDER.map((l, i) => (
             <div className="bt-rung" key={l.k} style={{ "--rung": i } as CSSProperties}>
@@ -256,7 +262,7 @@ export default function ComponentsButtons() {
           <div className="island island--pad bt-confirm">
             <span className="bt-confirm-q">Move “Pricing” to the trash?</span>
             <button className="btn btn--ghost btn--sm" type="button">Cancel</button>
-            <button className="btn btn--sm bt-danger" type="button">Move to trash</button>
+            <button className="btn btn--sm btn--danger" type="button">Move to trash</button>
           </div>
           <p>
             <strong>Taking something away</strong> is a quiet button with error-coloured words, confirmed in
@@ -345,6 +351,26 @@ export default function ComponentsButtons() {
           </figure>
         </div>
 
+        <h3>Small icon buttons · 28</h3>
+        <div className="bt-small-icons">
+          <div>
+            <span className="island">
+              Homepage
+              <button className="icon-btn k-icon-sm" type="button" aria-label="Rename"><Ic>{I.pen}</Ic></button>
+              <button className="icon-btn k-icon-sm" type="button" aria-label="More"><Ic>{I.more}</Ic></button>
+            </span>
+            <span className="bt-small-note"><strong>.icon-btn.k-icon-sm</strong> — row actions and panel headers. Clear at rest, glyph in the second text colour.</span>
+          </div>
+          <div>
+            <button className="btn btn--icon" type="button" aria-label="Close"><Ic>{I.close}</Ic></button>
+            <span className="bt-small-note"><strong>.btn.btn--icon</strong> — a filled square, for a sheet's Close.</span>
+          </div>
+          <div>
+            <button className="icon-btn" type="button" aria-label="Search" disabled><Ic>{I.search}</Ic></button>
+            <span className="bt-small-note"><strong>Disabled</strong> — the glyph drops to the faintest text colour; no fill, no hover.</span>
+          </div>
+        </div>
+
         <h3>Key hints</h3>
         <div className="bt-kbd-row">
           <button className="btn" type="button">Search<span className="kbd">⌘K</span></button>
@@ -412,17 +438,17 @@ export default function ComponentsButtons() {
                 <div className="bt-mini-row">
                   <button className="btn btn--primary btn--sm" type="button">Cancel</button>
                   <button className="btn btn--primary btn--sm" type="button">Copy as image</button>
-                  <button className="btn btn--spark btn--sm" type="button">Export</button>
+                  <button className="btn btn--spark btn--sm" type="button"><Spark size={10} color="currentColor" /> Export</button>
                 </div>
               </div>
             </div>
-            <figcaption><strong className="bt-bad">Wrong</strong> Three loud buttons, and the spark on an export the AI isn't doing. Nothing leads, and the spark stops meaning “the AI”.</figcaption>
+            <figcaption><strong className="bt-bad">Wrong</strong> Three azure buttons, and the spark on an export the AI isn't doing. Nothing leads, and the spark stops meaning “the AI”.</figcaption>
           </figure>
         </div>
       </main>
       <footer className="specimen-ft">
         <span>maude-v2 · buttons</span>
-        <span>One primary per island · the spark only for the AI</span>
+        <span>One primary per island · the spark is the AI's glyph, never a fill</span>
       </footer>
     </>
   );

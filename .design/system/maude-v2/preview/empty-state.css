@@ -132,7 +132,11 @@
 /* ─── Variants ───────────────────────────────────────────────────────────── */
 .es-cases { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-5) var(--space-4); margin: 0 0 var(--space-6); }
 .es-case { margin: 0; }
-.es-case-stage { height: 300px; min-height: 0; margin-bottom: var(--space-3); }
+.es-case-stage { height: 360px; min-height: 0; margin-bottom: var(--space-3); }
+/* The picture of an empty block: a scene from ./_illo-scenes at the app's spot sizes. */
+.es-illo { flex: none; max-width: 100%; margin-bottom: var(--space-1); }
+.es-panel-empty--palette { flex: none; padding: var(--space-4) var(--space-3) var(--space-5); }
+.es-a-pic { display: block; line-height: 0; }
 .es-case figcaption { display: flex; flex-direction: column; gap: 2px; font-size: var(--type-sm); line-height: var(--lh-sm); color: var(--fg-1); }
 .es-case figcaption strong { color: var(--fg-0); font-weight: var(--w-semibold); }
 .es-where { color: var(--fg-2); font-size: var(--type-xs); }

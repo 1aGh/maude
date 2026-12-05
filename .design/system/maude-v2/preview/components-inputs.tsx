@@ -14,6 +14,10 @@
  * COPY VOICE:   real labels about the user's work ("Search", "Ask AI to…", "Background"); words per
  *               CONTRACT.md §3 and the no-results line exactly as §4.
  *               Errors say what happened and what to do, in one short sentence. No codes.
+ * AS SHIPPED:   field and textarea = the kit's .input / .textarea (32 px, --bg-3, 0.5px --border-subtle edge,
+ *               --radius-md) · select = 28 px, 8 px padding, 12 px chevron (3-kit-maude-v2.css, every native
+ *               select) · panel search = .cv-search-box (--bg-3, 1px edge, --radius-sm, 4/8 padding) ·
+ *               inspector number = .insp-cp-num (26 px, --radius-xs, mono xs, 20 px lead on --bg-2).
  * NOTES:        Labels sit above, hints below — never inside. Placeholders are examples, not
  *               instructions. Errors show after you've typed or left the field, never on an untouched one.
  *               Number fields scrub: drag the letter, or ↑ / ↓ (⇧ for ×10).
@@ -305,7 +309,7 @@ export default function ComponentsInputs() {
         <dl className="specimen-meta">
           <div><dt>Well</dt><dd>--bg-3 → --bg-2 on focus</dd></div>
           <div><dt>Focus</dt><dd>azure halo, even on the Ask field</dd></div>
-          <div><dt>Heights</dt><dd>32 field · 24 inspector number</dd></div>
+          <div><dt>Heights</dt><dd>32 field · 28 select and search · 26 inspector number</dd></div>
           <div><dt>Labels</dt><dd>above · hints and errors below</dd></div>
         </dl>
 

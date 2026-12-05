@@ -143,6 +143,21 @@ export default function DesignSystem() {
       <DCArtboard id="ds-own-skeletons" label="Skeletons" width={1440} height={900}>
         <Specimen src="preview/skeletons.tsx" />
       </DCArtboard>
+      <DCArtboard id="ds-own-illustration" label="Illustration" width={1440} height={900}>
+        <Specimen src="preview/illustration.tsx" />
+      </DCArtboard>
+      <DCArtboard id="ds-own-components-wizard" label="Components question wizard" width={1440} height={900}>
+        <Specimen src="preview/components-wizard.tsx" />
+      </DCArtboard>
+      <DCArtboard id="ds-own-components-ai-chat" label="Components AI chat" width={1440} height={900}>
+        <Specimen src="preview/components-ai-chat.tsx" />
+      </DCArtboard>
+      <DCArtboard id="ds-own-components-dock" label="Components canvas chrome" width={1440} height={900}>
+        <Specimen src="preview/components-dock.tsx" />
+      </DCArtboard>
+      <DCArtboard id="ds-own-components-presence" label="Components presence and comments" width={1440} height={900}>
+        <Specimen src="preview/components-presence.tsx" />
+      </DCArtboard>
       <DCArtboard id="ds-own-ui-kits-desktop-index" label="Desktop index" width={1440} height={900}>
         <Specimen src="preview/ui_kits-desktop-index.tsx" />
       </DCArtboard>

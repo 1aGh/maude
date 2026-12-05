@@ -10,10 +10,8 @@
 /* Weights stop at semibold: <strong> would otherwise render at the UA's 700. */
 .specimen strong, .specimen b { font-weight: var(--w-semibold); }
 
-/* Wells need an edge against the island they sit on (bg-3 on bg-1 alone is ~1.1:1):
-   a 1px --border-default line at rest; focus keeps the shared halo from _components.css. */
-.specimen :is(.input, .select, .textarea) { box-shadow: inset 0 0 0 1px var(--border-default); }
-.specimen :is(.input, .select, .textarea):focus { box-shadow: 0 0 0 3px var(--accent-tint), inset 0 0 0 1px var(--focus-ring); }
+/* The well's edge is the kit's, as the app ships it (3-kit-maude-v2.css): a 0.5px inset --border-subtle
+   line at rest, the shared halo on focus. No local override here. */
 
 /* ─── Hero ───────────────────────────────────────────────────────────────── */
 .in-hero { height: 500px; }
@@ -55,8 +53,9 @@
 
 /* ─── Search ─────────────────────────────────────────────────────────────── */
 .in-search {
-  display: flex; align-items: center; gap: var(--space-2); height: 32px;
-  padding: 0 var(--space-1) 0 var(--space-3); border-radius: var(--radius-md);
+  /* the app's panel search (.cv-search-box): bg-3, a 1px edge, radius-sm, 4 / 8 padding */
+  display: flex; align-items: center; gap: var(--space-1); min-height: 28px; box-sizing: border-box;
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm);
   background: var(--bg-3); color: var(--fg-2); box-shadow: inset 0 0 0 1px var(--border-default);
   transition: background var(--dur-flip) var(--ease-out), box-shadow var(--dur-flip) var(--ease-out);
 }
@@ -113,10 +112,12 @@
 
 /* ─── Number fields ──────────────────────────────────────────────────────── */
 .in-num {
-  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center;
-  height: 24px; padding-right: var(--space-2); border-radius: var(--radius-sm);
+  /* the app's inspector number field (.insp-cp-num): 26 px, radius-xs, a 1px edge, mono xs digits,
+     a 20 px lead segment on bg-2 that you drag */
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center;
+  height: 26px; padding-right: var(--space-1); border-radius: var(--radius-xs); overflow: hidden;
   background: var(--bg-3); box-shadow: inset 0 0 0 1px var(--border-default);
-  font-size: var(--type-sm); font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono); font-size: var(--type-xs); font-variant-numeric: tabular-nums;
   transition: background var(--dur-flip) var(--ease-out), box-shadow var(--dur-flip) var(--ease-out);
 }
 .in-num-k {
@@ -125,14 +126,15 @@
   cursor: ew-resize; user-select: none; touch-action: none;
   transition: color var(--dur-flip) var(--ease-out);
 }
-.in-num-v { width: 100%; min-width: 0; border: 0; background: transparent; outline: none; font: inherit; color: var(--fg-0); padding: 0; }
+.in-num-k { background: var(--bg-2); box-shadow: inset -1px 0 0 var(--border-subtle); font-weight: var(--weight-regular); }
+.in-num-v { width: 100%; min-width: 0; border: 0; background: transparent; outline: none; font: inherit; color: var(--fg-0); padding: 0 var(--space-1); }
 .in-num-v::placeholder { color: var(--fg-2); font-style: italic; }
 .in-num-u { font-size: var(--type-xs); color: var(--fg-2); }
 .in-num:hover .in-num-k, .in-num[data-state="hover"] .in-num-k { color: var(--fg-0); }
-.in-num[data-state="hover"] { background: var(--bg-4); }
+.in-num:hover, .in-num[data-state="hover"] { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .in-num[data-state="scrub"] { background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--accent-tint); }
 .in-num[data-state="scrub"] .in-num-k, .in-num[data-state="scrub"] .in-num-v { color: var(--accent-text); }
-.in-num:focus-within, .in-num[data-state="focus"] { background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-tint), inset 0 0 0 1px var(--focus-ring); }
+.in-num:focus-within, .in-num[data-state="focus"] { box-shadow: 0 0 0 3px var(--accent-tint), inset 0 0 0 1px var(--focus-ring); }
 .in-num-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 
 .in-nums { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3); margin: 0 0 var(--space-4); }
@@ -156,9 +158,10 @@
 .in-settings .island-title { margin-bottom: 0; }
 .in-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .in-select { position: relative; display: block; }
-.in-select .select { height: 32px; padding-right: var(--space-6); cursor: pointer; }
+/* Height, padding, hover and disabled are the kit's .select (28 px). The app paints the 12 px chevron as a
+   background image; here it is an overlaid glyph in --fg-2 so it follows the theme from a token. */
 .in-select-ch { position: absolute; right: var(--space-2); top: 50%; transform: translateY(-50%); display: grid; color: var(--fg-2); pointer-events: none; }
-.in-select .select:disabled { color: var(--fg-3); cursor: not-allowed; background: var(--bg-1); box-shadow: inset 0 0 0 0.5px var(--border-default); }
+.in-select-ch svg { width: 12px; height: 12px; }
 .in-select .select:disabled + .in-select-ch { color: var(--fg-3); }
 .in-settings-ft { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-1); }
 

@@ -14,6 +14,9 @@
  *   shortcut appears (menu · tooltip · teaching), the core set as a quiet reference, "one key,
  *   one job" (the old T / H / N collisions, resolved — nothing removed), and keys in a sentence.
  * COPY VOICE: literal key names, everyday action names ("Sticky", not "Create note object").
+ * AS SHIPPED: the app has ONE cap — `.kbd`, 20 px high, 20 px wide at least, 5 px side padding, body face
+ *   at --type-xs, --radius-xs, --bg-2 with a hairline edge and a 1px lip (floating-panels.css `.maude .kbd`).
+ *   In the project menu the same cap reads in --fg-2. The 16 and 28 px sizes are marked "Not in the app yet".
  * NOTES: caps use the body face, never mono. Selection on the map is azure (it is a selection);
  *   "has a shortcut" is carried by contrast, not colour. A platform switch re-labels every cap
  *   on the page.
@@ -224,15 +227,15 @@ export default function ComponentsKeyboard() {
           <div className="kb-sizes">
             <div className="kb-size">
               <Combo keys={["⇧", "⌘", "E"]} p={p} size="sm" />
-              <div><strong>Small · 16</strong><span>Inside dense rows — the palette, the layers list.</span></div>
+              <div><strong>Small · 16</strong><span>Not in the app yet. Meant for dense rows.</span></div>
             </div>
             <div className="kb-size">
               <Combo keys={["⇧", "⌘", "E"]} p={p} />
-              <div><strong>Base · 20</strong><span>The default <code>.kbd</code>: tooltips, toasts, copy.</span></div>
+              <div><strong>Base · 20</strong><span>The one size the app ships (<code>.kbd</code>): Search, the project menu, the “?” sheet, empty canvases.</span></div>
             </div>
             <div className="kb-size">
               <Combo keys={["⇧", "⌘", "E"]} p={p} size="lg" />
-              <div><strong>Large · 28</strong><span>Teaching moments — the shortcut sheet, first-run hints.</span></div>
+              <div><strong>Large · 28</strong><span>Not in the app yet. Meant for first-run hints.</span></div>
             </div>
             <p className="kb-note">Caps sit 2 px apart. The gap is the plus — no “+” between them.</p>
           </div>

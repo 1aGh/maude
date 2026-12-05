@@ -1,47 +1,58 @@
 /**
  * SPECIMEN — components-cards · maude-v2
  *
- * DEMONSTRATES: the canvas card (Home + canvas finder) — --bg-1 body, --radius-lg outer › --radius-md
- *               thumbnail (concentric), --shadow-sm at rest, --shadow-lg on hover via an opacity-faded
- *               layer, lift by transform only (--dur-flip + --ease-out) · .chip--spark "Made by AI" ·
- *               --presence-agent · --object-* inside thumbnails only · --accent as the selection ring.
- * COMPOSITION:  hero = Home for "Studio site": pinned and recent canvases as thumbnail-first cards, with
- *               one card held in its hover state and one the AI is editing right now · the card magnified
- *               with numbered anatomy · every state side by side · a live density switch (large / small /
- *               list — the same five canvases) · project cards whose canvases fan out on hover · the
- *               empty "New canvas" card and the empty project · right / wrong (developer chrome on a card).
- * COPY VOICE:   the user's canvases and people — "Edited 2 min ago by Tereza", never paths or hashes.
- *               Times per CONTRACT.md §4: relative first, then "28 Sep, 16:20".
- * A11Y:         a card is NOT a focusable article — its name is a link stretched over the card
- *               (accessible name = the visible canvas name); Pin and More sit above it as their
- *               own buttons. Focus on the link draws the ring on the whole card (:has).
- * NOTES:        The card's anatomy (padding 8 / 8 / 12, 120 px thumbnail, name then meta) matches the
- *               loading card in skeletons.tsx exactly, so nothing moves when the real card arrives.
- *               Colour lives in the thumbnail — the card itself stays neutral.
+ * AS SHIPPED:   three cards exist in the product, and this page shows only those.
+ *               1. Home › Recent canvases (app, home.css `.home-card`): --bg-1, --radius-lg, --shadow-sm
+ *                  plus a 0.5px edge, padding 8 / 8 / 12; a 96 px picture (--radius-md); the name
+ *                  (--type-sm semibold); one meta line "project · when" (--type-xs, --fg-2); a 28 px pin
+ *                  (`.home-pin`) that shows on hover or focus and stays, on --accent-muted, when pinned;
+ *                  a "Made by AI" chip at the bottom left of the picture. No hover lift, no shadow change,
+ *                  no selected ring, no faces, no More button, no size switch.
+ *               2. Home starters (`.home-starter`): a one-row card with a 44 × 32 drawing.
+ *               3. Site cards (site-v2.css `.ps-card`, `.ps-feat`): --bg-1, 1px --border-subtle,
+ *                  --radius-lg, --shadow-sm, padding --space-5; icon tile 36 px on --accent-soft.
+ *               Projects on Home are list rows inside one panel, not cards (see components-list).
+ * DEMONSTRATES: .cd-card (= .home-card) · .cd-pin (= .home-pin) · .chip--spark on --bg-2 ·
+ *               .cd-starter (= .home-starter) · .cd-ps-card / .cd-ps-feat (= the site's .ps-card / .ps-feat).
+ * COMPOSITION:  the Recent canvases shelf six across · the card with numbered anatomy · the five states
+ *               the app draws · the starters · the site's start cards and one feature card · right / wrong.
+ * COPY VOICE:   the user's canvases — "Studio site · 2 min ago", never paths or hashes.
+ * A11Y:         the card's main area is one button (name + meta are its label); the pin is a second
+ *               button beside it, named "Pin Homepage" / "Unpin Homepage".
+ * NOTES:        Colour lives in the picture — the card itself stays neutral.
  */
-import { useState } from "react";
 import type { ReactNode } from "react";
 import "./_layout.css";
 import "./components-cards.css";
-import { Mark, Spark, SpecimenHeader } from "./_specimen-controls";
+import { Spark, SpecimenHeader } from "./_specimen-controls";
 
 type Art = "home" | "onb" | "price" | "mobile" | "brand" | "board";
-type Who = "T" | "J" | "Y";
-type Canvas = { name: string; art: Art; meta: string; people?: Who[]; pinned?: boolean; ai?: boolean; agent?: boolean };
+type Canvas = { name: string; art?: Art; meta: string; pinned?: boolean; ai?: boolean };
 
+/* Home › Recent canvases: one meta line, "project · when". */
 const CANVASES: Canvas[] = [
-  { name: "Homepage", art: "home", meta: "Edited 2 min ago by Tereza", people: ["T", "J"], pinned: true },
-  { name: "Pricing", art: "price", meta: "Edited yesterday by Jonas", people: ["J"], pinned: true },
-  { name: "Onboarding", art: "onb", meta: "Edited just now", ai: true, agent: true },
-  { name: "Mobile — detail", art: "mobile", meta: "Edited yesterday", people: ["T"] },
-  { name: "Brand moodboard", art: "board", meta: "Edited 28 Sep, 16:20", ai: true },
+  { name: "Homepage", art: "home", meta: "Studio site · 2 min ago", pinned: true },
+  { name: "Pricing", art: "price", meta: "Studio site · 1 hour ago" },
+  { name: "Onboarding", art: "onb", meta: "Studio site · yesterday", ai: true },
+  { name: "Mobile — detail", art: "mobile", meta: "Studio site · yesterday" },
+  { name: "Brand moodboard", art: "board", meta: "Alligators brand · 28 Sep", ai: true },
+  { name: "Game-day poster", art: "brand", meta: "Alligators brand · 26 Sep" },
 ];
 
-const WHO: Record<Who, { name: string; c: string }> = {
-  T: { name: "Tereza", c: "sky" },
-  J: { name: "Jonas", c: "green" },
-  Y: { name: "You", c: "lilac" },
-};
+/* Home › the starters under the question (home-starters.js, verbatim). */
+const STARTERS: { title: string; detail: string; art: Art }[] = [
+  { title: "A pricing page", detail: "with a yearly toggle", art: "price" },
+  { title: "Three logo ideas", detail: "for a new brand", art: "brand" },
+  { title: "Bring my existing brand", detail: "logo, colours, fonts", art: "board" },
+];
+
+/* maude.sh › Docs: the four start cards (docs-doors.tsx START, verbatim). */
+const START: { title: string; body: string; d: string }[] = [
+  { title: "Make your first canvas", body: "Ask AI for a draft, or draw it.", d: "M5 2.5v11M11 2.5v11M2.5 5h11M2.5 11h11" },
+  { title: "Invite your team", body: "One Share button, three roles.", d: "M6 7.5a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5zM2 13c.4-2 2-3 4-3s3.600 1 4 3M11 7.250a1.750 1.750 0 1 0 0-3.500M12 10.250c1.200.300 1.900 1.200 2.100 2.750" },
+  { title: "Bring your design system", body: "Colours, type, components.", d: "M2.5 2.5h4.500v4.500h-4.500zM9 2.5h4.500v4.500H9zM2.5 9h4.500v4.500h-4.500zM9 9h4.500v4.500H9z" },
+  { title: "Export anything", body: "PNG, PDF, video, or code.", d: "M8 9.5v-7M5.250 5.250L8 2.5l2.750 2.750M3 10v2a1.500 1.500 0 0 0 1.500 1.500h7A1.500 1.500 0 0 0 13 12v-2" },
+];
 
 function Ic({ d, size = 16 }: { d: string; size?: number }) {
   return (
@@ -51,143 +62,82 @@ function Ic({ d, size = 16 }: { d: string; size?: number }) {
   );
 }
 const PIN = "M6 2.5h4M7 2.5v3.5L4.5 8.5h7L9 6V2.5M8 8.5v5";
-const MORE = "M3.5 8h.01M8 8h.01M12.5 8h.01";
-const PLUS = "M8 3v10M3 8h10";
-const SEARCH = "M10.25 10.25l3.25 3.25M11.25 7a4.25 4.25 0 1 1-8.5 0 4.25 4.25 0 0 1 8.5 0z";
 
 /** What is on the canvas, drawn small — the only place a card carries colour. */
-function Thumb({ art, children }: { art: Art; children?: ReactNode }) {
+function Thumb({ art, children }: { art?: Art; children?: ReactNode }) {
   return (
-    <div className={`cd-thumb cd-art--${art}`}>
-      <i /><i /><i /><i />
+    <span className={`cd-thumb ${art ? `cd-art--${art}` : "cd-thumb--empty"}`}>
+      {art ? <><i /><i /><i /><i /></> : null}
       {children}
-    </div>
-  );
-}
-
-function Faces({ who }: { who?: Who[] }) {
-  if (!who?.length) return null;
-  return (
-    <span className="cd-faces" role="img" aria-label={`Here now: ${who.map((w) => WHO[w].name).join(", ")}`}>
-      {who.map((w) => <span key={w} className={`cd-face cd-face--${WHO[w].c}`} aria-hidden="true">{w}</span>)}
     </span>
   );
 }
 
-function Card({ c, state }: { c: Canvas; state?: "hover" | "selected" | "focus" | "opening" }) {
+/** The Home card (.home-card): a button with the picture, the name and one meta line; the pin sits beside it. */
+function Card({ c, state }: { c: Canvas; state?: "hover" }) {
   return (
-    <article className="cd-card" data-state={state}>
-      <Thumb art={c.art}>
-        {c.ai ? <span className="chip chip--spark cd-ai"><Spark size={9} color="var(--spark)" />Made by AI</span> : null}
-        {c.agent ? <span className="cd-agent"><span className="cd-agent-dot" />AI is editing</span> : null}
-        <span className="cd-tools">
-          <button className="icon-btn cd-tool" type="button" aria-label={c.pinned ? "Unpin" : "Pin"} aria-pressed={c.pinned ? "true" : "false"}><Ic d={PIN} size={14} /></button>
-          <button className="icon-btn cd-tool" type="button" aria-label={`More for ${c.name}`}><Ic d={MORE} size={14} /></button>
+    <div className="cd-card" data-state={state}>
+      <button className="cd-card-main" type="button">
+        <span className="cd-pic">
+          <Thumb art={c.art} />
+          {c.ai ? <span className="chip chip--spark cd-ai"><Spark size={9} color="currentColor" />Made by AI</span> : null}
         </span>
-      </Thumb>
-      <div className="cd-body">
-        <strong><a className="cd-open" href="#" onClick={(e) => e.preventDefault()}>{c.name}</a></strong>
-        <span className="cd-meta">
-          {c.pinned ? <span className="cd-pinned"><Ic d={PIN} size={11} /><span className="cd-sr">Pinned · </span></span> : null}
-          {c.meta}
-        </span>
-        <Faces who={c.people} />
-      </div>
-    </article>
+        <strong>{c.name}</strong>
+        <span className="cd-meta">{c.meta}</span>
+      </button>
+      <button className="icon-btn cd-pin" type="button" aria-pressed={c.pinned ? "true" : "false"} aria-label={`${c.pinned ? "Unpin" : "Pin"} ${c.name}`} title={c.pinned ? "Unpin" : "Pin"}>
+        <Ic d={PIN} size={14} />
+      </button>
+    </div>
   );
 }
 
-function NewCard({ big = false }: { big?: boolean }) {
-  return (
-    <button className={`cd-new${big ? " cd-new--big" : ""}`} type="button">
-      <span className="cd-new-plus"><Ic d={PLUS} size={18} /></span>
-      <strong>New canvas</strong>
-      <span>or ask AI for a first draft</span>
-    </button>
-  );
-}
-
-const STATES: { k: string; note: string; c: Canvas; state?: "hover" | "selected" | "focus" | "opening" }[] = [
-  { k: "Rest", note: "Picture, name, when. Nothing else asks for attention.", c: { name: "Mobile — detail", art: "mobile", meta: "Edited yesterday" } },
-  { k: "Hover", note: "Lifts 4 px, the shadow deepens, pin and More appear.", state: "hover", c: { name: "Mobile — detail", art: "mobile", meta: "Edited yesterday" } },
-  { k: "Selected", note: "Azure ring — picked for moving or duplicating.", state: "selected", c: { name: "Pricing", art: "price", meta: "Edited yesterday by Jonas" } },
-  { k: "Keyboard focus", note: "Same ring, 3 px out. ↵ opens the canvas.", state: "focus", c: { name: "Pricing", art: "price", meta: "Edited yesterday by Jonas" } },
-  { k: "Pinned", note: "A small pin before the time; pinned cards sit first.", c: CANVASES[0] },
-  { k: "Made by AI", note: "A quiet spark chip in the thumbnail's corner.", c: { ...CANVASES[4], people: undefined } },
-  { k: "AI at work", note: "The agent's dot and a short line, in the spark.", c: CANVASES[2] },
-  { k: "Opening", note: "The thumbnail dims while the canvas loads.", state: "opening", c: { name: "Homepage", art: "home", meta: "Opening…" } },
+const STATES: { k: string; note: string; c: Canvas; state?: "hover" }[] = [
+  { k: "Rest", note: "Picture, name, one line: the project and when.", c: CANVASES[3] },
+  { k: "Pointing at it", note: "The pin appears top right. The card does not move or change colour.", state: "hover", c: CANVASES[3] },
+  { k: "Pinned", note: "The pin stays, on the soft accent fill.", c: CANVASES[0] },
+  { k: "Made by AI", note: "A chip at the bottom left of the picture, in the spark text colour.", c: CANVASES[2] },
+  { k: "No picture yet", note: "The picture slot is a plain grey well until the first one is made.", c: { name: "Untitled", meta: "Studio site · just now" } },
 ];
-
-const PROJECTS: { name: string; count: string; arts: Art[]; who: Who[] }[] = [
-  { name: "Studio site", count: "5 canvases", arts: ["home", "price", "onb"], who: ["T", "J"] },
-  { name: "Alligators brand", count: "8 canvases", arts: ["brand", "board", "mobile"], who: ["Y"] },
-];
-
-type Density = "large" | "small" | "list";
 
 export default function ComponentsCards() {
-  const [density, setDensity] = useState<Density>("large");
-
   return (
     <>
       <SpecimenHeader crumbs={["Components", "Cards"]} />
       <main className="specimen">
         <section className="specimen-title">
-          <h1>The picture first. The name second. Everything else on hover.</h1>
+          <h1>The picture first, the name second, one line under it.</h1>
           <p className="lede">
-            You find a canvas by what's on it, so every card leads with its thumbnail. Below it, the name and
-            when it last changed. Pin and More wait until you point at the card — at rest, the work does the talking.
+            You find a canvas by what's on it, so the Home card leads with its picture. Below it, the name,
+            then the project and when you last opened it. The only control is the pin, and it waits until
+            you point at the card.
           </p>
         </section>
 
         <dl className="specimen-meta">
-          <div><dt>Corners</dt><dd>card 14 › thumbnail 10</dd></div>
-          <div><dt>Padding</dt><dd>8 · 8 · 12 — same as the loading card</dd></div>
-          <div><dt>Hover</dt><dd>lift 4 px · transform only</dd></div>
-          <div><dt>Colour</dt><dd>inside the thumbnail only</dd></div>
+          <div><dt>Corners</dt><dd>card 14 › picture 10</dd></div>
+          <div><dt>Padding</dt><dd>8 · 8 · 12</dd></div>
+          <div><dt>Picture</dt><dd>96 px high</dd></div>
+          <div><dt>Surface</dt><dd>--bg-1 · small shadow · hairline edge</dd></div>
         </dl>
 
-        <h2 data-no>Home<span className="h2-aside">“Studio site” — pinned first, then recent</span></h2>
+        <h2 data-no>Home<span className="h2-aside">app · Recent canvases, six across</span></h2>
         <div className="stage cd-hero">
-          <div className="island cd-pill">
-            <Mark size={22} />
-            <span>Studio site</span>
-          </div>
-          <div className="island cd-tr">
-            <span className="cd-search">
-              <Ic d={SEARCH} size={14} />
-              <span>Search</span>
-              <span className="kbd">⌘K</span>
-            </span>
-            <button className="btn btn--primary" type="button">New canvas</button>
-          </div>
-
-          <div className="cd-home">
-            <p className="cd-group">Pinned</p>
-            <div className="cd-grid cd-grid--4">
-              <Card c={CANVASES[0]} state="hover" />
-              <Card c={CANVASES[1]} />
-            </div>
-            <p className="cd-group">Recent</p>
-            <div className="cd-grid cd-grid--4">
-              <Card c={CANVASES[2]} />
-              <Card c={CANVASES[3]} />
-              <Card c={CANVASES[4]} />
-              <NewCard />
-            </div>
-          </div>
+          <p className="cd-shelf-h">Recent canvases</p>
+          <ul className="cd-cards">
+            {CANVASES.map((c, i) => <li key={c.name}><Card c={c} state={i === 1 ? "hover" : undefined} /></li>)}
+          </ul>
         </div>
-
         <p className="cd-hero-cap">
-          Homepage is held in its hover state — lifted, with pin and More showing. Onboarding was made by
-          AI, and AI is in there working right now.
+          Homepage is pinned, so its pin stays. Pricing is shown as if you were pointing at it. Onboarding
+          and Brand moodboard were made by AI.
         </p>
 
         <h2 data-no>Anatomy<span className="h2-aside">one card, every part named</span></h2>
         <div className="cd-anat">
           <div className="cd-anat-stage">
             <div className="cd-anat-card">
-              <Card c={CANVASES[0]} state="hover" />
+              <Card c={{ ...CANVASES[2], pinned: true }} />
               <span className="cd-n cd-n--1">1</span>
               <span className="cd-n cd-n--2">2</span>
               <span className="cd-n cd-n--3">3</span>
@@ -196,15 +146,15 @@ export default function ComponentsCards() {
             </div>
           </div>
           <ol className="cd-anat-key">
-            <li><span className="cd-n">1</span><div><strong>Thumbnail</strong><span>A live picture of the canvas, corner 10 inside the card's 14. Object colours belong here — and only here.</span></div></li>
-            <li><span className="cd-n">2</span><div><strong>Pin and More</strong><span>Small icon buttons on a solid chip — no frost on your work. Hidden at rest, there the moment you point or tab in.</span></div></li>
-            <li><span className="cd-n">3</span><div><strong>Name</strong><span>The canvas name, one line, semibold — and the link that opens it, so the whole card is one click. Long names end with an ellipsis.</span></div></li>
-            <li><span className="cd-n">4</span><div><strong>When, and who</strong><span>“Edited 2 min ago by Tereza”. Relative while fresh, then “28 Sep, 16:20”. A real name, never a timestamp.</span></div></li>
-            <li><span className="cd-n">5</span><div><strong>Who's here</strong><span>Faces of the people on the canvas now, in their canvas colours. Gone when nobody is.</span></div></li>
+            <li><span className="cd-n">1</span><div><strong>Picture</strong><span>The canvas as it looks, 96 px high, corner 10 inside the card's 14, with a hairline edge.</span></div></li>
+            <li><span className="cd-n">2</span><div><strong>Pin</strong><span>A 28 px icon button on its own solid chip, 12 px in from the top right. Hidden until you point or tab in; stays when pinned.</span></div></li>
+            <li><span className="cd-n">3</span><div><strong>Made by AI</strong><span>A chip at the bottom left of the picture, only on canvases the AI made.</span></div></li>
+            <li><span className="cd-n">4</span><div><strong>Name</strong><span>One line, semibold, small. Long names end with an ellipsis. The whole card is the button that opens it.</span></div></li>
+            <li><span className="cd-n">5</span><div><strong>Project and when</strong><span>“Studio site · 2 min ago”, one line in the third text colour.</span></div></li>
           </ol>
         </div>
 
-        <h2 data-no>States<span className="h2-aside">eight moments of the same card</span></h2>
+        <h2 data-no>States<span className="h2-aside">the five the app draws</span></h2>
         <div className="cd-states">
           {STATES.map((s) => (
             <figure className="cd-state" key={s.k}>
@@ -214,92 +164,59 @@ export default function ComponentsCards() {
           ))}
         </div>
 
-        <h2 data-no>Three densities<span className="h2-aside">the same five canvases — switch it</span></h2>
-        <div className="cd-density-bar">
-          <span className="seg" role="group" aria-label="Card size">
-            <button type="button" aria-pressed={density === "large"} onClick={() => setDensity("large")}>Large</button>
-            <button type="button" aria-pressed={density === "small"} onClick={() => setDensity("small")}>Small</button>
-            <button type="button" aria-pressed={density === "list"} onClick={() => setDensity("list")}>List</button>
-          </span>
-          <span className="cd-density-note">
-            {density === "large" && "Home's default — big enough to recognise a layout at a glance."}
-            {density === "small" && "For projects with dozens of canvases. Faces hide; the picture stays."}
-            {density === "list" && "Inside an island — the canvas finder and the left panel. The thumbnail shrinks to a swatch."}
-          </span>
+        <h2 data-no>Starters<span className="h2-aside">app · Home, under the question</span></h2>
+        <div className="stage cd-starters-stage">
+          <div className="cd-starters" role="group" aria-label="Ways to start">
+            {STARTERS.map((s) => (
+              <button className="cd-starter" type="button" key={s.title}>
+                <span className={`cd-starter-art cd-art--${s.art}`} aria-hidden="true"><i /><i /><i /><i /></span>
+                <span className="cd-starter-t"><strong>{s.title}</strong><span>{s.detail}</span></span>
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="stage cd-density" data-density={density}>
-          {density === "list" ? (
-            <div className="island island--pad cd-list">
-              <p className="island-title">Canvases</p>
-              {CANVASES.map((c, i) => (
-                <div className="row-item" key={c.name} aria-current={i === 0 ? "true" : undefined}>
-                  <span className={`thumb cd-sw--${c.art}`} aria-hidden="true" />
-                  <span className="cd-list-name">{c.name}</span>
-                  {c.ai ? <><Spark size={10} color="var(--spark)" /><span className="cd-sr">Made by AI</span></> : null}
-                  {c.pinned ? <span className="cd-list-pin"><Ic d={PIN} size={11} /><span className="cd-sr">Pinned</span></span> : null}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className={`cd-grid ${density === "large" ? "cd-grid--3" : "cd-grid--5 cd-grid--small"}`}>
-              {CANVASES.map((c) => <Card c={c} key={c.name} />)}
-            </div>
-          )}
-        </div>
+        <p className="cd-hero-cap">
+          A small card in one row: a 44 × 32 drawing, a title and a short second line. Same surface as the
+          canvas card. Pointing at it lightens the fill one step; a click fills the question, it does not send.
+        </p>
 
-        <h2 data-no>Projects<span className="h2-aside">a stack of its canvases — point at one</span></h2>
-        <div className="cd-projects">
-          {PROJECTS.map((p) => (
-            <article className="cd-project" key={p.name}>
-              <div className="cd-fan" aria-hidden="true">
-                {p.arts.map((a, i) => <span key={a} className={`cd-fan-card cd-fan-card--${i}`}><Thumb art={a} /></span>)}
-              </div>
-              <div className="cd-project-body">
-                <strong><a className="cd-open" href="#" onClick={(e) => e.preventDefault()}>{p.name}</a></strong>
-                <span className="cd-meta cd-count">{p.count}</span>
-                <Faces who={p.who} />
-              </div>
-            </article>
-          ))}
-          <div className="cd-project-note">
-            <strong>Projects hold canvases.</strong>
-            <span>
-              A project card shows its three most recent canvases, stacked. Point at it and they fan out — a
-              drop of spring, because this is a playful moment, not a working one.
-            </span>
+        <h2 data-no>On the site<span className="h2-aside">maude.sh · the same card, bigger padding, a 1 px edge</span></h2>
+        <div className="cd-site">
+          <div className="cd-site-start">
+            {START.map((s) => (
+              <a className="cd-ps-card" href="#" key={s.title} onClick={(e) => e.preventDefault()}>
+                <span className="cd-ps-ico"><Ic d={s.d} size={16} /></span>
+                <b>{s.title}</b>
+                <span className="cd-ps-small">{s.body}</span>
+              </a>
+            ))}
           </div>
-        </div>
-
-        <h2 data-no>Starting something<span className="h2-aside">the empty card, and the empty project</span></h2>
-        <div className="cd-empty">
-          <div className="cd-empty-cell">
-            <NewCard />
-            <span className="cd-empty-cap">Last in the grid, always. A quiet outline in rounded type — it's an invitation, not a button shouting.</span>
-          </div>
-          <div className="stage cd-empty-stage">
-            <div className="cd-empty-hero">
-              <span className="cd-empty-mark"><Mark size={40} /></span>
-              <strong>Alligators brand is empty.</strong>
-              <span>Start a canvas, or ask AI for a first draft.</span>
-              <div className="cd-empty-acts">
-                <button className="btn btn--primary btn--lg" type="button"><Ic d={PLUS} size={14} />New canvas</button>
-                <button className="btn btn--ghost btn--lg cd-ask" type="button"><Spark size={12} color="var(--spark)" />Ask AI</button>
-              </div>
+          <article className="cd-ps-card cd-ps-feat">
+            <div className="cd-ps-feat-pic" aria-hidden="true">
+              <span className="cd-ps-paper"><Thumb art="brand" /></span>
             </div>
-          </div>
+            <div className="cd-ps-feat-txt">
+              <h3 className="cd-ps-h3"><span className="cd-ps-ico"><Ic d="M4.5 6V2.5h7V6M4.5 11.5h-1A1.5 1.5 0 0 1 2 10V7.5A1.5 1.5 0 0 1 3.5 6h9A1.5 1.5 0 0 1 14 7.5V10a1.5 1.5 0 0 1-1.5 1.5h-1M4.5 9.5h7v4h-7z" size={14} /></span>Print-ready</h3>
+              <p className="cd-ps-small">Flyers, posters and business cards, exported as PDFs a print shop will accept.</p>
+            </div>
+          </article>
         </div>
+        <p className="cd-hero-cap">
+          Left: the four start cards on the Docs page. Right: a feature card from the home page — a 180 px
+          picture, then an icon tile, a display-face title and one small paragraph.
+        </p>
 
         <h2 data-no>Right and wrong</h2>
         <div className="cd-compare">
           <figure className="cd-case">
-            <div className="cd-case-slot"><Card c={{ name: "Homepage", art: "home", meta: "Edited 2 min ago by Tereza", people: ["T"] }} /></div>
-            <figcaption><strong className="cd-ok">Right</strong> The picture, the name, a plain time and a face. Everything technical waits under Advanced in the canvas's own panel.</figcaption>
+            <div className="cd-case-slot"><Card c={CANVASES[0]} /></div>
+            <figcaption><strong className="cd-ok">Right</strong> The picture, the name, the project and a plain time. Everything technical waits under Advanced in the canvas's own panel.</figcaption>
           </figure>
           <figure className="cd-case">
             <div className="cd-case-slot">
               <article className="cd-card cd-wrong">
-                <div className="cd-thumb cd-wrong-thumb"><span className="cd-wrong-stamp">IDLE</span></div>
-                <div className="cd-body">
+                <div className="cd-card-main">
+                  <span className="cd-pic"><span className="cd-thumb cd-wrong-thumb"><span className="cd-wrong-stamp">IDLE</span></span></span>
                   <strong className="cd-wrong-mono">ui/homepage.tsx</strong>
                   <span className="cd-meta cd-wrong-mono">a3f9c21 · main · 2026-10-05T19:42</span>
                 </div>
@@ -311,7 +228,7 @@ export default function ComponentsCards() {
       </main>
       <footer className="specimen-ft">
         <span>maude-v2 · cards</span>
-        <span>Thumbnail-first · loading card lives in skeletons.tsx</span>
+        <span>Home card · starters · site cards — the three that ship</span>
       </footer>
     </>
   );

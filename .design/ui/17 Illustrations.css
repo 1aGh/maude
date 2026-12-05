@@ -1,0 +1,61 @@
+/* 17 Illustrations — the board's own layout. Tokens only; the drawings come from system/maude-v2/preview/_pencil. */
+.il { background: var(--bg-0); color: var(--fg-0); height: 100%; padding: var(--space-8); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-6); font-family: var(--font-body); }
+.il-head { display: flex; flex-direction: column; gap: var(--space-2); max-width: 980px; }
+.il-head p { margin: 0; color: var(--fg-1); }
+.il-head h2 { margin: 0; }
+.il-grid { display: grid; gap: var(--space-5); }
+.il-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.il-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.il-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.il-grid--6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.il-fig { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.il-fig .illo { width: 100%; }
+.il-fig figcaption { display: flex; flex-direction: column; gap: var(--space-1); }
+.il-fig figcaption span { color: var(--fg-2); }
+.il-tile { background: var(--bg-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.il-tile h3 { margin: 0; }
+.il-tile p, .il-tile li { margin: 0; color: var(--fg-1); }
+.il-tile ul { margin: 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); }
+.il-old { background: var(--bg-0); border-radius: var(--radius-md); display: grid; place-items: center; padding: var(--space-2); }
+.il-old svg, .il-old img { width: 100%; height: auto; display: block; }
+.il-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.il-centre { justify-content: center; align-items: center; }
+.il-table { width: 100%; border-collapse: collapse; }
+.il-table th, .il-table td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+.il-table th { color: var(--fg-2); font-weight: var(--weight-medium); }
+.il-table td { color: var(--fg-1); }
+.il-table td:first-child { color: var(--fg-0); font-weight: var(--weight-medium); white-space: nowrap; }
+.il-yes { color: var(--status-success-text); }
+.il-no { color: var(--status-error-text); }
+.il-warn { color: var(--status-warn-text); }
+.il-vs { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--space-5); align-items: center; }
+.il-vs-arrow { color: var(--fg-2); }
+.il-demo { background: var(--bg-0); border-radius: var(--radius-md); padding: var(--space-3); }
+.il-demo svg { display: block; width: 100%; height: auto; }
+.il-dark { border-radius: var(--radius-lg); padding: var(--space-5); background: var(--bg-0); color: var(--fg-0); }
+
+/* in use */
+.il-panel { width: 300px; background: var(--bg-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: var(--space-5) var(--space-4); display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center; }
+.il-panel p { margin: 0; color: var(--fg-1); }
+.il-hero { background: var(--bg-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); padding: var(--space-7); display: grid; grid-template-columns: 1fr 1.15fr; gap: var(--space-6); align-items: center; }
+.il-hero h3 { margin: 0; font-family: var(--font-display); font-size: var(--type-3xl); line-height: var(--lh-3xl); letter-spacing: var(--tracking-tight); }
+.il-hero p { margin: 0; color: var(--fg-1); font-size: var(--type-md); line-height: var(--lh-md); }
+.il-post { aspect-ratio: 1; background: var(--palette-1); border-radius: var(--radius-lg); padding: var(--space-6); display: flex; flex-direction: column; justify-content: space-between; color: var(--palette-ink); }
+.il-post .illo { --illo-ink: var(--palette-ink); }
+.il-post strong { font-family: var(--font-display); font-size: var(--type-2xl); line-height: var(--lh-2xl); letter-spacing: var(--tracking-tight); }
+
+/* spike */
+.il-stage { background: var(--bg-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.il-stage b { font-weight: var(--weight-semibold); }
+.il-stage span { color: var(--fg-2); }
+.il-track { position: relative; height: 26px; background: var(--bg-3); border-radius: var(--radius-sm); overflow: hidden; }
+.il-seg { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 var(--space-2); color: var(--fg-0); border-right: 1px solid var(--bg-1); white-space: nowrap; overflow: hidden; }
+.il-seg--construction { background: var(--bg-4); }
+.il-seg--colour { background: var(--palette-1); color: var(--palette-ink); }
+.il-seg--contour { background: var(--palette-5); color: var(--palette-ink); }
+.il-seg--detail { background: var(--palette-3); color: var(--palette-ink); }
+.il-seg--hatch { background: var(--palette-6); color: var(--palette-ink); }
+.il-seg--accent { background: var(--palette-4); color: var(--palette-ink); }
+.il-beat { display: grid; grid-template-columns: 150px 1fr; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--border-subtle); }
+.il-beat b { font-weight: var(--weight-semibold); }
+.il-beat span { color: var(--fg-1); }

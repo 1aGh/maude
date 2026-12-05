@@ -8,10 +8,19 @@
  *   .btn--spark · .kbd · .row-item · .chip.
  * COMPOSITION: hero = the first-run Home ("What shall we make?") — an Ask-AI prompt and
  *   three starter suggestions that land with a spring, with numbered notes anchored to
- *   each part · six empty surfaces from the real app (empty canvas, AI chat panel, no
- *   search results, no comments yet, version history, shared with you) · the anatomy of
- *   one empty state · "Voice — keep or kill" (good copy vs corporate / dev-jargon copy)
- *   + the CONTRACT §3 words (say / not) · where play stops (empty state vs error).
+ *   each part · nine empty surfaces from the real app, with the words of
+ *   apps/studio/client/v2/empty/empty-copy.js (empty canvas, AI chat panel, no search
+ *   results, no comments yet, all comments resolved, no images, version history, trash,
+ *   shared with you) · the anatomy of one empty state · "Voice — keep or kill" (good copy
+ *   vs corporate / dev-jargon copy) + the CONTRACT §3 words (say / not) · where play stops
+ *   (empty state vs error).
+ * THE APP'S BLOCK (v2/empty/empty.jsx · empty.css): picture OR one 18 px glyph on a 36 px
+ *   tile · the situation (rounded) · the next step · chips · the action(s) · a fine line.
+ *   A picture is 240 px on the canvas, 168–176 px in a panel, 150 px in Search (⌘K).
+ *   Where the app draws a spot, this page draws the matching hand-drawn scene
+ *   (<Illo parts={scene(name)} />, ./_pencil + ./_illo-scenes). The scenes are built in the
+ *   design system; the app still draws its older spots in the same places and sizes.
+ *   Surfaces with no picture in the app (Version history, Trash) keep the glyph.
  * CONTRACT: the Home question is --type-3xl · --font-rounded · --w-semibold · tracking 0; the
  *   no-results line is CONTRACT §4 word for word; the app never says "we" or names itself
  *   (sole exception: "What shall we make?"); one action per empty state; toolbar in order.
@@ -34,6 +43,8 @@ import type { ReactNode } from "react";
 import "./_layout.css";
 import "./empty-state.css";
 import { Mark, Spark, SpecimenHeader } from "./_specimen-controls";
+import { Illo, PencilDefs } from "./_pencil";
+import { scene } from "./_illo-scenes";
 
 /* ─── Icons — lifted from the maude-v2 family (16-unit grid, 1.5 rounded stroke) ── */
 const PATHS: Record<string, ReactNode> = {
@@ -68,6 +79,7 @@ const PATHS: Record<string, ReactNode> = {
   pen: (<><path d="M10.25 3.25l2.5 2.5L6 12.5l-3.25.75.75-3.25z" /><path d="M8.75 4.75l2.5 2.5" /></>),
   more: (<g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.1" /><circle cx="8" cy="8" r="1.1" /><circle cx="12.5" cy="8" r="1.1" /></g>),
   close: <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />,
+  trash: <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2M7 7v4M9 7v4" />,
   warn: (
     <>
       <path d="M8 2.75l5.75 10H2.25z" />
@@ -183,10 +195,12 @@ function EmptyCanvas() {
   return (
     <div className="stage es-case-stage">
       <div className="es-oncanvas">
+        <Illo parts={scene("canvas")} width={240} className="es-illo" />
         <strong className="es-sit">Your canvas is ready.</strong>
         <span className="es-next">Ask AI for a first draft, or start drawing.</span>
         <div className="es-acts">
           <button className="btn btn--spark btn--sm" type="button"><Spark size={10} color="var(--spark-fg)" /> Ask AI</button>
+          <button className="btn btn--ghost btn--sm" type="button">New artboard</button>
         </div>
       </div>
       <div className="island dock es-mini-dock" role="toolbar" aria-label="Toolbar">
@@ -229,15 +243,12 @@ function EmptySearch() {
           <span className="es-q">pricng</span>
           <span className="kbd">esc</span>
         </div>
-        <div className="es-panel-empty es-panel-empty--left">
+        <div className="es-panel-empty es-panel-empty--palette">
+          <Illo parts={scene("none")} width={150} className="es-illo" />
           <strong className="es-sit es-sit--sm">Nothing called “pricng”.</strong>
           <span className="es-next">Try another word, or ask AI to find it.</span>
+          <button className="btn btn--spark btn--sm" type="button"><Spark size={10} color="var(--spark-fg)" /> Ask AI to find it</button>
         </div>
-        <div className="es-palette-list">
-          <p className="island-title">Did you mean</p>
-          <div className="row-item" aria-current="true"><span className="thumb es-tn-green" />Pricing <span className="es-row-meta">Studio site</span></div>
-        </div>
-        <div className="es-palette-ft"><button className="btn btn--spark btn--sm" type="button"><Spark size={10} color="var(--spark-fg)" /> Ask AI to find it</button></div>
       </div>
     </div>
   );
@@ -252,10 +263,31 @@ function EmptyComments() {
           <button className="icon-btn" type="button" aria-label="Close comments"><Ico id="close" /></button>
         </div>
         <div className="es-panel-empty">
-          <span className="es-glyph"><Ico id="comment" size={18} /></span>
+          <Illo parts={scene("comment")} width={168} className="es-illo" />
           <strong className="es-sit es-sit--sm">No comments on Homepage yet.</strong>
           <span className="es-next">Press <span className="kbd">C</span>, then click anywhere on the canvas to leave one.</span>
           <button className="btn btn--ghost btn--sm" type="button"><Ico id="share" /> Share for feedback</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A floating panel with one empty block in it — the app's `Empty` (picture or glyph · situation · next · action). */
+function PanelCase({ title, close, pic, glyph, sit, next, action }: { title: string; close: string; pic?: "done" | "image"; glyph?: string; sit: string; next: string; action?: ReactNode }) {
+  return (
+    <div className="stage es-case-stage">
+      <div className="island island--pad es-panel es-panel--right">
+        <div className="es-panel-hd es-panel-hd--split">
+          <span>{title}</span>
+          <button className="icon-btn" type="button" aria-label={close}><Ico id="close" /></button>
+        </div>
+        <div className="es-panel-empty">
+          {pic ? <Illo parts={scene(pic)} width={168} className="es-illo" /> : null}
+          {!pic && glyph ? <span className="es-glyph"><Ico id={glyph} size={18} /></span> : null}
+          <strong className="es-sit es-sit--sm">{sit}</strong>
+          <span className="es-next">{next}</span>
+          {action}
         </div>
       </div>
     </div>
@@ -299,11 +331,38 @@ function EmptyShared() {
 }
 
 const CASES = [
-  { name: "Empty canvas", where: "a new canvas, before anything is on it", note: "AI is the next step, so the one action is spark; drawing is the toolbar.", el: <EmptyCanvas /> },
-  { name: "AI chat panel", where: "the AI chat panel, first open", note: "Suggestions are written as things you'd say.", el: <EmptyAiPanel /> },
-  { name: "No search results", where: "Search (⌘K), when nothing matches", note: "The CONTRACT line, word for word, then the closest match.", el: <EmptySearch /> },
-  { name: "No comments yet", where: "the comments panel on a canvas", note: "Teach the shortcut in the sentence itself.", el: <EmptyComments /> },
-  { name: "Version history", where: "a canvas that was just created", note: "Nothing to do — so no button. Just reassurance.", el: <EmptyHistory /> },
+  { name: "Empty canvas", where: "a new canvas · picture 240 px · scene(\"canvas\")", note: "Ask AI is the filled action; New artboard is the quiet way in. Drawing is the toolbar.", el: <EmptyCanvas /> },
+  { name: "AI chat panel", where: "the AI chat panel, first open · no picture", note: "Suggestions are written as things you'd say.", el: <EmptyAiPanel /> },
+  { name: "No search results", where: "Search (⌘K) · picture 150 px · scene(\"none\")", note: "The CONTRACT line, word for word. The same block, 176 px wide, in the Canvases search.", el: <EmptySearch /> },
+  { name: "No comments yet", where: "Comments · picture 168 px · scene(\"comment\")", note: "Teach the shortcut in the sentence itself.", el: <EmptyComments /> },
+  {
+    name: "All done",
+    where: "Comments, every thread resolved · scene(\"done\")",
+    note: "The one celebration. In the app, sticky confetti sits behind it.",
+    el: <PanelCase title="Comments" close="Close comments" pic="done" sit="All done." next="Every comment on Homepage is resolved. They stay under Resolved, with their replies." />,
+  },
+  {
+    name: "No images",
+    where: "Assets, nothing imported · scene(\"image\")",
+    note: "The action is the AI's, so it carries the spark glyph.",
+    el: (
+      <PanelCase
+        title="Assets"
+        close="Close assets"
+        pic="image"
+        sit="No images or footage yet."
+        next="Drop photos, logos, video or music here — or anywhere on the canvas."
+        action={<button className="btn btn--spark btn--sm" type="button"><Spark size={10} color="var(--spark-fg)" /> Generate an image</button>}
+      />
+    ),
+  },
+  { name: "Version history", where: "a canvas that was just created · glyph, no picture", note: "Nothing to do — so no button. Just reassurance.", el: <EmptyHistory /> },
+  {
+    name: "Trash",
+    where: "Trash, nothing in it · glyph, no picture",
+    note: "Never a button here. The app has a trash scene built but shows the glyph.",
+    el: <PanelCase title="Trash" close="Close trash" glyph="trash" sit="Trash is empty." next="Canvases and artboards you move to the trash wait here until you clear them out." />,
+  },
   { name: "Shared with you", where: "Home, before anyone has shared", note: "Use real names; ghost cards show the shape to come.", el: <EmptyShared /> },
 ];
 
@@ -312,6 +371,7 @@ export default function EmptyState() {
 
   return (
     <>
+      <PencilDefs />
       <SpecimenHeader crumbs={["Brand & voice", "Empty states"]} />
       <main className="specimen">
         <section className="specimen-title">
@@ -325,7 +385,8 @@ export default function EmptyState() {
         <dl className="specimen-meta">
           <div><dt>Home question</dt><dd>Rounded · --type-3xl · semibold · tracking 0</dd></div>
           <div><dt>Situation line</dt><dd>SF Pro Rounded · --type-lg</dd></div>
-          <div><dt>Structure</dt><dd>what's missing · what to do · one action</dd></div>
+          <div><dt>Structure</dt><dd>picture or glyph · what's missing · what to do · one action</dd></div>
+          <div><dt>Picture</dt><dd>240 px on the canvas · 168 px in a panel · 150 px in Search</dd></div>
           <div><dt>Spark</dt><dd>only when the AI is the next step</dd></div>
           <div><dt>Motion</dt><dd>one spring, on Home only</dd></div>
         </dl>
@@ -345,7 +406,12 @@ export default function EmptyState() {
         </ol>
 
         {/* ── Variants ───────────────────────────────────────────────────── */}
-        <h2 data-no>Every empty surface<span className="h2-aside">same three parts, sized to where they live</span></h2>
+        <h2 data-no>Every empty surface<span className="h2-aside">the same block, sized to where it lives</span></h2>
+        <p>
+          The words are the app's own. The pictures are the hand-drawn scenes from the Illustration specimen, at the
+          sizes the app uses; they are built in the design system, and the app still draws its older spots in the
+          same places.
+        </p>
         <div className="es-cases">
           {CASES.map((c) => (
             <figure className="es-case" key={c.name}>
@@ -365,7 +431,7 @@ export default function EmptyState() {
           <div className="stage es-anatomy-stage">
             <div className="island island--pad es-panel es-anatomy-panel">
               <div className="es-panel-empty">
-                <span className="es-glyph es-a-anchor"><Ico id="comment" size={18} /><Pin n={1} /></span>
+                <span className="es-a-anchor es-a-pic"><Illo parts={scene("comment")} width={168} className="es-illo" /><Pin n={1} /></span>
                 <strong className="es-sit es-sit--sm es-a-anchor">No comments on Homepage yet.<Pin n={2} /></strong>
                 <span className="es-next es-a-anchor">Press <span className="kbd">C</span>, then click anywhere on the canvas to leave one.<Pin n={3} /></span>
                 <span className="es-a-anchor es-a-btn"><button className="btn btn--ghost btn--sm" type="button"><Ico id="share" /> Share for feedback</button><Pin n={4} /></span>
@@ -375,7 +441,7 @@ export default function EmptyState() {
           <ol className="es-spec">
             <li>
               <span className="es-pin">1</span>
-              <div><strong>Glyph</strong><span>Optional. One 18 px icon from the family, in <code>--fg-2</code>. The spark replaces it only when the AI is the next step.</span></div>
+              <div><strong>Picture or glyph</strong><span>Optional, never both. A scene at 168 px in a panel and 240 px on the canvas — or, where there is no scene, one 18 px icon in <code>--fg-2</code> on a 36 px <code>--bg-3</code> tile.</span></div>
             </li>
             <li>
               <span className="es-pin">2</span>

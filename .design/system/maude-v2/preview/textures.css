@@ -42,9 +42,4 @@
 }
 .tx-patterns img { display: block; width: 100%; height: auto; }
 
-.tx-spots { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-4); margin: 0 0 var(--space-6); }
-.tx-spot { margin: 0; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
-.tx-spot img { width: 100%; height: auto; aspect-ratio: 3 / 2; }
-.tx-spot figcaption { display: flex; flex-direction: column; gap: var(--space-1); }
-.tx-spot strong { font-family: var(--font-rounded); font-size: var(--type-md); }
-.tx-spot span { font-size: var(--type-sm); color: var(--fg-1); line-height: var(--lh-sm); max-width: 60ch; }
+/* The illustration pointer uses the shared .ill-* helpers (./illustration.css). */
