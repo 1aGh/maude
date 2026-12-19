@@ -111,6 +111,17 @@ pub fn read_crash_log(app: tauri::AppHandle, webview: tauri::Webview, name: Stri
     Ok(scrubbed)
 }
 
+/// A panic that is not a crash: tiny_http 0.12 `client.rs` unwraps the socket's `peer_addr()`, which macOS
+/// answers with EINVAL (os error 22) when the peer hung up before the request was parsed (a port probe, a
+/// cancelled fetch). It kills one worker of tiny_http's pool, which the pool replaces; the loopback servers
+/// (token bridge, notify) keep serving and the app keeps running. Logging it as a crash filled every bug
+/// report with three "crashes" that were none (#240, #241 attachments).
+pub(crate) fn is_benign_panic(location: &str, msg: &str) -> bool {
+    location.contains("tiny_http-")
+        && location.contains("client.rs")
+        && (msg.contains("code: 22") || msg.contains("os error 22"))
+}
+
 /// Install the panic hook. Chains the default hook (so stderr still shows the panic),
 /// then — IF crash reporting is opted in — appends a scrubbed report to a local file.
 /// Call once, early in `setup`, after `prefs::init`.
@@ -150,6 +161,9 @@ pub fn install(app: &tauri::AppHandle) {
             .location()
             .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
             .unwrap_or_default();
+        if is_benign_panic(&location, &msg) {
+            return;
+        }
         let bt = Backtrace::force_capture();
 
         let report = format!(
@@ -161,4 +175,23 @@ pub fn install(app: &tauri::AppHandle) {
             let _ = f.write_all(report.as_bytes());
         }
     }));
+}
+
+#[cfg(test)]
+mod benign_panic_tests {
+    use super::is_benign_panic;
+
+    #[test]
+    fn tiny_http_peer_addr_einval_is_not_a_crash() {
+        let loc = "/Users/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/client.rs:153:40";
+        let msg = r#"called `Result::unwrap()` on an `Err` value: Os { code: 22, kind: InvalidInput, message: "Invalid argument" }"#;
+        assert!(is_benign_panic(loc, msg));
+    }
+
+    #[test]
+    fn other_panics_still_log() {
+        assert!(!is_benign_panic("src/lib.rs:10:5", "code: 22"));
+        let loc = "/x/tiny_http-0.12.0/src/client.rs:153:40";
+        assert!(!is_benign_panic(loc, "called `Option::unwrap()` on a `None` value"));
+    }
 }
