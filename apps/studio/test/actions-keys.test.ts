@@ -93,8 +93,16 @@ describe('chordFromEvent() — the DOM event table', () => {
       '⌘0',
     ],
     ['⌘,', { key: ',', code: 'Comma', metaKey: true }, '⌘,'],
-    ['#232 US ⇧⌘. (types ">") → ⇧⌘.', { key: '>', code: 'Period', metaKey: true, shiftKey: true }, '⇧⌘.'],
-    ['#232 Czech QWERTZ ⇧⌘. (types ":") → ⇧⌘.', { key: ':', code: 'Period', metaKey: true, shiftKey: true }, '⇧⌘.'],
+    [
+      '#232 US ⇧⌘. (types ">") → ⇧⌘.',
+      { key: '>', code: 'Period', metaKey: true, shiftKey: true },
+      '⇧⌘.',
+    ],
+    [
+      '#232 Czech QWERTZ ⇧⌘. (types ":") → ⇧⌘.',
+      { key: ':', code: 'Period', metaKey: true, shiftKey: true },
+      '⇧⌘.',
+    ],
     ['⌘. stays ⌘.', { key: '.', code: 'Period', metaKey: true }, '⌘.'],
     ['dead key → e.code', { key: 'Dead', code: 'KeyE', altKey: true }, '⌥E'],
     ['non-Latin layout letter → e.code', { key: 'е', code: 'KeyT' }, 'T'],

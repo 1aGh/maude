@@ -499,7 +499,11 @@ export default function TimelinePanel({
       const startH = Math.min(height || 216, timelineMaxHeight(window.innerHeight));
       const onMove = (ev) => {
         onResize?.(
-          clamp(startH + (startY - ev.clientY), TIMELINE_MIN_HEIGHT, timelineMaxHeight(window.innerHeight))
+          clamp(
+            startH + (startY - ev.clientY),
+            TIMELINE_MIN_HEIGHT,
+            timelineMaxHeight(window.innerHeight)
+          )
         );
       };
       const onUp = () => {
