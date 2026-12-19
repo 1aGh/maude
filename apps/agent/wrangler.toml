@@ -54,19 +54,19 @@ workers_dev = true
 [[containers]]
 class_name = "AgentClaude"
 # Written by scripts/bump-version.sh; asserted against the release tag in CI (agent-image.yml).
-image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-claude:v2.4.12"
+image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-claude:v2.4.13"
 max_instances = 2
 instance_type = "standard-1"
 
 [[containers]]
 class_name = "AgentCodex"
-image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-codex:v2.4.12"
+image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-codex:v2.4.13"
 max_instances = 2
 instance_type = "standard-1"
 
 [[containers]]
 class_name = "AgentGemini"
-image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-gemini:v2.4.12"
+image = "registry.cloudflare.com/b5b596efe65abb732777c7171dc18145/maude-agent-gemini:v2.4.13"
 max_instances = 2
 instance_type = "standard-1"
 
