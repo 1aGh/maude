@@ -126,6 +126,15 @@ function displayNameOf(seq, i) {
 }
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
+/** #241 — the tallest a dragged timeline may be: 55 % of the window (never under its own 266 px of parts, never
+ *  over 640). A fixed 640 covered the whole canvas in a small window, the grip went under the top bar and the
+ *  timeline could no longer be made smaller. timeline.css caps the island the same way. */
+export const TIMELINE_MIN_HEIGHT = 140;
+export function timelineMaxHeight(viewportH) {
+  const vh = Number.isFinite(viewportH) && viewportH > 0 ? viewportH : 900;
+  return Math.max(266, Math.min(640, Math.round(vh * 0.55)));
+}
+
 /** A song's name in words: its file name without the extension ("Hype instrumental.mp3" → "Hype instrumental"). */
 const songName = (label) => String(label ?? '').replace(/\.[a-z0-9]{2,4}$/i, '') || 'Music';
 
@@ -486,9 +495,12 @@ export default function TimelinePanel({
       e.stopPropagation();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       const startY = e.clientY;
-      const startH = height || 216;
+      // a height dragged in a taller window starts from what is drawn now, not from the stale number
+      const startH = Math.min(height || 216, timelineMaxHeight(window.innerHeight));
       const onMove = (ev) => {
-        onResize?.(clamp(startH + (startY - ev.clientY), 140, 640));
+        onResize?.(
+          clamp(startH + (startY - ev.clientY), TIMELINE_MIN_HEIGHT, timelineMaxHeight(window.innerHeight))
+        );
       };
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);

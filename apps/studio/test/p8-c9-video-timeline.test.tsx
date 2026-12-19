@@ -177,7 +177,7 @@ describe('what P8 C9 pinned in CSS', () => {
   });
 
   test('the Full panel is never shorter than head + body + foot (the shell default of 216 hung the foot out)', () => {
-    const at = css.indexOf('max-height: calc(100vh - 80px - 72px)');
+    const at = css.indexOf('max-height: max(266px, min(calc(100vh - 80px - 72px), 55vh))'); // #241
     expect(at).toBeGreaterThan(-1);
     const h = Number(/min-height:\s*(\d+)px/.exec(css.slice(at, css.indexOf('}', at)))?.[1]);
     expect(h).toBeGreaterThanOrEqual(12 + 28 + 8 + 168 + 8 + 30 + 12);
