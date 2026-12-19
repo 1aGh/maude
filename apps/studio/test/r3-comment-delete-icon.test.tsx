@@ -74,7 +74,11 @@ describe('the comment card: Delete comment is an icon in the action row', () => 
     expect(row).not.toBeNull();
     expect(row?.querySelector('[data-testid="comment-edit"]')).not.toBeNull();
     expect(row?.querySelector('[data-testid="comment-resolve-c_2"]')).not.toBeNull();
-    expect(row?.closest('.cm-thread__head-end')?.querySelector('.cm-thread__close')).not.toBeNull();
+    expect(row?.closest('.cm-thread__head-row')?.querySelector('.cm-thread__close')).not.toBeNull();
+    // #233 — Edit + Resolve + Delete is crowded: the actions take a row of their own, the × stays by the heading
+    const head = row?.closest('.cm-thread__head-row');
+    expect(head?.getAttribute('data-crowded')).toBe('true');
+    expect(head?.querySelector(':scope > .cm-thread__close')).not.toBeNull();
     // the old red text button is gone
     expect(host.textContent).not.toContain('Delete comment');
     expect(host.querySelector('.cm-btn--danger:not(.cm-btn--trash)')).toBeNull();

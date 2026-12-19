@@ -571,10 +571,31 @@
   margin-left: auto;
 }
 
-.cm-thread__head-end .cm-thread__close {
+.cm-thread__head-row > .cm-thread__close {
   margin-left: 0;
   align-self: center;
   flex: none;
+}
+
+/* #233 — crowded head: heading + × on row one, the actions on a row of their own, never ragged. */
+.cm-thread__head-row--crowded {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.cm-thread__head-row--crowded > .cm-thread__where {
+  order: 1;
+}
+.cm-thread__head-row--crowded > .cm-thread__close {
+  order: 2;
+  margin-left: auto;
+}
+.cm-thread__head-row--crowded > .cm-thread__head-end {
+  order: 3;
+  flex: 1 0 100%;
+  justify-content: flex-end;
+}
+.cm-thread__head-row--crowded .cm-thread__actions {
+  flex-wrap: nowrap;
 }
 
 .cm-thread__actions {

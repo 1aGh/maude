@@ -2013,6 +2013,17 @@ export function CommentThread({
     else setConvertLine(r?.error || 'That did not go through.');
   };
 
+  // #233 — with Re-attach / Edit + Resolve + Delete the actions no longer fit beside the heading in 320 px and
+  // wrapped into a ragged second row with the × stranded between. Crowded, the heading and × keep row one
+  // and the actions get a whole row of their own.
+  const headActions = canAct
+    ? 1 +
+      (onReattach && isElementAnchored(comment) ? 1 : 0) +
+      (mine && draft === null && !imported ? 1 : 0) +
+      (mine ? 1 : 0)
+    : 0;
+  const headCrowded = headActions >= 3;
+
   return (
     <div
       ref={dialogRef}
@@ -2027,7 +2038,10 @@ export function CommentThread({
     >
       <div className="cm-thread__head" id={headId}>
         {converted ? null : (
-          <div className="cm-thread__head-row">
+          <div
+            className={`cm-thread__head-row${headCrowded ? ' cm-thread__head-row--crowded' : ''}`}
+            data-crowded={headCrowded ? 'true' : undefined}
+          >
             {/* P8 C5: no sequence badge — the board's card opens with its words ("Pricing · Desktop"), and a
               pin wears its author's initial, not a number (the number stays on `data-seq`). */}
             {/* S9.22 (10 · co-comment-thread) — WHERE the thread is: the artboard it sits on, else the
@@ -2095,16 +2109,16 @@ export function CommentThread({
                   ) : null}
                 </span>
               ) : null}
-              <button
-                type="button"
-                className="cm-thread__close"
-                aria-label="Close thread"
-                title="Close · esc"
-                onClick={onClose}
-              >
-                ×
-              </button>
             </span>
+            <button
+              type="button"
+              className="cm-thread__close"
+              aria-label="Close thread"
+              title="Close · esc"
+              onClick={onClose}
+            >
+              ×
+            </button>
           </div>
         )}
         {!converted && where.chip ? (
