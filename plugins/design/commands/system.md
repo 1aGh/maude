@@ -137,6 +137,8 @@ with **Update N canvases** on the Design system canvas (or asks you for `maude d
 whose Dark follows Light, send the Light value only: the DS engine sets Dark (decision
 `v2-S10.21-dark-follows-in-engine`).
 
+A system on its Design system canvas (it has `revisions/head.json`) takes a token change as a waiting change: `maude design ds pending <ds> --set <file.json>`. Never Edit its `colors_and_type.css`, `tokens.json` or `preview/_components.css`: the app takes that write as a change made outside the app, and every canvas keeps rendering the published version, with nothing on it saying why, until the person keeps it (#237). If those files were written anyway (the person asked for the file itself, or you found out afterwards), **end your turn by saying so** in one line: "N tokens changed outside the app: press **Keep**, then **Update N canvases**. The dot on the system's row in Canvases opens it." After a `ds pending`, end the turn the same way with **Update N canvases** (or run `maude design ds publish <ds>` when the person asked you to apply it).
+
 A **folder system** (not converted: no `revisions/head.json`) has no waiting change — the `ds` verbs answer
 `ds-not-converted` and name its token file. Edit that CSS directly (`tokensCssRel` in `config.json`, default
 `system/<ds>/colors_and_type.css`; files are the API), then `maude design ds-check <ds> --emit` refreshes its

@@ -51,6 +51,8 @@ canvases** or `maude design ds publish <ds>`. A **folder system** (no `head.json
 `config.json`, default `system/<ds>/colors_and_type.css`), then run `maude design ds-check <ds> --emit` to refresh its
 `tokens.json`. Never edit `tokens.json`, `revisions/` or `head.json` by hand.
 
+A system on its Design system canvas (it has `revisions/head.json`) takes a token change as a waiting change: `maude design ds pending <ds> --set <file.json>`. Never Edit its `colors_and_type.css`, `tokens.json` or `preview/_components.css`: the app takes that write as a change made outside the app, and every canvas keeps rendering the published version, with nothing on it saying why, until the person keeps it (#237). If those files were written anyway (the person asked for the file itself, or you found out afterwards), **end your turn by saying so** in one line: "N tokens changed outside the app: press **Keep**, then **Update N canvases**. The dot on the system's row in Canvases opens it." After a `ds pending`, end the turn the same way with **Update N canvases** (or run `maude design ds publish <ds>` when the person asked you to apply it).
+
 Once the mode is resolved, **load the matching sub-doc** ([`_read.md`](./_read.md) or [`_bootstrap.md`](./_bootstrap.md)) and follow it. The sub-mode adaptations (`additional-ds`, `re-bootstrap`) are documented inside `_bootstrap.md`.
 
 ---
