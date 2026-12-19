@@ -98,11 +98,37 @@ describe('clusters count one per person per kind (Q7)', () => {
     expect(gathered?.items.map((e) => e.id).sort()).toEqual([a.id, b.id].sort());
     expect(gathered?.spot).toBe(stampSpotOf(a));
   });
+  test('#238 - a stamp on a tall artboard shows where it was put, not on the far bottom edge', () => {
+    // Cabinet Build: a 1600 x 1470 page; the stamp went down near its top. The cluster drew at the page's bottom
+    // edge, ~1000 px below the click and out of view, so "stamps can't be added".
+    const page = { x: 0, y: 0, w: 1600, h: 1470 };
+    const s = stampElement({
+      kind: 'yes',
+      who: { name: 'Michal' },
+      target: 'ab:cover',
+      x: 740,
+      y: 380,
+    });
+    const cl = clusterStamps([s], (t) => (t === 'ab:cover' ? page : null))[0];
+    expect(cl?.x).toBe(740 - STAMP_BOX / 2);
+    expect(cl?.y).toBe(380);
+  });
+  test('a bound cluster stays on its host when the host moved or shrank under it', () => {
+    const s = stampElement({ kind: 'yes', who: { name: 'Michal' }, target: B, x: 2000, y: 2000 });
+    const host = { x: 600, y: 190, w: 360, h: 203 };
+    const cl = clusterStamps([s], (t) => (t === B ? host : null))[0];
+    expect(cl?.x).toBeLessThanOrEqual(host.x + host.w - STAMP_BOX);
+    expect(cl?.x).toBeGreaterThanOrEqual(host.x);
+    expect(cl?.y).toBeLessThanOrEqual(host.y + host.h);
+    expect(cl?.y).toBeGreaterThanOrEqual(host.y);
+  });
   test('a bound cluster sits on its host; a free one on its first stamp', () => {
     const host = { x: 600, y: 190, w: 360, h: 203 };
     const bound = clusterStamps(five, (t) => (t === B ? host : null))[0];
     expect(bound?.x).toBeGreaterThanOrEqual(host.x);
-    expect(bound?.y).toBeGreaterThan(host.y + host.h - 60);
+    expect(bound?.x).toBeLessThanOrEqual(host.x + host.w);
+    expect(bound?.y).toBeGreaterThanOrEqual(host.y);
+    expect(bound?.y).toBeLessThanOrEqual(host.y + host.h);
     const free = clusterStamps(five)[0];
     expect(typeof free?.x).toBe('number');
   });

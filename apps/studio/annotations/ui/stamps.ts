@@ -111,9 +111,12 @@ const kindRank = (kind: string): number => {
   return i < 0 ? 99 : i;
 };
 
+/** `v` kept within [lo, hi]; a range too small to hold it gives `lo`. */
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(v, hi));
+
 /**
- * The faces + count to draw. `hostBox` finds the world box of a bound target so its cluster sits on the
- * host's bottom edge; without it (or for a free stamp) the cluster is where its first stamp is.
+ * The faces + count to draw: each cluster is where its first stamp was put. `hostBox` finds the world box of a
+ * bound target so its cluster never strays off the host (a moved or resized artboard).
  */
 export function clusterStamps(
   elements: Iterable<AnnotationElement>,
@@ -151,11 +154,15 @@ export function clusterStamps(
       who: whoOf(e),
     }));
     const shownW = faces.length * STAMP_BOX - (faces.length - 1) * 8;
+    // #238 - the cluster sits where its first stamp was put (where the ghost was when you clicked). It used to
+    // sit on the host's bottom edge: on a tall artboard that is far below the click and out of view, so a stamp
+    // seemed never to land. The host only keeps it on the host when that has moved or shrunk under it.
+    const at = { x: first.x as number, y: (first.y as number) + STAMP_BOX / 2 };
     out.push({
       spot,
       target,
-      x: host ? host.x + host.w / 2 - shownW / 2 : (first.x as number),
-      y: host ? host.y + host.h : (first.y as number) + STAMP_BOX / 2,
+      x: host ? clamp(at.x, host.x, host.x + host.w - shownW) : at.x,
+      y: host ? clamp(at.y, host.y, host.y + host.h) : at.y,
       count: list.length,
       faces,
       showCount: list.length > MAX_FACES,
