@@ -343,7 +343,9 @@ describe('GET /api/home', () => {
     // A sign-in starts the trial (S9.15), so the session exists before either answer is read.
     const { token } = await createSession(fx.env.DB, 'acct_me');
     const viaToken = await (await asMe()).text();
-    const viaCookie = await (await home(fx.env, { cookie: `__Host-maude_session=${token}` })).text();
+    const viaCookie = await (
+      await home(fx.env, { cookie: `__Host-maude_session=${token}` })
+    ).text();
     assert.equal(viaCookie, viaToken);
     // A device token that is present but dead is signed out — it does not fall
     // through to a browser cookie riding the same request.
@@ -404,7 +406,9 @@ describe('GET /api/home account.plan', () => {
     for (const leak of ['sub_secret', 'cus_secret', 'stripe', 'startedAt', 'endsAt', 'trial_'])
       assert.equal(text.includes(leak), false, leak);
     assert.equal(JSON.parse(text).account.plan.state, 'trialing');
-    const viaCookie = await (await home(fx.env, { cookie: `__Host-maude_session=${token}` })).json();
+    const viaCookie = await (
+      await home(fx.env, { cookie: `__Host-maude_session=${token}` })
+    ).json();
     assert.deepEqual(viaCookie.account.plan, JSON.parse(text).account.plan);
   });
 });

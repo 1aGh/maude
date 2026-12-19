@@ -4658,7 +4658,6 @@
       "label": "Report a bug…",
       "kind": "command",
       "exec": "shell",
-      "fromCanvas": true,
       "effect": "shared",
       "agent": {
         "path": "human",

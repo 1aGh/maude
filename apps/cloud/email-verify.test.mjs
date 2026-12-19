@@ -76,7 +76,10 @@ function post(env, path, fields, headers = {}) {
 
 async function signup(env, { email = 'alice@example.com', password = PASSWORD } = {}) {
   const res = await post(env, '/auth/signup', { email, password, disclosure: 'yes' });
-  return { res, session: /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1] };
+  return {
+    res,
+    session: /__Host-maude_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1],
+  };
 }
 
 function fakeIdToken(claims) {

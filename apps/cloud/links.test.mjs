@@ -69,7 +69,10 @@ async function fixture() {
 const get = (env, path, session) =>
   worker.fetch(
     new Request(`https://cloud.test${path}`, {
-      headers: { ...(session ? { cookie: `__Host-maude_session=${session}` } : {}), accept: 'text/html' },
+      headers: {
+        ...(session ? { cookie: `__Host-maude_session=${session}` } : {}),
+        accept: 'text/html',
+      },
     }),
     env
   );

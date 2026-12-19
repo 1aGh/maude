@@ -37,7 +37,7 @@ describe('07 · Advanced stays inside the island (ve-advanced)', () => {
     expect(rule(adv, '.tla-card--stack')).toMatch(/right:\s*var\(--float-gap/);
     expect(rule(adv, '.tla-card--stack')).toMatch(/width:\s*340px/);
     expect(tl).toMatch(
-      /\.tl-island \.tl-panel\[data-size="full"\]\s*\{[^}]*max-height:\s*calc\(100vh/
+      /\.tl-island \.tl-panel\[data-size="full"\]\s*\{[^}]*max-height:\s*max\(266px, min\(calc\(100vh/
     );
   });
 

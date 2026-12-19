@@ -138,7 +138,11 @@ const mint = (env, session, headers = {}) =>
   worker.fetch(
     new Request('https://cloud.test/projects/alligators/handoff', {
       method: 'POST',
-      headers: { cookie: `__Host-maude_session=${session}`, accept: 'application/json', ...headers },
+      headers: {
+        cookie: `__Host-maude_session=${session}`,
+        accept: 'application/json',
+        ...headers,
+      },
     }),
     env
   );

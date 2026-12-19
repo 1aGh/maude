@@ -305,8 +305,8 @@ export const APP_ACTIONS: ActionDef[] = [
     // Also the desktop app's Help ▸ Report a Bug… (native-menu.ts; the menu sends
     // `menu://action {id:'help.report-bug'}` and the webview runs the palette's row — V2-3.4).
     native: { menu: 'Help', order: 1 },
-    // #232 — ⇧⌘. opens it from anywhere, a text field and the canvas too (the reporter is usually mid-task).
-    fromCanvas: true,
+    // #232 — ⇧⌘. opens it from the shell, a text field too (the reporter is usually mid-task). Not forwarded from
+    // the canvas (the forward table is v1's list); in the desktop app the Help menu's accelerator catches it there.
     keys: [kb('⇧⌘.', 'global', { inText: true })],
     legacy: { palette: 'Report a bug…', menu: 'Report a bug…' },
   },

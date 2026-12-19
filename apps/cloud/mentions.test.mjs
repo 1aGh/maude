@@ -288,7 +288,10 @@ describe('POST /internal/mentions — only the project’s own cell', () => {
     const res = await worker.fetch(
       new Request(`https://cloud.test${MENTIONS_PATH}`, {
         method: 'POST',
-        headers: { cookie: `__Host-maude_session=${jonas.session}`, 'content-type': 'application/json' },
+        headers: {
+          cookie: `__Host-maude_session=${jonas.session}`,
+          'content-type': 'application/json',
+        },
         body: JSON.stringify({ tenant: 'alligators', ...mention() }),
       }),
       env

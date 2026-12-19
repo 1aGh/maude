@@ -317,7 +317,11 @@ test('cell: the headers the sidecar sends on a proposal and an asset upload reac
     gate,
     cellRequest('/api/file/assets/a.png', {
       method: 'PUT',
-      headers: { 'content-type': 'image/png', 'x-maude-content-sha256': sha, 'x-maude-expect-hash': 'none' },
+      headers: {
+        'content-type': 'image/png',
+        'x-maude-content-sha256': sha,
+        'x-maude-expect-hash': 'none',
+      },
       body: 'x',
     })
   );

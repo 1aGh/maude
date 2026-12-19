@@ -11,8 +11,8 @@ import { join } from 'node:path';
 
 import {
   _resetBuilderState,
-  builderHelper,
   buildCanvasSandboxed,
+  builderHelper,
   DEFAULT_BUILD_AS,
   workerCommand,
   workerEnv,

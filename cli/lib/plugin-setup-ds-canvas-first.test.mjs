@@ -42,8 +42,16 @@ test('a refused `ds make` falls back only for a format / unknown-verb refusal, n
 
 test('the fallback scaffold on a formatVersion 2 project ends in the V2 shape', () => {
   const boot = read('skills/design-system/_bootstrap.md');
-  const roster = boot.slice(boot.indexOf('# 000-scaffold-roster.yaml'), boot.indexOf('Reconciliation rule'));
-  for (const f of ['tokens.json', 'components.json', 'design-system.tsx', 'design-system.meta.json']) {
+  const roster = boot.slice(
+    boot.indexOf('# 000-scaffold-roster.yaml'),
+    boot.indexOf('Reconciliation rule')
+  );
+  for (const f of [
+    'tokens.json',
+    'components.json',
+    'design-system.tsx',
+    'design-system.meta.json',
+  ]) {
     assert.ok(roster.includes(`path: "${f}"`), `the scaffold roster names ${f}`);
   }
   assert.match(boot, /maude migrate v2 --json/);

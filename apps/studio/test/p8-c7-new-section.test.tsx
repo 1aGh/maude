@@ -99,7 +99,7 @@ describe('wiring', () => {
 
   test('canvas-lib watches the page body and draws the frame; the growth tag is screen-sized', () => {
     const lib = read('canvas-lib.tsx');
-    expect(lib).toContain('useNewSection(bodyRef');
+    expect(lib).toMatch(/useNewSection\(\s*bodyRef/);
     expect(lib).toContain('<ArtboardNewSection');
     expect(read('artboard-growth-tag.tsx')).toContain('var(--dc-zoom, 1)');
   });
