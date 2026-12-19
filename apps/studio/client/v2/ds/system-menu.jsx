@@ -60,6 +60,24 @@ export function systemMenuItems({ row, rows = [], canEdit = true, has = () => fa
       label: 'Preview in…',
       action: { id: 'ds.preview', params: { from: row.dsName } },
     });
+  // #237 — something waits on the system (the row's changes dot): an outside change is kept or undone on its
+  // Design system canvas (the inspector's card); kept or waiting values open Update N canvases (ds.publish)
+  if (row.changes && canEdit && (row.changes.kind === 'outside' || has('ds.publish')))
+    items.push(
+      row.changes.kind === 'outside'
+        ? {
+            id: 'changes',
+            label: 'Review the outside change…',
+            note: row.changes.title,
+            action: { id: 'ds.go-to', params: { ds: row.dsName } },
+          }
+        : {
+            id: 'changes',
+            label: 'Update canvases…',
+            note: row.changes.title,
+            action: { id: 'ds.publish', params: { ds: row.dsName } },
+          }
+    );
   // S10.15b — a system that needs bringing up (the row's amber dot) offers it here too
   if (row.amber && canEdit && has('ds.upgrade'))
     items.push({

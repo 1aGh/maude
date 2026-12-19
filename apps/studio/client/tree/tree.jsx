@@ -1416,6 +1416,13 @@ export function Sidebar({
               onBringUp={
                 onDsAction && !readOnly ? (ds) => onDsAction('ds.upgrade', { ds }) : undefined
               }
+              // #237 — the changes dot: an outside change is kept or undone on the system's Design system canvas
+              // (the inspector's card); kept / waiting values open Update N canvases (ds.publish → review sheet)
+              onChanges={
+                onDsAction && !readOnly
+                  ? (ds, kind) => onDsAction(kind === 'update' ? 'ds.publish' : 'ds.go-to', { ds })
+                  : undefined
+              }
               renaming={renamingDs}
               onRename={(row, label) => onDsAction?.('ds.rename', { ds: row.dsName, label })}
               onRenameDone={() => setRenamingDs(null)}

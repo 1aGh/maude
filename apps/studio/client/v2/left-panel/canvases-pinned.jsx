@@ -102,6 +102,8 @@ export function DsPinnedRows({
   onMenu,
   onMake,
   onBringUp,
+  // #237 — the changes dot's door: (ds, 'outside' | 'update') → Keep / Undo, or Update N canvases
+  onChanges,
   renaming = null,
   onRename,
   onRenameDone,
@@ -175,12 +177,23 @@ export function DsPinnedRows({
               data-default={r.isDefault ? 'true' : undefined}
               aria-current={on ? 'true' : undefined}
               title={r.sub ? `${r.label} — ${r.tip ?? r.sub}` : 'Open the design system'}
-              onClick={(e) =>
-                // S10.15b: the amber dot is the door to "Bring it up to the schema?"; the rest of the row opens the system
-                onBringUp && r.amber && e.target?.closest?.('[data-testid="canvases-ds-row-warn"]')
-                  ? onBringUp(r.dsName)
-                  : onOpen(r.dsName)
-              }
+              onClick={(e) => {
+                // S10.15b: the amber dot is the door to "Bring it up to the schema?"; #237: the changes dot is the door
+                // to the review of what waits; the rest of the row opens the system
+                if (
+                  onBringUp &&
+                  r.amber &&
+                  e.target?.closest?.('[data-testid="canvases-ds-row-warn"]')
+                )
+                  return onBringUp(r.dsName);
+                if (
+                  onChanges &&
+                  r.changes &&
+                  e.target?.closest?.('[data-testid="canvases-ds-row-changes"]')
+                )
+                  return onChanges(r.dsName, r.changes.kind);
+                return onOpen(r.dsName);
+              }}
             >
               <span className="lp-ds-ic">
                 <StIcon name="system" size={14} />
@@ -209,6 +222,17 @@ export function DsPinnedRows({
                   aria-label={r.amber.title}
                   title={onBringUp ? `${r.amber.title} — click to bring it up` : r.amber.title}
                   data-act={onBringUp ? 'bring-up' : undefined}
+                />
+              ) : null}
+              {r.changes ? (
+                <span
+                  className="lp-ds-changes"
+                  data-testid="canvases-ds-row-changes"
+                  data-kind={r.changes.kind}
+                  role="img"
+                  aria-label={r.changes.title}
+                  title={onChanges ? `${r.changes.title} — click to review` : r.changes.title}
+                  data-act={onChanges ? 'review' : undefined}
                 />
               ) : null}
             </button>

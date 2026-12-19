@@ -11,6 +11,8 @@
 //     "Default"   the system NEW canvases start in (the tooltip and the menu spell it out: "default for new canvases");
 //                 the menu's "used by this canvas" is a different thing — the open canvas's own system
 //   amber dot      a system made before the schema (level 11), or one missing more than the functional roles
+//   changes dot    something waits on the system (#237): a file changed outside the app (Keep / Undo, on its
+//                  Design system canvas), or kept / waiting values (Update N canvases)
 //   no system      "Make a design system" (while the person can edit)
 
 const canvasesWord = (n) => `${n} ${n === 1 ? 'canvas' : 'canvases'}`;
@@ -37,6 +39,27 @@ export function dsAmber(state) {
   return null;
 }
 
+/** The words behind a row's "changes waiting" dot, or null (#237). An outside change comes first: it has to be kept
+ *  (or undone) before anything waits to update canvases. `state` is a use-ds-state.js row. */
+export function dsChanges(state) {
+  if (!state || typeof state !== 'object') return null;
+  const o = state.outside;
+  if (o && (o.tokens > 0 || o.files > 0)) {
+    const what =
+      o.tokens > 0
+        ? `${o.tokens === 1 ? '1 token' : `${o.tokens} tokens`} changed outside the app`
+        : 'Files changed outside the app';
+    return { kind: 'outside', title: `${what} — Keep or Undo` };
+  }
+  const n = Number.isFinite(state.waiting) ? state.waiting : 0;
+  if (n > 0)
+    return {
+      kind: 'update',
+      title: `${n} ${n === 1 ? 'change' : 'changes'} waiting — Update canvases`,
+    };
+  return null;
+}
+
 /** The deepest folder (group root stripped) that holds every one of `files`, or '' when they share none. */
 function commonFolder(files, groupRoots) {
   const dirs = files.map((f) => {
@@ -56,7 +79,7 @@ function commonFolder(files, groupRoots) {
 }
 
 /**
- * Add the second line, the count, the default flag and the amber dot to `rows` ({ dsName, label }).
+ * Add the second line, the count, the default flag, the amber dot and the changes dot to `rows` ({ dsName, label }).
  * @param {{ designSystems?: { name: string, path?: string, label?: string }[],
  *           canvasDesignSystems?: Record<string, string>, defaultDs?: string | null,
  *           designRel?: string, state?: Record<string, { label?: string, level?: number, reasons?: string[] }> }} info
@@ -121,6 +144,7 @@ export function decorateRows(rows, groups, info) {
       isDefault,
       draft: total > 1 && files.length === 0,
       amber,
+      changes: dsChanges(st),
       inUse: files.length > 0,
       grouped: inUse > 1,
     };

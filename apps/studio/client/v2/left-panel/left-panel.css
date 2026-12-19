@@ -436,6 +436,22 @@
     border-radius: 50%;
     background: var(--status-warn);
   }
+  /* #237 — something waits on the system: an outside change to Keep or Undo, or values to Update canvases */
+  .lp-ds-changes {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .lp-ds-changes[data-act="review"] {
+    cursor: pointer;
+    outline: 4px solid transparent;
+    transition: outline-color var(--dur-flip) var(--ease-out);
+  }
+  .lp-ds-changes[data-act="review"]:hover {
+    outline-color: var(--accent-soft);
+  }
   .lp-ds-more {
     appearance: none;
     flex: none;
