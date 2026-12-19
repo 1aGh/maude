@@ -261,7 +261,8 @@
           "id": "report_bug",
           "action": "help.report-bug",
           "label": "Report a Bug…",
-          "exec": "shell"
+          "exec": "shell",
+          "accel": "CmdOrCtrl+Shift+."
         }
       ]
     }

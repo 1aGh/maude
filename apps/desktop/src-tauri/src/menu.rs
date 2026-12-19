@@ -557,7 +557,7 @@ mod tests {
                 ("Window".into(), "select_tab_7".into(), Some("CmdOrCtrl+7".into())),
                 ("Window".into(), "select_tab_8".into(), Some("CmdOrCtrl+8".into())),
                 ("Window".into(), "select_tab_last".into(), Some("CmdOrCtrl+9".into())),
-                ("Help".into(), "report_bug".into(), None),
+                ("Help".into(), "report_bug".into(), Some("CmdOrCtrl+Shift+.".into())),
             ]
         );
         // No two items share an accelerator.

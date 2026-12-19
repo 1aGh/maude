@@ -154,6 +154,8 @@ export function chordFromEvent(e: KeyEventLike): Chord {
     // Read from `e.code`, so a layout that types '/' with ⇧ on ANOTHER key (Czech: ⇧ú, German: ⇧7)
     // still gets '/'.
     else if (key === '/' && e.shiftKey && e.code === 'Slash' && !e.altKey) key = '?';
+    // #232 — ⇧⌘ on the period key is ⇧⌘. on every layout: US types '>' there, Czech QWERTZ ':'.
+    else if (e.code === 'Period' && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey) key = '⇧.';
   } else if (e.code) {
     const m = /^Key([A-Z])$/.exec(e.code) ?? /^Digit(\d)$/.exec(e.code);
     key = m ? m[1] : (CODE_KEY[e.code] ?? key);
@@ -162,8 +164,10 @@ export function chordFromEvent(e: KeyEventLike): Chord {
   // types ')' there and Czech QWERTZ '0', so the physical key is the only chord both agree on.
   const shiftDigit = e.shiftKey && mods.size === 0 ? /^Digit(\d)$/.exec(e.code ?? '') : null;
   if (shiftDigit) key = shiftDigit[1];
+  const shiftPeriod = key === '⇧.';
+  if (shiftPeriod) key = '.';
   const shiftSignificant =
-    !!shiftDigit || /^[A-Z]$/.test(key) || NAMED_KEYS.has(key) || /^F\d/.test(key);
+    !!shiftDigit || shiftPeriod || /^[A-Z]$/.test(key) || NAMED_KEYS.has(key) || /^F\d/.test(key);
   if (e.shiftKey && shiftSignificant) mods.add('⇧');
   return MOD_ORDER.filter((m) => mods.has(m)).join('') + key;
 }

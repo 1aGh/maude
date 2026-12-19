@@ -943,6 +943,12 @@ export const CANVAS_KEYMAP: readonly KeyedAction[] = [
     ],
   },
   {
+    id: 'help.report-bug',
+    exec: 'shell',
+    fromCanvas: true,
+    keys: [{ chord: '⇧⌘.', layer: 'global', inText: true }],
+  },
+  {
     id: 'annotation.group',
     exec: 'canvas',
     keys: [
