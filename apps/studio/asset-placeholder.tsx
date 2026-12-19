@@ -229,6 +229,28 @@ const CSS = `
 .dc-absent-btn--quiet { background: transparent; color: var(--dc-absent-ink); box-shadow: inset 0 0 0 1px var(--dc-absent-edge); }
 `;
 
+/** #240 — the studio's floating bars sit over the canvas: the top bar's islands and, at the bottom, the tool bar
+ *  (and the toasts above it). A frame centred on a tall picture put its card ("Picture not found") under the tool
+ *  bar or off screen. The card is centred in the part of the frame that is visible between these insets. */
+export const FRAME_CARD_INSETS = { top: 80, bottom: 112 } as const;
+const FRAME_CARD_MIN = 96; // the card's own height and a little: less room than that and the frame stays centred
+
+/** The padding that centres a frame's card in the frame's visible part (null: leave it centred in the frame). */
+export function visiblePad(
+  r: { top: number; height: number },
+  viewportH: number,
+  insets: { top: number; bottom: number } = FRAME_CARD_INSETS
+): { top: number; bottom: number } | null {
+  if (!Number.isFinite(viewportH) || viewportH <= 0 || r.height < 2) return null;
+  const bottom = r.top + r.height;
+  const visTop = Math.max(r.top, insets.top);
+  const visBottom = Math.min(bottom, viewportH - insets.bottom);
+  if (visBottom - visTop < FRAME_CARD_MIN) return null;
+  const top = Math.round(visTop - r.top);
+  const bot = Math.round(bottom - visBottom);
+  return top === 0 && bot === 0 ? null : { top, bottom: bot };
+}
+
 function ensureStyles(): void {
   if (typeof document === 'undefined' || document.getElementById('dc-absent-css')) return;
   const s = document.createElement('style');
@@ -506,10 +528,11 @@ export function AssetPlaceholderLayer({
     const written = new Map<HTMLDivElement, string>();
     const place = (f: Frame, div: HTMLDivElement) => {
       const r = f.el.isConnected ? frameBox(f.el) : null;
+      const pad = r ? visiblePad(r, window.innerHeight) : null;
       const box =
         !r || r.width < 2 || r.height < 2
           ? 'none'
-          : `${Math.round(r.left)} ${Math.round(r.top)} ${Math.round(r.width)} ${Math.round(r.height)}`;
+          : `${Math.round(r.left)} ${Math.round(r.top)} ${Math.round(r.width)} ${Math.round(r.height)} ${pad?.top ?? 0} ${pad?.bottom ?? 0}`;
       if (written.get(div) === box) return;
       written.set(div, box);
       if (!r || box === 'none') {
@@ -521,6 +544,8 @@ export function AssetPlaceholderLayer({
       div.style.top = `${Math.round(r.top)}px`;
       div.style.width = `${Math.round(r.width)}px`;
       div.style.height = `${Math.round(r.height)}px`;
+      div.style.paddingTop = pad ? `${pad.top}px` : '';
+      div.style.paddingBottom = pad ? `${pad.bottom}px` : '';
     };
     const setRide = (t: string) => {
       const ride = rideRef.current;
