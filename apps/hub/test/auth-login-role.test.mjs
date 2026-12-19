@@ -60,7 +60,7 @@ afterEach(async () => {
   if (hub) await hub.destroy();
   if (dataDir) {
     closeUsers(dataDir);
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 

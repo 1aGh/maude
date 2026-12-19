@@ -118,6 +118,7 @@ COPY apps/studio/ds/board/component-states.ts /build/apps/studio/ds/board/compon
 COPY apps/studio/ds/board/directions-model.ts /build/apps/studio/ds/board/directions-model.ts
 COPY apps/studio/ds/board/types.ts /build/apps/studio/ds/board/types.ts
 COPY apps/studio/ds/contrast.ts /build/apps/studio/ds/contrast.ts
+COPY apps/studio/ds/render-rev.ts /build/apps/studio/ds/render-rev.ts
 COPY apps/studio/ds/emit.ts /build/apps/studio/ds/emit.ts
 COPY apps/studio/ds/engine.ts /build/apps/studio/ds/engine.ts
 COPY apps/studio/ds/generate.ts /build/apps/studio/ds/generate.ts
