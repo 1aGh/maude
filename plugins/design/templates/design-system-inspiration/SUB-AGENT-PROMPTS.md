@@ -6,7 +6,7 @@
 
 The prompts are grouped by **slice** (matches the roster's `fanout:` block). Each section is a self-contained sub-agent brief — copy verbatim, substitute placeholders.
 
-The four MANDATORY safety blocks (ANIMATION SAFETY, RELATIVE-URL SAFETY, PLACEHOLDER POLICY, CODE HYGIENE) appear once at the top because they apply to every slice; sub-agent prompts reference them by name (`Apply ANIMATION SAFETY below`) instead of inlining.
+The five MANDATORY safety blocks (ANIMATION SAFETY, RELATIVE-URL SAFETY, PLACEHOLDER POLICY, BROWSER SESSION, CODE HYGIENE) appear once at the top because they apply to every slice; sub-agent prompts reference them by name (`Apply ANIMATION SAFETY below`) instead of inlining.
 
 ---
 
@@ -35,6 +35,12 @@ The four MANDATORY safety blocks (ANIMATION SAFETY, RELATIVE-URL SAFETY, PLACEHO
 - If the sweep returned zero candidates for a noun, only THEN may a placeholder be authored. **The placeholder file's name MUST contain `-placeholder`** (e.g. `logo-placeholder.svg`, `mascot-placeholder.svg`) so it's visually obvious in `ls` + `grep` and downstream sub-agents know not to promote it.
 - **Never assume your own placeholder path is authoritative downstream.** When the roster row's `source:` is empty AND you wrote a placeholder, set `source: placeholder` in your roster update (not `source: written`). The brand-critic and the next bootstrap pass both look for `source: placeholder` rows as "consider revisiting later".
 - **Forbidden:** authoring an `S`-shaped wordmark for a product whose first letter isn't S, authoring a "hedgehog mascot" SVG because the README copy mentioned hedgehog energy. The studyfi imprint retro D-2 caught both patterns. If the production-asset sweep returned nothing AND the discovery brief didn't explicitly request a mascot, **rewrite the copy** instead of inventing the artifact.
+
+### BROWSER SESSION (mandatory — applies to every slice that runs `maude design screenshot`)
+
+- agent-browser sessions are shared by name, and `maude design screenshot` keeps the default name on purpose. Sub-agents run in parallel, so on the shared session your capture shows another agent's page, or a blank one (#236).
+- **Before your first capture, in the same shell:** `export AGENT_BROWSER_SESSION=ds-{{ds_dirname}}-<your slice, kebab-case>` (e.g. `ds-{{ds_dirname}}-type-spacing`) — a name no other running agent holds. Keep it for every capture of your slice.
+- Capture with `maude design screenshot --port "$PORT" --canvas "system/{{ds_dirname}}/preview/<slug>.tsx" --out <png>` (the designRoot-relative path), never `--url …/_canvas-shell.html?canvas=…`: a server the desktop app started answers that `403 not-in-scope`.
 
 ### CODE HYGIENE (mandatory — applies to EVERY TSX + CSS file in every slice)
 

@@ -30,3 +30,39 @@ test('the design-system skill bootstraps first-bootstrap / additional-ds through
   const boot = read('skills/design-system/_bootstrap.md');
   assert.match(boot, /every new system you start yourself in a Maude project/);
 });
+
+// #236 — `/design:setup-ds` on a formatVersion 2 project ended in the V1 folder shape: `ds make` answered
+// 401 (a server the desktop app started, fixed in 425ff2580) and the agent took the staged-scaffold fallback,
+// whose roster never named a V2 file, so reconciliation and the critics passed without them.
+test('a refused `ds make` falls back only for a format / unknown-verb refusal, not a 401 or a dead server', () => {
+  const md = read('commands/setup-ds.md');
+  assert.match(md, /api-key-required/);
+  assert.match(md, /not a reason to fall back/i);
+});
+
+test('the fallback scaffold on a formatVersion 2 project ends in the V2 shape', () => {
+  const boot = read('skills/design-system/_bootstrap.md');
+  const roster = boot.slice(boot.indexOf('# 000-scaffold-roster.yaml'), boot.indexOf('Reconciliation rule'));
+  for (const f of ['tokens.json', 'components.json', 'design-system.tsx', 'design-system.meta.json']) {
+    assert.ok(roster.includes(`path: "${f}"`), `the scaffold roster names ${f}`);
+  }
+  assert.match(boot, /maude migrate v2 --json/);
+  assert.match(boot, /"ds\.tokens"/);
+  assert.match(boot, /\/design:system migrate <ds>/);
+  const md = read('commands/setup-ds.md');
+  assert.match(md, /formatVersion/);
+  assert.match(md, /maude migrate v2 --json/);
+});
+
+test('bootstrap screenshots use --port/--canvas, never a --url to _canvas-shell.html (403 not-in-scope)', () => {
+  const boot = read('skills/design-system/_bootstrap.md');
+  assert.doesNotMatch(boot, /--url "http:\/\/localhost:\$PORT\/_canvas-shell\.html/);
+  assert.match(boot, /maude design screenshot --port "\$PORT" --canvas "ui\/<ds>-moodboard\.tsx"/);
+  assert.match(boot, /--port "\$PORT" --canvas "system\/<ds>\/preview\/colors-accent\.tsx"/);
+});
+
+test('parallel scaffold sub-agents capture in their own agent-browser session', () => {
+  const prompts = read('templates/design-system-inspiration/SUB-AGENT-PROMPTS.md');
+  assert.match(prompts, /AGENT_BROWSER_SESSION/);
+  assert.match(read('skills/design-system/_bootstrap.md'), /AGENT_BROWSER_SESSION/);
+});

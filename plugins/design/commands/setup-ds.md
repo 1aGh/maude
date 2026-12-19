@@ -80,7 +80,8 @@ maude design ds make <name> --label '<Label>'      # <Label>: the person's name 
 
 - **Success** → the Design system canvas exists as outlines. Tell the person in one line that it is open as a Design system canvas, then continue as **App mode** (below) with `<brief>` verbatim. **Skip Steps 1.5 and 3**: no moodboard canvas, no scaffold roster, no `ui/<ds>-moodboard.tsx`.
 - **`ds-exists`** → a system of that name is already there: follow the `--force` / `<new-name>` guidance in Arguments.
-- **Refused for any other reason** (a project that cannot be edited in this format, or an unknown verb) → say why in one line and continue with Steps 1.5 to 4 as the fallback. The folder it scaffolds shows "Turn this folder into a Design system canvas", which is the person's one click, not yours.
+- **The studio could not be reached or refused the call** (`401 api-key-required`, no server running, a timeout) → that is **not a reason to fall back**: the project can still take `ds make`. Run `maude design server-up` and try once more; if it still fails, say why in one line and stop. (Before 425ff2580 the `ds` verbs never sent a desktop-started server its key, so `ds make` answered 401 and the fallback below left a V1 folder in a V2 project — #236.)
+- **Refused because the project cannot be edited this way** (an older project format, or an unknown verb) → say why in one line and continue with Steps 1.5 to 4 as the fallback. On a project whose `.design/config.json` has `"formatVersion": 2`, the fallback still ends in the V2 shape: its roster lists `tokens.json`, `components.json`, `design-system.tsx` and `design-system.meta.json`, `maude migrate v2 --json` must answer `"ds.tokens"` with `noop` before you report it done, and its last step puts the folder on its Design system canvas with `/design:system migrate <name>` (the person answers the conversion card). The full rule is `_bootstrap.md` § "V2 finish".
 
 Never scaffold `system/<name>/` by hand next to a made system, and never write `design-system.tsx` yourself — `ds make` and the canvas verbs own it.
 
@@ -130,6 +131,7 @@ See `plugins/design/skills/design-system/SKILL.md` "Bootstrap flow" for the cano
 8. Copy-claim → asset-receipt sweep, then auto-run completeness-critic.
 9. Visual sanity — 3 signature specimen screenshots via `maude design screenshot` (or `maude design visual-sanity`).
 10. **4 brand rounds panel** — **Round 1 (Clarity: completeness + a11y) runs first** (the structural floor must hold before aesthetics matter, and Round 2 reads Round 1's blocker count to set severity). After Round 1 returns, **Rounds 2 + 3 fire together as one parallel batch** (single assistant message, multiple Agent calls): Round 2 (Appeal: graphic-design + signature-moment) + Round 3 (Consistency: typography + brand + copy). Honest verdicts surface in the completion block. Canonical spec (gating + verdicts + parallelism) lives in `plugins/design/skills/design-system/SKILL.md` post-scaffold gate — this is a pointer.
+10.5. **V2 finish (formatVersion 2 projects).** `maude design ds-check <ds> --emit` has written `tokens.json`; `maude migrate v2 --json` must answer `"ds.tokens"` with `noop`; then `/design:system migrate <ds>` puts the folder on its Design system canvas (`design-system.tsx` + `design-system.meta.json`). Canonical spec in `_bootstrap.md` § "V2 finish".
 11. Post-flight — print next-step block.
 
 ### Step 3.9 — Record the locked direction (kgai — when active)

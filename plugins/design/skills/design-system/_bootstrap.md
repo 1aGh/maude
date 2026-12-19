@@ -449,11 +449,12 @@ The main agent composes every tile **purely from the already-computed Stage-2 pa
 
 ```bash
 PORT=$(maude design server-up)                 # no-op if already up; prints port
-maude design screenshot \
-  --url "http://localhost:$PORT/_canvas-shell.html?canvas=ui/<ds>-moodboard.tsx" \
+maude design screenshot --port "$PORT" --canvas "ui/<ds>-moodboard.tsx" \
   --full \
   --out "<designRoot>/_history/_system/<ds>-moodboard-<ISO>.png"
 # Then Read the PNG. Screenshots go through `maude design screenshot`, never a raw bin path (DDR-062).
+# --canvas is the designRoot-relative path. Never pass --url ".../_canvas-shell.html?canvas=…": a server the
+# desktop app started answers that 403 not-in-scope, for existing canvases too (#236).
 ```
 
 **Handle exit codes — never silently elide** (mirrors the visual-sanity recovery table below):
@@ -741,6 +742,11 @@ files:
   - { path: "../../README.md",           batch: A, deps: [], status: pending }            # designRoot orchestration README
   - { path: "../../INDEX.md",            batch: A, deps: [], status: pending }
   - { path: "../../config.json",         batch: A, deps: [], status: pending }
+  # V2 files (formatVersion 2 projects — every Maude project since 2.0). Reconciliation fails while any is pending.
+  - { path: "components.json",           batch: A, deps: [tokens, components-css], status: pending }   # from components.json.tpl (Schema gate step 2)
+  - { path: "tokens.json",               batch: A, deps: [tokens], status: pending }                   # ds-tokens-v1, written ONLY by `maude design ds-check <ds> --emit`, never by hand
+  - { path: "design-system.tsx",         batch: V2, deps: [ALL], status: pending }                     # the Design system canvas — written ONLY by `/design:system migrate <ds>` (ds convert), never by hand; see "V2 finish"
+  - { path: "design-system.meta.json",   batch: V2, deps: [ALL], status: pending }                     # its meta, written by the same convert
   # Batch B — fan out (token-only specimens; depend only on tokens + chrome)
   - { path: "preview/colors-text.tsx",      batch: B, deps: [tokens, chrome],          status: pending }
   - { path: "preview/colors-surfaces.tsx",  batch: B, deps: [tokens, chrome],          status: pending }
@@ -805,6 +811,8 @@ Reconciliation rule (failure-proof — runs after EVERY batch attempt, including
 
 1. **Expected-set from Q3, not just rows-that-exist.** Derive the expected showcase set from the in-scope platforms (Q3): for every in-scope platform there MUST be a `written` `ui_kits-<platform>-showcase` row. A **missing-entirely** showcase (the row was never emitted because a platform was overlooked at roster-build time) is the **same hard-fail** as a `pending` one — assert against the Q3-derived expected set, never against the rows that happen to be in the roster. This is the gate that catches "mobile in scope but no mobile showcase".
 2. **Socket-failure recovery routes THROUGH reconciliation, not around it.** When a batch cohort fails (socket-close, timeout, exceeded fan-out ceiling), re-spawn the failed slices (≤ the fan-out ceiling — see below), then reconcile again. Never report the bootstrap complete with a `pending` or absent showcase. The studyfi bootstrap regression was two-fold — the mobile row was never emitted AND reconciliation was skipped after the socket failure — so both halves must hold or it recurs ("Scaffold roster as contract ⚠️ never reconciled after socket failure (rows stayed pending)").
+
+3. **The V2 rows hold too.** `tokens.json` and `components.json` flip in Batch A; `design-system.tsx` and `design-system.meta.json` flip only after "V2 finish" (below) converted the folder. If the person says no at the conversion card, set those two rows to `status: declined` and write a bypass-log row: that is the only status besides `written` reconciliation accepts, and only for those two rows. On a project without `"formatVersion": 2` (an older format), leave the four V2 rows out.
 
 The `ui_kits-*-index.tsx` is always last because it links every peer — written after the rest by the main agent, not a sub-agent.
 
@@ -916,8 +924,7 @@ After the CSS is written + read back — but **before** firing any Batch B/C sub
 
 ```bash
 PORT=$(maude design server-up)
-maude design screenshot \
-  --url "http://localhost:$PORT/_canvas-shell.html?canvas=system/<ds>/preview/colors-accent.tsx" \
+maude design screenshot --port "$PORT" --canvas "system/<ds>/preview/colors-accent.tsx" \
   --full \
   --out "<designRoot>/_history/_system/<ds>-hero-preview-<ISO>.png"
 # Read the PNG, then compare against the approved moodboard (the locked direction contract).
@@ -945,9 +952,11 @@ Numbered-prose fallback when AskUserQuestion is unavailable (`1` Continue / `2` 
 
 Group the remaining files into slices (per the `fanout:` block of the roster). For each slice, spawn one `general-purpose` sub-agent.
 
+**One browser session per sub-agent.** agent-browser sessions are shared by name, and `maude design screenshot` keeps the default name on purpose, so parallel sub-agents that capture share one browser and get each other's page or a blank one (#236). Every slice prompt tells its agent to run `export AGENT_BROWSER_SESSION=ds-<ds>-<slice-slug>` (a name no other running agent holds) in the same shell before any `maude design screenshot` — the BROWSER SESSION block in `SUB-AGENT-PROMPTS.md`. The main agent keeps the default session.
+
 **Fan-out ceiling: 3–4 concurrent sub-agents per batch, prompts ≤ ~2 KB each.** **Fire all slices in a single message** (multiple Agent tool calls in parallel) — but bounded to ≤ 4 at a time. Rationale (retro D-1, verbatim): "8 simultaneous long-running (15–40 min) general-purpose agents exceed the API socket budget and fail as a cohort; recovery with 3 leaner agents succeeded first try." If a batch has **> 4 slices, dispatch them in sequential waves of ≤ 4**, reconciling (the reconciliation rule above) between waves so a failed wave is caught and re-spawned before the next wave fires. Keep the parallel-in-one-message mechanism — just bound the cohort size.
 
-**Sub-agent prompt template — loaded from `plugins/design/templates/design-system-inspiration/SUB-AGENT-PROMPTS.md`** (extracted in Phase 3.7 / DDR-049 so the template can carry the four MANDATORY safety blocks — ANIMATION SAFETY, RELATIVE-URL SAFETY, PLACEHOLDER POLICY, CODE HYGIENE — without bloating this file). Read `SUB-AGENT-PROMPTS.md` once at scaffold-time; the sections under "MANDATORY SAFETY BLOCKS" are appended verbatim to every slice prompt, and the section under "Sub-agent prompt template" is the body. Per-slice addenda (foundations / brand + voice / core components / etc.) are sourced from the "Per-slice prompt addenda" section of that file.
+**Sub-agent prompt template — loaded from `plugins/design/templates/design-system-inspiration/SUB-AGENT-PROMPTS.md`** (extracted in Phase 3.7 / DDR-049 so the template can carry the MANDATORY safety blocks — ANIMATION SAFETY, RELATIVE-URL SAFETY, PLACEHOLDER POLICY, BROWSER SESSION, CODE HYGIENE — without bloating this file). Read `SUB-AGENT-PROMPTS.md` once at scaffold-time; the sections under "MANDATORY SAFETY BLOCKS" are appended verbatim to every slice prompt, and the section under "Sub-agent prompt template" is the body. Per-slice addenda (foundations / brand + voice / core components / etc.) are sourced from the "Per-slice prompt addenda" section of that file.
 
 > **Sync rule (CI-enforceable).** SKILL.md MUST literally contain the string `SUB-AGENT-PROMPTS.md` (this line is the marker). Renaming the sibling file without updating this reference is the drift risk Phase 3.7's risk register flagged.
 
@@ -1304,6 +1313,22 @@ After the post-scaffold critic rounds, and before Post-Flight:
 3. **Gate:** `maude design ds-check <ds> --json` must exit **0** (exit 10 only with `--allow-partial`, and the reasons are printed). On 0, write `designSystems[].schema: 1` to `.design/config.json`; from then on the completeness critic's gated checks are blockers. Exit 11 (Private-only) is never accepted.
 
 **`--upgrade-schema` (existing systems — preferred over `--force`).** `/design:setup-ds <ds> --upgrade-schema` runs the Bring-up engine instead of re-bootstrapping: `maude design ds-upgrade analyse <ds>` → you judge the `needs-judgement` items (new role values built only from the system's own tokens; collisions; the component map), writing them as plan items → `maude design ds-upgrade validate <ds> <plan>` (13 = an invariant refused, nothing written; the read-only steps are sub-verbs, so they run without a permission card) → `maude design ds-upgrade <ds> --stage <plan>` → show the user the four review lines (adds roles · renames components · keeps own · updates canvases) → `maude design ds-upgrade <ds> --apply <plan>` only on their explicit yes (it shows the permission card). Never run it for a system the user didn't name (A16).
+
+### V2 finish (formatVersion 2 projects — after the Schema gate, before Post-Flight)
+
+A Maude project whose `.design/config.json` has `"formatVersion": 2` keeps its systems on Design system canvases. A scaffold that stops at the folder is a V1 system in a V2 project: every canvas renders it, but it has no review, no versions and no **Update N canvases** (#236). Finish it:
+
+1. **`tokens.json` is the token source.** `maude design ds-check <ds> --emit` wrote it in the Schema gate. Check with the migrator's dry run — it writes nothing:
+
+   ```bash
+   maude migrate v2 --json        # every step must answer noop; "ds.tokens" with "change" means tokens.json is missing
+   ```
+
+   A `"ds.tokens"` step with `change` → run `maude design ds-check <ds> --emit` again and re-check. Never write `tokens.json` by hand, and never run `maude migrate v2 --apply` for this: the emit is the same step, scoped to this system.
+2. **Put the folder on its Design system canvas** with `/design:system migrate <ds>` (the `ds-migrator` agent over `maude design ds convert`). It writes `design-system.tsx` (the canvas drawn with `DSSection`, `DsBar` and `Specimen`), its `design-system.meta.json` and the first version from the working CSS byte for byte, so nothing the scaffold drew changes look. The person answers the conversion card; that is their yes, not yours. On yes, flip the two V2 roster rows to `written`; on no, `declined` plus a bypass-log row (see the reconciliation rule).
+3. **Re-check:** `maude design ds check-system <ds> --json` on the converted system. Its findings go in the completion block like the critics'.
+
+An older project (no `formatVersion`, or `1`) skips this section; its folder shows "Turn this folder into a Design system canvas" in the app.
 
 ### Post-Flight (slim)
 
