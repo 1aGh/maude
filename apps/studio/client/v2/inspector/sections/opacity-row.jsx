@@ -12,14 +12,10 @@ export function OpacityRow({ cssAll, editable, write, live }) {
   return (
     <Row k="Opacity" name="opacity">
       <span className="insp-pair">
-        {r.mixed ? (
-          <span className="insp-mixed" data-testid="insp-mixed-opacity">
-            Mixed
-          </span>
-        ) : null}
         <span data-testid="insp-num-opacity" data-quiet={r.mixed ? 'true' : undefined}>
           <NumberField
             value={value}
+            mixed={r.mixed ? 'insp-mixed-opacity' : undefined}
             min={0}
             max={100}
             steppers={false}

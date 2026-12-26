@@ -969,3 +969,29 @@ describe('layers model — set-text + move between layers', () => {
     expect(beats.some((c) => c.placeholder?.prompt === EVIL)).toBe(true);
   });
 });
+
+describe('a title keeps the length of the video', () => {
+  const EMPTY = `import { AbsoluteFill } from 'remotion';
+import { VideoComp, DCArtboard } from '@maude/canvas-lib';
+const Cut = () => (
+  <AbsoluteFill>
+  </AbsoluteFill>
+);
+export default () => (
+  <DCArtboard id="v"><VideoComp component={Cut} durationInFrames={150} fps={30} width={1920} height={1080} /></DCArtboard>
+);
+`;
+  const add = (src: string, o: { from: number; durationInFrames: number }) =>
+    applyInsertClipAt('/x/v.tsx', src, 'v', {
+      lane: 'overlay',
+      mediaTag: 'Title',
+      src: 'Ahoj',
+      ...o,
+    }).source;
+  test('shorter than the video: 150 stays 150; past its end: it grows', () => {
+    expect(add(EMPTY, { from: 0, durationInFrames: 90 })).toContain('Cut} durationInFrames={150}');
+    expect(add(EMPTY, { from: 120, durationInFrames: 90 })).toContain(
+      'Cut} durationInFrames={210}'
+    );
+  });
+});

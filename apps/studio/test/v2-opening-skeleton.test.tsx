@@ -152,8 +152,9 @@ describe('the skeletons are the frame’s boxes', () => {
     });
     const live = getLiveViewport();
     expect(live?.zoom).toBeCloseTo(cam.zoom, 9);
-    expect(live?.x).toBeCloseTo(cam.x, 9);
-    expect(live?.y).toBeCloseTo(cam.y, 9);
+    // the camera rests on a whole pixel (viewport-fit.ts `wholePixel`)
+    expect(Math.abs((live?.x ?? 0) - cam.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((live?.y ?? 0) - cam.y)).toBeLessThanOrEqual(0.5);
     // and canvas-lib's own fit inside panel insets agrees with the model's
     const insets = { top: 56, right: 320, bottom: 0, left: 280 };
     const fit = canvasLib.computeFit(

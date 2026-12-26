@@ -1,5 +1,5 @@
 // editing/clip-words.ts — the words a paste says about what travelled with it (#122, contract
-// 122-cross-canvas-clipboard.md §5.2): "Pasted the artboard · added 2 imports" / "· renamed W to W2".
+// 122-cross-canvas-clipboard.md §5.2): "Pasted the artboard · brought along what it uses · renamed W to W2".
 // Pure. The server answers `detail.carried = { imports, decls, renamed: [{from, to}] }` (edit-ops/clipboard.ts,
 // slice 122-A); a paste that carried nothing says nothing, as a paste always has. Used by the canvas (a paste it
 // ran itself) and by the shell (a paste the person confirmed on the shell's own toast).
@@ -7,7 +7,6 @@
 import type { ElementRef } from '../edit-ops/types.ts';
 
 const MAX_NAMED = 2;
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 const name = (v: unknown): string => (typeof v === 'string' ? v.slice(0, 60) : '');
 
@@ -36,8 +35,8 @@ export function clipWords(result: {
     return from && to ? [`${from} to ${to}`] : [];
   });
   const parts: string[] = [];
-  if (imports) parts.push(`added ${count(imports, 'import', 'imports')}`);
-  if (decls) parts.push(`added ${count(decls, 'declaration', 'declarations')}`);
+  // which imports and declarations is code; that the copy is whole is what the person wants to know
+  if (imports || decls) parts.push('brought along what it uses');
   if (renamed.length) {
     const named = renamed.slice(0, MAX_NAMED).join(', ');
     const more = renamed.length - MAX_NAMED;

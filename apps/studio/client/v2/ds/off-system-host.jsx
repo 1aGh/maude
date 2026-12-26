@@ -4,18 +4,20 @@
 // 2.0.5 — never on a clock), it asks the server for the hand-picked colours on the lines changed since the last commit (`GET /_api/ds/off-system`, the S1 rule of S10 Q12)
 // and draws the first one the person has not put away as ONE quiet question. "Use <closest>" is an edit on the element
 // that carries the colour (`ds.use-nearest`, one ⌘Z); "Add it to the system" is a waiting new colour (`ds.add-colour`);
-// "Not now" puts the question away until the canvas is opened again. Mounted once, inside the DS review host.
+// "Not now" is the answer for this canvas until it is opened again: somebody who picks colours by hand on purpose is
+// not asked about each of them. Mounted once, inside the DS review host.
 //
 // The server judges everything again; a stale question ("the colour moved") is read again, never forced.
 
 import { canvasTitleOf } from '../../shell/util.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { canvasDsSystem } from '../../canvas-url.js';
 import { EDGE_WORDS, findingKey, nextFinding } from './edge-model.js';
 import { addColourNow, fetchOffSystem, applyNearestNow } from './edge-write.js';
 import { dsRefresh } from './ds-refresh.js';
 import { OffSystemQuestion } from './off-system.jsx';
 import { openCanvasRel } from './switch-host.jsx';
+import { insetsNow } from '../shell/insets-now.js';
 
 /** the first look comes a moment after the canvas opens: the question is a courtesy, never in the way */
 export const OFF_SYSTEM_FIRST_MS = 2500;
@@ -42,6 +44,8 @@ export function DsOffSystemHost({
   const [answer, setAnswer] = useState(null);
   const [, bump] = useState(0);
   const dismissed = useRef(new Set());
+  const [quiet, setQuiet] = useState(null); // the canvas this was answered "Not now" on
+  const insets = useSyncExternalStore(insetsNow.subscribe, insetsNow.get, insetsNow.get);
   const live = useRef({ toast, fetchImpl, frameFor });
   live.current = { toast, fetchImpl, frameFor };
   const f = () => live.current.fetchImpl ?? globalThis.fetch;
@@ -51,6 +55,7 @@ export function DsOffSystemHost({
   useEffect(() => {
     dismissed.current = new Set();
     setAnswer(null);
+    setQuiet(null);
     if (!canvas) return undefined;
     let dead = false;
     let seq = 0;
@@ -81,14 +86,15 @@ export function DsOffSystemHost({
     bump((n) => n + 1);
   }, []);
 
-  if (!canvas || !answer || !finding) return null;
+  if (!canvas || !answer || !finding || quiet === canvas) return null;
   return (
     <OffSystemQuestion
       key={findingKey(finding)}
       finding={finding}
-      systemLabel={answer.system}
+      systemLabel={entry?.label || answer.system}
+      right={insets.right}
       canvasName={canvasNameOf(rel)}
-      onDismiss={() => putAway(finding)}
+      onDismiss={() => setQuiet(canvas)}
       onUse={async () => {
         const r = await applyNearestNow({ canvas, finding, css: finding.nearest?.css }, f());
         if (r.ok) {

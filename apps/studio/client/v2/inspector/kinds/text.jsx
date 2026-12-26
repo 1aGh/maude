@@ -367,6 +367,8 @@ export const familyName = (stack) =>
  */
 export function fontLabel(stack, vals = {}) {
   const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,(.*))?\)\s*$/s.exec(String(stack || ''));
+  // a token the system lacks stands for what is behind it, which may be another token
+  if (m && !vals[m[1]] && /^\s*var\(/.test(m[2] ?? '')) return fontLabel(m[2], vals);
   const name = familyName(m ? vals[m[1]] || m[2] || m[1].replace(/^--/, '') : stack);
   return /^(system-ui|-apple-system|BlinkMacSystemFont|ui-sans-serif)$/i.test(name)
     ? 'System'

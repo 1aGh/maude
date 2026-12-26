@@ -61,6 +61,11 @@ export function useSpaceTokens(ctx) {
 }
 
 export function useDismiss(open, onClose, ref) {
+  // a list that opens near the end of the card is brought into view: it was cut off by the card's edge
+  useEffect(() => {
+    if (!open) return;
+    ref.current?.querySelector?.('.insp-menu')?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, ref]);
   useEffect(() => {
     if (!open) return undefined;
     const down = (e) => {

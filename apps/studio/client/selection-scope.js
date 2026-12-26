@@ -178,12 +178,24 @@ export function renamesOf(file, targets, refs) {
   return out;
 }
 
+/** At most this many objects are put back; more is a page, not a selection somebody works on. */
+const RESTORE_MAX = 200;
+
 /**
  * S2.24 G2 — the `select-by-id` message that puts `selected` back on the canvas of `file`, or null when there is
- * nothing to put back. A list of several is left alone: the canvas holds all of it, and one id would collapse it.
+ * nothing to put back. Several objects go back as one list (`rest`): a reload drops them like it drops one, and one id
+ * alone would collapse the selection.
  */
 export function restorePostOf(selected, file, renames, now = Date.now()) {
-  if (Array.isArray(selected) && selected.length > 1) return null;
+  if (Array.isArray(selected) && selected.length > 1) {
+    if (!selected.every((s) => s?.id && (!s.file || s.file === file))) return null;
+    const [first, ...rest] = selected.slice(0, RESTORE_MAX).map((s) => ({
+      id: renamedId(renames, file, s.artboardId, s.id),
+      artboardId: s.artboardId ?? null,
+      index: s.index ?? 0,
+    }));
+    return { dgn: 'select-by-id', ...first, rest };
+  }
   const back = restoreAfterLoad(selected, file);
   if (!back) return null;
   if (back.kind === 'artboard') {

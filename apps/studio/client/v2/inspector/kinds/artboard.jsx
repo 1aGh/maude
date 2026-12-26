@@ -14,9 +14,11 @@
 // never a chip: it is the Height row.
 
 import { Select } from '../../../inspector-controls.jsx';
-import { colourFromCss, colourToCss } from '../../../../edit-ops/words-paint.ts';
+import { fillSlotFor, slotCss } from '../../../../edit-ops/slot-defaults.ts';
+import { fillFromCss, fillToBackground } from '../../../../edit-ops/words-paint.ts';
 import { registerSlot } from '../slots.js';
 import { ColorControl } from '../sections/color-control.jsx';
+import { layerFace } from '../sections/fill-face.js';
 import { Row } from '../sections/row.jsx';
 import { LengthControl, useDsFamilies, useSpaceTokens } from '../token-chip.jsx';
 import {
@@ -33,13 +35,17 @@ function ArtboardFillRow({ el, ctx }) {
   const f = artboardFacts(el);
   const h = handlersOf(ctx);
   const fam = useDsFamilies(ctx);
-  const value = f.bg ? colourFromCss(f.bg) : null;
+  // like any Fill: a colour, a gradient or a picture. An artboard keeps it in one prop, `background`.
+  const fill = fillFromCss(f.bg ? { background: f.bg } : {});
+  const top = fill.color ? null : fill.layers[0];
+  const set = (next) =>
+    f.id && h.onSetArtboardStyle?.(f.id, { background: fillToBackground(next) });
   return (
-    <Row k="Fill" name="ab-background" dim={!value}>
+    <Row k="Fill" name="ab-background" dim={!fill.color && !top}>
       <ColorControl
         name="ab-background"
         label="Artboard fill"
-        value={value}
+        value={fill.color}
         colors={fam.color}
         vals={fam.vals}
         themes={fam.themes}
@@ -51,8 +57,20 @@ function ArtboardFillRow({ el, ctx }) {
         noneLabel="None"
         showOpacity
         disabled={!f.id}
-        onChange={(c) =>
-          f.id && h.onSetArtboardStyle?.(f.id, { background: c ? colourToCss(c) : null })
+        fillApi={
+          f.id
+            ? {
+                fill,
+                set,
+                live: () => {}, // a prop is drawn when it is written: the release shows it
+                start: slotCss(fillSlotFor('frame')),
+                end: slotCss('gradientEnd'),
+              }
+            : null
+        }
+        face={top ? layerFace(top, fam.vals) : null}
+        onChange={(color, o) =>
+          set(color === null || o?.replaceLayers ? { color, layers: [] } : { ...fill, color })
         }
       />
     </Row>

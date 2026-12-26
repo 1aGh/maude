@@ -213,6 +213,17 @@ export function fillToCss(f: FillWords): CssPatch {
   return patch;
 }
 
+/** The same fill as one `background` value: what an artboard keeps it in (a prop, not a style). */
+export function fillToBackground(f: FillWords): string | null {
+  const colour = f.color ? colourToCss(f.color) : null;
+  if (!f.layers.length) return colour;
+  const layers = f.layers.map((l) =>
+    l.kind === 'image' ? `${layerCss(l)} center / cover no-repeat` : layerCss(l)
+  );
+  // only the last layer may name the colour under them all
+  return [...layers, ...(colour ? [colour] : [])].join(', ');
+}
+
 /* ── corners ───────────────────────────────────────────────────────────────────────────────────────────────────── */
 
 /** ↖ ↗ ↘ ↙ — CSS order. */
@@ -433,6 +444,36 @@ export function strokeToCss(s: StrokeWords | null): CssPatch {
   if (!s) return { stroke: null, 'stroke-width': null };
   return { stroke: paintToCss(s.color), 'stroke-width': fmtPx(s.width) };
 }
+/** Solid, or broken into dashes or dots. */
+export type Dash = 'solid' | 'dashed' | 'dotted';
+export const DASHES: ReadonlyArray<Dash> = ['solid', 'dashed', 'dotted'];
+
+/** A drawn Line (`data-shape="line"`) is a box with no height and one `border-top`: that is its stroke. */
+export function lineStrokeFromCss(
+  css: Record<string, string>
+): (StrokeWords & { dash: Dash }) | null {
+  const line = css['border-top'] ? lineFromShorthand(css['border-top']) : null;
+  if (!line) return null;
+  const dash = DASHES.find((d) => d === line.style) ?? 'solid';
+  return { color: line.color, width: line.width, dash };
+}
+export function lineStrokeToCss(s: StrokeWords & { dash?: Dash }): CssPatch {
+  return { 'border-top': `${fmtPx(s.width)} ${s.dash ?? 'solid'} ${paintToCss(s.color)}` };
+}
+
+/** The dashes of a drawn path, sized by its width; dots are dashes of no length with round ends. */
+export function pathDashToCss(dash: Dash, width: number): CssPatch {
+  if (dash === 'solid') return { 'stroke-dasharray': null };
+  if (dash === 'dashed')
+    return { 'stroke-dasharray': `${fmtNum(width * 3)} ${fmtNum(width * 2.5)}` };
+  return { 'stroke-dasharray': `0 ${fmtNum(width * 2)}`, 'stroke-linecap': 'round' };
+}
+export function pathDashFromCss(css: Record<string, string>): Dash {
+  const v = css['stroke-dasharray']?.trim();
+  if (!v || /^none$/i.test(v)) return 'solid';
+  return Number.parseFloat(v) === 0 ? 'dotted' : 'dashed';
+}
+
 const STROKE_TAGS = new Set(['line', 'path', 'polyline']);
 /** Lines and Pen paths: the SVG elements whose outline is a stroke. */
 export const isStrokeTag = (tag: string | undefined) => STROKE_TAGS.has((tag ?? '').toLowerCase());

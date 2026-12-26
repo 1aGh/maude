@@ -266,10 +266,16 @@ export function CanvasesPanel({
 
   // the canvas that just opened scrolls into view (once per open, not per render)
   const lastActive = useRef(null);
+  const opened = useRef({ path: null, row: -1, until: 0 });
   useEffect(() => {
-    if (!activePath || lastActive.current === activePath) return;
+    if (!activePath) return;
     const i = rows.findIndex((r) => r.current && !r.inPinned && !r.inRecent);
     if (i < 0) return;
+    // a canvas made a moment ago moves to the top of the list once the list has heard of it: follow it there
+    const o = opened.current;
+    const settling = o.path === activePath && o.row !== i && Date.now() < o.until;
+    if (lastActive.current === activePath && !settling) return;
+    opened.current = { path: activePath, row: i, until: settling ? o.until : Date.now() + 4000 };
     lastActive.current = activePath;
     const el = treeRef.current;
     if (!el) return;

@@ -32,6 +32,7 @@ import { CLIP_ACTIONS, clipActionForEdit, isClipAction, isClipMarker } from './c
 import { clipCtxOf, useClipboard } from './clipboard-actions.ts';
 import { CornerDots } from './corner-dots.tsx';
 import { CROP_ACTION, CropMode } from './crop-mode.tsx';
+import { installCropRects } from './crop-rect.ts';
 import { DrawTools } from './draw-tools.tsx';
 import { DropChip } from './drop-chip.tsx';
 import {
@@ -97,6 +98,8 @@ import { TidyPreview } from './tidy-preview.tsx';
 import { TokenRuler } from './token-ruler.tsx';
 import { UndoPreview } from './undo-preview.tsx';
 import { VideoFrameHandle } from './video-frame-handle.tsx';
+
+if (typeof window !== 'undefined') installCropRects();
 
 /** Registry ids this layer runs when the shell asks (`dgn:'run-action'`). */
 export const EDITING_ACTIONS = [

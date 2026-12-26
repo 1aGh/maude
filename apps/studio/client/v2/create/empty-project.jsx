@@ -10,9 +10,12 @@
 //                     server names the canvas from it and S6.3 takes the sentence on to draft the first version.
 //                     The Connect sheet does not appear here; it waits for the first SEND in the chat.
 //   the button / ⌘N   a blank canvas, named by the server; it arrives with S11.2's "Your canvas is ready."
+//   in a browser      no prompt: the AI that drafts runs in the desktop app, and a sentence typed here made a canvas
+//                     and was then thrown away. The card offers the blank canvas, without ⌘N (the browser's own key).
 //   Can view          the situation only — no prompt, no button (the server still refuses the create).
 
 import { useContext, useEffect, useRef, useState } from 'react';
+import { isNativeApp } from '../../github.js';
 import { StIcon } from '../../shell/icons.jsx';
 import { shellToast } from '../../shell/util.js';
 import { ShellStoreContext } from '../../stores/shell-store.jsx';
@@ -21,6 +24,12 @@ import { copy, Empty } from '../empty/index.js';
 import { projectEmptyModel, useProjectStarter } from './use-project-empty.js';
 
 const PROMPT_LABEL = 'Describe the first canvas';
+
+/** Where no AI can take a sentence. */
+const BY_HAND = Object.freeze({
+  next: 'Start with an empty canvas and draw: artboards, shapes, text, pictures.',
+  foot: 'Drafting from a sentence is in the Maude desktop app.',
+});
 
 /** The prompt box: one line, a send on the right. ↵ and the send are the same door. */
 function PromptBox({ placeholder, busy, onSubmit }) {
@@ -68,7 +77,7 @@ function PromptBox({ placeholder, busy, onSubmit }) {
 
 /**
  * The card. `deps` ({ fetchImpl, open, toast }) is for tests; the shell passes nothing.
- * @param {{ model: { project: string, canCreate: boolean },
+ * @param {{ model: { project: string, canCreate: boolean, canDraft?: boolean },
  *   deps?: { fetchImpl?: typeof fetch, open?: (file: string) => void, toast?: (m: string) => void } }} props
  */
 export function EmptyProject({ model, deps }) {
@@ -81,26 +90,32 @@ export function EmptyProject({ model, deps }) {
       </div>
     );
   }
+  const canDraft = model.canDraft !== false;
   return (
     <div className="ep-host" data-testid="empty-project-host">
       <Empty
         size="canvas"
-        spot="ai"
+        spot={canDraft ? 'ai' : 'canvas'}
         land
         testid="empty-project"
         title={words.title}
-        next={words.next}
-        chips={<PromptBox placeholder={words.placeholder} busy={busy} onSubmit={submit} />}
+        next={canDraft ? words.next : BY_HAND.next}
+        chips={
+          canDraft ? (
+            <PromptBox placeholder={words.placeholder} busy={busy} onSubmit={submit} />
+          ) : undefined
+        }
+        foot={canDraft ? undefined : BY_HAND.foot}
         actions={
           <button
             type="button"
-            className="btn btn--ghost btn--sm"
+            className={canDraft ? 'btn btn--ghost btn--sm' : 'btn btn--primary btn--sm'}
             data-testid="empty-project-blank"
             disabled={busy}
             onClick={blank}
           >
             {words.action}
-            <span className="es-keys">{words.keys}</span>
+            {canDraft ? <span className="es-keys">{words.keys}</span> : null}
           </button>
         }
       />
@@ -126,7 +141,11 @@ export function EmptyProjectSlot({ children }) {
     viewerMode: !!core.viewerMode,
     project: core.project,
   });
-  return model ? <EmptyProject model={model} /> : (children ?? null);
+  return model ? (
+    <EmptyProject model={{ ...model, canDraft: isNativeApp() }} />
+  ) : (
+    (children ?? null)
+  );
 }
 
 /**

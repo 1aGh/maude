@@ -73,9 +73,16 @@ export const CAPTURE_HIDDEN_SELECTORS: readonly string[] = [
   '[data-mdcc-annotations]',
 ];
 
+/**
+ * The hairline and the 2px corners around an artboard are the studio's, not the picture's: with them a 1080 × 1350 post
+ * was 1082 × 1352 with a pale line around it. `_shell.html #canvas-bare-frame` says the same (the test holds them equal).
+ */
+export const BARE_FRAME_CSS =
+  '.dc-canvas .dc-artboard { border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }';
+
 /** The CSS rule body both hosts apply. */
 export function captureChromeCss(): string {
-  return `${CAPTURE_HIDDEN_SELECTORS.join(',')}{display:none !important}`;
+  return `${CAPTURE_HIDDEN_SELECTORS.join(',')}{display:none !important}${BARE_FRAME_CSS}`;
 }
 
 const STYLE_ID = 'maude-capture-chrome';

@@ -218,7 +218,9 @@ describe('#122 — artboards travel between canvases with what they read', () =>
     const said = page.locator('[data-testid^="notice-canvas-notice-"] .maude-notice-title');
     await waitFor(
       async () =>
-        (await said.allInnerTexts()).some((t) => t === 'Pasted the artboard · added 1 declaration'),
+        (await said.allInnerTexts()).some(
+          (t) => t === 'Pasted the artboard · brought along what it uses'
+        ),
       'the carried words'
     );
   });

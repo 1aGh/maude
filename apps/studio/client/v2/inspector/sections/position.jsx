@@ -37,6 +37,49 @@ const V_OPTS = [
   { value: 'scale', label: 'Scale' },
 ];
 
+// the align bar's six, for one object: to the edges and the middles of the frame it is in
+const ALIGNS = [
+  ['align.left', 'Align left', '⌥A', 'M2.5 2v12M5 4.5h5v2.5H5zM5 9h8v2.5H5z'],
+  ['align.hcentre', 'Align horizontal centres', '⌥H', 'M8 2v12M5.5 4.5h5v2.5h-5zM4 9h8v2.5H4z'],
+  ['align.right', 'Align right', '⌥D', 'M13.5 2v12M6 4.5h5v2.5H6zM3 9h8v2.5H3z'],
+  ['align.top', 'Align top', '⌥W', 'M2 2.5h12M4.5 5h2.5v5H4.5zM9 5h2.5v8H9z'],
+  ['align.vmiddle', 'Align vertical middles', '⌥V', 'M2 8h12M4.5 5.5h2.5v5H4.5zM9 4h2.5v8H9z'],
+  ['align.bottom', 'Align bottom', '⌥S', 'M2 13.5h12M4.5 6h2.5v5H4.5zM9 3h2.5v8H9z'],
+];
+
+function AlignRow({ run }) {
+  return (
+    <Row k="Align" name="align">
+      {/* biome-ignore lint/a11y/useSemanticElements: six buttons in a row, not a form group */}
+      <span className="insp-aligns" role="group" aria-label="Align in its frame">
+        {ALIGNS.map(([id, label, keys, d]) => (
+          <button
+            key={id}
+            type="button"
+            className="insp-align-b"
+            data-testid={`insp-${id.replace('.', '-')}`}
+            aria-label={label}
+            title={`${label} ${keys}`}
+            onClick={() => run(id)}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.25"
+              aria-hidden="true"
+            >
+              <path d={d} />
+            </svg>
+          </button>
+        ))}
+      </span>
+    </Row>
+  );
+}
+
 /** The four pins as a picture: which edges the object keeps (14 Editing, `Cons`). Click an edge to toggle it. */
 function Pins({ pins, onToggle, disabled }) {
   return (
@@ -161,6 +204,9 @@ export function PositionBody({ el, ctx }) {
 
   return (
     <>
+      {free && editable && ctx?.onRunAction ? (
+        <AlignRow run={(id) => ctx.onRunAction({ dgn: 'run-action', v: 1, id })} />
+      ) : null}
       <Row k="X · Y" name="xy" dim={!placed}>
         <span className="insp-pair">
           <span

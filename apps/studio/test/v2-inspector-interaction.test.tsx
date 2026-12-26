@@ -17,6 +17,15 @@ beforeAll(() => {
   GlobalRegistrator.register();
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.fetch = (async (url: string, init?: { body?: string }) => {
+    if (url.startsWith('/_api/links'))
+      return Response.json({
+        v: 1,
+        links: [],
+        places: [
+          { id: 'desktop', label: 'Desktop' },
+          { id: 'pricing-desktop', label: 'Pricing' },
+        ],
+      });
     if (String(url).endsWith('.css')) return new Response(':root{--shadow-resting:0 0 0 red;}');
     if (init?.body) posts.push({ url, body: JSON.parse(init.body) });
     return new Response(JSON.stringify({ ok: true, previous }), { status: 200 });
@@ -331,8 +340,12 @@ describe('On click (the row says what the link does; "None" clears it through /_
     const sel = q(host, 'insp-ctl-click') as HTMLSelectElement;
     expect(shown(sel)).toBe('Open cal.com/studio');
     expect(sel.disabled).toBe(false);
-    expect(optionLabels(sel)).toEqual(['Open cal.com/studio', 'None']);
-    expect(q(host, 'insp-click-pending')).toBeNull();
+    expect(optionLabels(sel)).toEqual([
+      'Open cal.com/studio',
+      'None',
+      'Go to Pricing',
+      'A web address…',
+    ]);
     await pick(sel, 'none');
     expect(posts.map((p) => [p.url, p.body])).toEqual([
       [
@@ -346,18 +359,46 @@ describe('On click (the row says what the link does; "None" clears it through /_
     ]);
   });
 
-  test('no link: the row says None and has nothing to change; an object with no id writes nothing', async () => {
+  test('no link: the other artboards and a web address can be picked; an object with no id writes nothing', async () => {
     const none = await one({ attrs: {} });
-    expect((q(none, 'insp-ctl-click') as HTMLSelectElement).disabled).toBe(true);
+    const sel = q(none, 'insp-ctl-click') as HTMLSelectElement;
+    expect(optionLabels(sel)).toEqual(['None', 'Go to Pricing', 'A web address…']);
+    await pick(sel, '#pricing-desktop');
+    expect(posts.map((p) => p.body)).toEqual([
+      {
+        file: FILE,
+        op: 'element.set-link',
+        targets: [{ artboard: 'desktop', element: 'book-call' }],
+        params: { target: '#pricing-desktop' },
+      },
+    ]);
+    expect(shown(q(none, 'insp-ctl-click'))).toBe('Go to Pricing');
+    posts.length = 0;
     const noId = await one({ id: undefined, artboardId: null });
     expect((q(noId, 'insp-ctl-click') as HTMLSelectElement).disabled).toBe(true);
     await pick(q(noId, 'insp-ctl-click'), 'none');
     expect(posts).toEqual([]);
   });
 
+  test('a web address is typed as people type it; words are not one', async () => {
+    const { webTarget } = await import('../client/v2/inspector/sections/interaction.jsx');
+    expect(webTarget('cal.com/me')).toBe('https://cal.com/me');
+    expect(webTarget('http://a.cz')).toBe('http://a.cz/');
+    for (const bad of ['', 'our menu', 'javascript:alert(1)', 'pricing', 'https://u@a.cz'])
+      expect(webTarget(bad)).toBeNull();
+    const host = await one({ attrs: {} });
+    await pick(q(host, 'insp-ctl-click'), 'web');
+    const input = must(q(host, 'insp-click-web'), 'address') as HTMLInputElement;
+    input.value = 'cal.com/me';
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(posts.at(-1)?.body).toMatchObject({ params: { target: 'https://cal.com/me' } });
+  });
+
   test('an artboard and a canvas target read as places to go; no link reads None', async () => {
     const a = await one({ attrs: { 'data-cd-link': '#pricing-desktop' } });
-    expect(shown(q(a, 'insp-ctl-click'))).toBe('Go to pricing-desktop');
+    expect(shown(q(a, 'insp-ctl-click'))).toBe('Go to Pricing');
     const c = await one({ attrs: { 'data-cd-link': 'site/pricing-page.tsx#desktop' } });
     expect(shown(q(c, 'insp-ctl-click'))).toBe('Go to Pricing page');
     const none = await one({ attrs: {} });

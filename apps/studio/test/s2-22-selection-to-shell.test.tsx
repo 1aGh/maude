@@ -180,7 +180,13 @@ describe('S2.24 G2 — the restore reads the selection when it FIRES, not when t
       dgn: 'select-by-id',
       artboardId: 'laptop',
     });
-    expect(restorePostOf([el('a'), el('b')], FILE)).toBeNull();
+    // several objects go back together (a change reloads the canvas and drops them all)
+    expect(restorePostOf([el('a'), el('b')], FILE)).toMatchObject({
+      dgn: 'select-by-id',
+      id: 'a',
+      rest: [{ id: 'b' }],
+    });
+    expect(restorePostOf([el('a'), board('laptop')], FILE)).toBeNull();
     expect(restorePostOf(null, FILE)).toBeNull();
   });
 

@@ -148,7 +148,17 @@ export function createElementLinksRoutes(deps: ElementLinksRouteDeps): RouteSpec
         } catch {
           links = []; // a file that does not parse has no followable links
         }
-        return json(200, { v: 1, file: rel, links });
+        // what On click can offer: this canvas's own artboards, by name
+        let places: Array<{ id: string; label: string }> = [];
+        try {
+          places = (artboardsOfSource(source, rel) ?? []).map((a) => ({
+            id: a.id,
+            label: a.label || a.id,
+          }));
+        } catch {
+          /* does not parse: nothing to offer */
+        }
+        return json(200, { v: 1, file: rel, links, places });
       },
     },
   ];

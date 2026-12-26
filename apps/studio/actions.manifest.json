@@ -1379,7 +1379,7 @@
         "path": "file",
         "format": "canvas-tsx",
         "skill": "design:design",
-        "how": "Fill is objectFit: \"cover\"; Fit is objectFit: \"contain\"; Crop is \"cover\" + objectPosition: \"X% Y%\" + data-image-fit=\"crop\", and past 100 % transform: \"scale(Z)\" with transformOrigin: \"X% Y%\" and overflow: \"hidden\" on the frame; Tile is a <div role=\"img\" data-image-tile=\"assets/…\" style={{ backgroundImage: \"url(\\\"assets/…\\\")\", backgroundRepeat: \"repeat\" }}>. Over HTTP: POST /_api/edit-op {op: \"image.crop\", targets: [picture], params: {fit?, zoom?, x?, y?}}"
+        "how": "Fill is objectFit: \"cover\"; Fit is objectFit: \"contain\"; Crop is \"cover\" + objectPosition: \"X% Y%\" + data-image-fit=\"crop\", and past 100 % transform: \"translate((1-Z)*(X-50)%, (1-Z)*(Y-50)%) scale(Z)\" with clipPath: \"inset(Y*k% (100-X)*k% (100-Y)*k% X*k%)\", k = 1 - 1/Z; Tile is a <div role=\"img\" data-image-tile=\"assets/…\" style={{ backgroundImage: \"url(\\\"assets/…\\\")\", backgroundRepeat: \"repeat\" }}>. Over HTTP: POST /_api/edit-op {op: \"image.crop\", targets: [picture], params: {fit?, zoom?, x?, y?}}"
       }
     },
     {

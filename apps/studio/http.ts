@@ -3013,6 +3013,14 @@ export function createHttp(
   const configResponse = (req: Request) =>
     configJson(req, {
       ...ctx.cfg,
+      // a project with no design system: the default path names a stylesheet that is not there, and every canvas
+      // asked for it (a 403 in the console each time)
+      tokensCssRel:
+        ctx.cfg.designSystems?.length ||
+        !ctx.cfg.tokensCssRel ||
+        existsSync(join(ctx.paths.designRoot, ctx.cfg.tokensCssRel))
+          ? ctx.cfg.tokensCssRel
+          : '',
       canvasOrigin: ctx.canvasOrigin,
       // V2-1.12 §5.6 — readOnly is the role OR the format gate
       // (projectReadOnly covers both); the client shows WHY, and

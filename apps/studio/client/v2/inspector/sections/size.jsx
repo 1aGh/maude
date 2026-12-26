@@ -14,7 +14,7 @@ const MODES = [
   { value: 'fixed', label: 'Fixed' },
 ];
 
-function Axis({ axis, words, world, parent, write, live, editable }) {
+function Axis({ axis, words, world, parent, write, live, editable, plain = false }) {
   const label = axis === 'width' ? 'Width' : 'Height';
   const w = words[axis];
   const shown = w.mode === 'fixed' ? (w.px ?? world[axis]) : world[axis];
@@ -35,27 +35,32 @@ function Axis({ axis, words, world, parent, write, live, editable }) {
             }
           />
         </span>
-        <Select
-          value={w.mode}
-          options={MODES}
-          ariaLabel={`${label} sizing`}
-          testId={`insp-mode-${axis}`}
-          mini
-          onChange={(mode) =>
-            editable &&
-            write(axisToCss(axis, mode === 'fixed' ? { mode, px: world[axis] } : { mode }, parent))
-          }
-        />
+        {plain ? null : (
+          <Select
+            value={w.mode}
+            options={MODES}
+            ariaLabel={`${label} sizing`}
+            testId={`insp-mode-${axis}`}
+            mini
+            onChange={(mode) =>
+              editable &&
+              write(
+                axisToCss(axis, mode === 'fixed' ? { mode, px: world[axis] } : { mode }, parent)
+              )
+            }
+          />
+        )}
       </span>
     </Row>
   );
 }
 
-export function SizeBody({ el, ctx }) {
+export function SizeBody({ el, kind, ctx }) {
   const { css, editable, parent, write, live } = useCssWrite(el, ctx);
   const words = toWords(css, { parent }).size;
   // An object with no width of its own is not "Fixed": the layout sizes it, and the row says how.
-  for (const axis of ['width', 'height']) {
+  // (A drawn path is as big as its drawing: a number resizes it, and there is nothing to hug or to fill.)
+  for (const axis of kind === 'path' ? [] : ['width', 'height']) {
     if (words[axis].mode !== 'fixed' || words[axis].px !== null) continue;
     const mode = autoAxisMode(axis, {
       css,
@@ -79,26 +84,34 @@ export function SizeBody({ el, ctx }) {
         write={write}
         live={live}
         editable={editable}
+        plain={kind === 'path'}
       />
-      <Axis
-        axis="height"
-        words={words}
-        world={world}
-        parent={parent}
-        write={write}
-        live={live}
-        editable={editable}
-      />
-      <Row k="Clip content" name="clip">
-        <span data-testid="insp-ctl-clip">
-          <Toggle
-            checked={words.clip}
-            ariaLabel="Clip content"
-            onChange={(on) => editable && write({ overflow: on ? 'hidden' : null })}
-          />
-        </span>
-      </Row>
-      {!editable ? (
+      {/* a drawn Line has a length, and its thickness is its Stroke */}
+      {el?.attrs?.['data-shape'] === 'line' ? null : (
+        <Axis
+          axis="height"
+          words={words}
+          world={world}
+          parent={parent}
+          write={write}
+          live={live}
+          editable={editable}
+          plain={kind === 'path'}
+        />
+      )}
+      {/* for what holds other things; a shape, a text or a picture has no content to clip */}
+      {words.clip || !NOTHING_INSIDE.has(kind) ? (
+        <Row k="Clip content" name="clip">
+          <span data-testid="insp-ctl-clip">
+            <Toggle
+              checked={words.clip}
+              ariaLabel="Clip content"
+              onChange={(on) => editable && write({ overflow: on ? 'hidden' : null })}
+            />
+          </span>
+        </Row>
+      ) : null}
+      {!editable && !el?.id ? (
         <Quiet testid="insp-size-locked">
           This object has no id yet. Edit element id… gives it one.
         </Quiet>
@@ -106,6 +119,8 @@ export function SizeBody({ el, ctx }) {
     </>
   );
 }
+
+const NOTHING_INSIDE = new Set(['shape', 'path', 'text', 'image']);
 
 /** Every kind but an artboard (its own editor) and a multi-selection (S2.4's Mixed reducer). */
 export const BOXY_KINDS = ['frame', 'button', 'text', 'image', 'shape', 'path', 'instance'];

@@ -12,6 +12,7 @@ import { Select } from '../../../inspector-controls.jsx';
 import { ColorControl } from '../sections/color-control.jsx';
 import { Row } from '../sections/row.jsx';
 import { useDsFamilies } from '../token-chip.jsx';
+import { fontLabel as familyLabel } from './text.jsx';
 
 const PIC = { 'slide-up': 'up', 'type-on': 'type', 'per-word': 'word' };
 
@@ -98,8 +99,11 @@ function fontOptions(vals, current) {
   const opts = [{ value: '', label: 'Default' }];
   for (const k of Object.keys(vals || {}).filter((x) => /^--font-/.test(x)))
     opts.push({ value: `var(${k})`, label: fontLabel(k) });
-  if (current && !opts.some((o) => o.value === current))
-    opts.push({ value: current, label: current });
+  // a new title says `var(--font-display, …what to do without one)`: the same choice as the plain token
+  const same = opts.find((o) => o.value && current?.startsWith(`${o.value.slice(0, -1)},`));
+  if (same) same.value = current;
+  else if (current && !opts.some((o) => o.value === current))
+    opts.push({ value: current, label: familyLabel(current, vals ?? {}) });
   return opts;
 }
 

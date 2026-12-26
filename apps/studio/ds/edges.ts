@@ -366,7 +366,8 @@ export function createDsEdges(
     const root = path.dirname(designRoot);
     const ctx = canvasContext({ root, designRoot, config, systems: engine.systems() });
     const report = checkCanvas(ctx, rel);
-    if (!report.system) return empty;
+    // …or one the project does not have (a canvas from before its first system says `@ds project`)
+    if (!report.system || !engine.systems().some((x) => x.name === report.system)) return empty;
     const ranges =
       opts.changedRanges?.(rel) ?? gitChangedRanges(root, rel, path.basename(designRoot));
     const scoped = ranges.length ? scopeToChanged(report, ranges) : { ...report, findings: [] };

@@ -102,11 +102,11 @@ const el = (id: string, authored: Record<string, string>) => ({
 });
 
 describe('Copy style gives visible feedback', () => {
-  test('a copy with a style of its own says how much it copied', async () => {
+  test('a copy of an object with a style of its own says so', async () => {
     held.current = el('aaaaaaaa', { color: 'red', 'font-size': '32px', width: '100px' });
     await mount();
     post({ dgn: 'copy-style' });
-    expect(await text()).toContain('Style copied — 2 properties.');
+    expect(await text()).toContain('Style copied.');
   });
 
   test('an object whose look comes only from its classes says nothing was copied', async () => {
@@ -127,7 +127,42 @@ describe('Copy style gives visible feedback', () => {
     post({ dgn: 'paste-style', id: 'bbbbbbbb' });
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     expect(writes.map((w) => w.body)).toEqual([
-      { canvas: FILE, id: 'bbbbbbbb', property: 'color', value: 'red' },
+      { canvas: FILE, id: 'bbbbbbbb', property: 'color', value: 'red', label: 'Pasted a style' },
     ]);
+  });
+
+  test('a whole look is one write: fill and corners as they were said, nothing of the layout', async () => {
+    held.current = el('aaaaaaaa', {
+      display: 'flex',
+      'background-color': 'rgb(1, 2, 3)',
+      'border-top-left-radius': '8px',
+      'border-top-right-radius': '8px',
+      'border-bottom-left-radius': '8px',
+      'border-bottom-right-radius': '8px',
+      'border-radius': '8px',
+      opacity: '0.5',
+      left: '4px',
+    });
+    await mount();
+    post({ dgn: 'copy-style' });
+    held.current = el('bbbbbbbb', {});
+    post({ dgn: 'paste-style', id: 'bbbbbbbb' });
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expect(writes.length).toBe(1);
+    const { property, value, reset, also } = (writes[0]?.body ?? {}) as Record<string, unknown>;
+    expect(
+      Object.fromEntries(
+        [{ property, value, reset }, ...(also as Array<Record<string, unknown>>)].map((c) => [
+          c.property,
+          c.reset ? null : c.value,
+        ])
+      )
+    ).toEqual({
+      'background-color': null,
+      'background-image': null,
+      background: 'rgb(1, 2, 3)',
+      'border-radius': '8px',
+      opacity: '0.5',
+    });
   });
 });

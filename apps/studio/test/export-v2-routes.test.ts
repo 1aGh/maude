@@ -118,8 +118,8 @@ describe('ExportSpec v2 on /_api/export', () => {
     );
     const bytes = new Uint8Array(await res.arrayBuffer());
     expect(isPng(bytes)).toBe(true);
-    // artboard `a` is 400×260 plus its 1px frame (402×262, as the v1 capture below measures)
-    expect(pngSize(bytes)).toEqual({ w: 201, h: 131 });
+    // artboard `a` is 400×260: the studio's hairline around it is not in the picture
+    expect(pngSize(bytes)).toEqual({ w: 200, h: 130 });
   }, 120_000);
 
   test('a world region.rect captures exactly that rectangle', async () => {
@@ -150,7 +150,7 @@ describe('ExportSpec v2 on /_api/export', () => {
     const v1 = new Uint8Array(await res.arrayBuffer());
     expect(isPng(v1)).toBe(true);
     // the artboard box (its 1px frame included) — the same capture v2 makes of it
-    expect(pngSize(v1)).toEqual({ w: 302, h: 202 });
+    expect(pngSize(v1)).toEqual({ w: 300, h: 200 });
     // a v1 body is never read as v2, and a bad v2 spec never falls back to v1
     const bad = await post('/_api/export', {
       v: 2,

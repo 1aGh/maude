@@ -18,6 +18,7 @@
  */
 
 import { isMainAxis, type ParentLayout, type SizeAxis } from '../sizing-mode.ts';
+import { besideCrop } from './crop-style.ts';
 
 /* ── the vocabulary ────────────────────────────────────────────────────────────────────────────────────────────── */
 
@@ -391,7 +392,9 @@ export function withRotation(transform: string | undefined, deg: number): string
     .replace(/\s+/g, ' ')
     .trim();
   const r = Math.round(deg * 100) / 100;
-  const parts = [rest, r === 0 ? '' : `rotate(${r}deg)`].filter(Boolean);
+  const turn = r === 0 ? '' : `rotate(${r}deg)`;
+  // a cropped picture turns as a whole: the rotation stands outside its zoom (crop-style.ts)
+  const parts = (besideCrop(rest) === '' ? [turn, rest] : [rest, turn]).filter(Boolean);
   return parts.length ? parts.join(' ') : null;
 }
 

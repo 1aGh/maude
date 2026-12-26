@@ -2,6 +2,7 @@
 // Frame selection, Remove frame, Add auto layout, Free (edit-ops/{frame,unframe,auto-layout}.ts say what they do with
 // it). A fact only the rendered canvas has; the numbers are the frame's own px, never screen px.
 
+import { boxParent, boxSize } from '../box-size.ts';
 import type { ElementRef } from '../edit-ops/types.ts';
 import { borderPx, measureTargets, worldScaleOf } from './arrange.ts';
 import { refOfElement } from './object-actions.ts';
@@ -25,13 +26,12 @@ function cornerOf(el: HTMLElement): { x: number; y: number; k: number } {
 /** An object's box counted from `from`, with its own margin taken off (that is where `left` / `top` point). */
 function boxFrom(el: HTMLElement, from: { x: number; y: number; k: number }) {
   const cs = getComputedStyle(el);
-  if (free(el) && el.offsetParent) {
-    const now = cornerOf(el.offsetParent as HTMLElement);
+  if (free(el) && boxParent(el)) {
+    const now = cornerOf(boxParent(el) as HTMLElement);
     return {
       x: (Number.parseFloat(cs.left) || 0) + (now.x - from.x) / from.k,
       y: (Number.parseFloat(cs.top) || 0) + (now.y - from.y) / from.k,
-      w: el.offsetWidth,
-      h: el.offsetHeight,
+      ...boxSize(el),
       free: true,
     };
   }

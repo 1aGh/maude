@@ -156,7 +156,10 @@ export function knownBackground(id: string, background?: string): string {
 
 /** An artboard's colour as soon as it mounts (its picture comes later): its own skeleton and the canvas guess. */
 export function rememberBackground(id: string, bg: string): void {
-  if (!bg) return;
+  if (!bg) {
+    backgrounds.delete(id); // it has none (any more): what was known of it is not true now
+    return;
+  }
   backgrounds.set(id, bg);
   setCanvasBg(bg);
 }

@@ -343,12 +343,32 @@ function placeVideo(
   return { source: out, created: [{ artboard, element: id }] };
 }
 
-function imgText(id: string, src: string, alt: string, style: Style, from: string | null): string {
+/** "foto-zápas.png" → "foto-zápas": what Layers calls the picture. Nothing that could leave the attribute. */
+function layerNameOf(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .normalize('NFC')
+    .replace(/\.[A-Za-z0-9]{2,5}$/, '')
+    .replace(/["'`\\<>{}&\p{Cc}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+}
+
+function imgText(
+  id: string,
+  src: string,
+  alt: string,
+  style: Style,
+  from: string | null,
+  name = ''
+): string {
   const origin =
     from === null
       ? ''
       : ` data-source="figma"${from ? ` data-source-name="${attrText(from)}"` : ''}`;
-  return `<img data-cd-id="${id}" src="${src}" alt="${attrText(alt)}"${origin} style=${styleText(style)} />`;
+  const called = name ? ` data-dc-element="${name}"` : '';
+  return `<img data-cd-id="${id}"${called} src="${src}" alt="${attrText(alt)}"${origin} style=${styleText(style)} />`;
 }
 
 // ── swapping a source ──────────────────────────────────────────────────────────────────────────
@@ -476,6 +496,7 @@ export const imagePlace: EditOp = {
       return id;
     };
     const fromName = p.from;
+    const name = layerNameOf(req.params.name);
     const first = p.assets[0] as string;
     let out = source;
 
@@ -486,7 +507,8 @@ export const imagePlace: EditOp = {
       parent: IdElement = target
     ) => {
       const id = newId();
-      out = insertChild(out, req, parent, imgText(id, asset, p.alt, style, fromName), where);
+      const text = imgText(id, asset, p.alt, style, fromName, p.assets.length === 1 ? name : '');
+      out = insertChild(out, req, parent, text, where);
       created.push({ artboard, element: id });
     };
 

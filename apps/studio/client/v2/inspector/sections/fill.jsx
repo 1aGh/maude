@@ -8,6 +8,8 @@
 import { X } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  colourFromCss,
+  colourToCss,
   fillFromCss,
   fillToCss,
   paintFromCss,
@@ -25,7 +27,8 @@ import { targetOf } from '../kinds/multi.jsx';
 import { registerSlot } from '../slots.js';
 import { useDsFamilies } from '../token-chip.jsx';
 import { ColorControl } from './color-control.jsx';
-import { GRADIENT_WORDS, parseGradient } from './colour-model.js';
+import { GRADIENT_WORDS, literalGradient, parseGradient } from './colour-model.js';
+import { layerFace } from './fill-face.js';
 import { useRecentColours } from './recent-colours.js';
 import { Quiet, Row } from './row.jsx';
 
@@ -42,7 +45,7 @@ const subscribe = (f) => {
 };
 const keyOf = (el) => `${el?.id ?? ''}#${el?.index ?? 0}`;
 
-function Layer({ layer, index, onRemove, disabled }) {
+function Layer({ layer, index, vals, onRemove, disabled }) {
   const image = layer.kind === 'image';
   return (
     <Row k={image ? 'Image' : 'Gradient'} name={`fill-layer-${index}`}>
@@ -50,9 +53,17 @@ function Layer({ layer, index, onRemove, disabled }) {
         <i
           className="insp-sw insp-sw--wide"
           aria-hidden="true"
-          style={image ? { backgroundImage: `url("${layer.url}")` } : { background: layer.css }}
+          style={
+            image
+              ? { backgroundImage: `url("${layer.url}")` }
+              : { background: literalGradient(layer.css, vals) }
+          }
         />
-        <span className="insp-quiet-inline">{image ? layer.url.split('/').pop() : 'Linear'}</span>
+        <span className="insp-quiet-inline">
+          {image
+            ? layer.url.split('/').pop()
+            : (GRADIENT_WORDS[parseGradient(layer.css)?.type] ?? 'Linear')}
+        </span>
         <button
           type="button"
           className="insp-x"
@@ -69,7 +80,56 @@ function Layer({ layer, index, onRemove, disabled }) {
   );
 }
 
-export function FillBody({ el, selection, kind, ctx }) {
+/** A drawn path is filled by its `fill`; a `background` would paint the box around it. One colour, or none. */
+function PathFillBody({ el, ctx }) {
+  const { css, editable, write } = useCssWrite(el, ctx);
+  const fam = useDsFamilies(ctx);
+  const open = useSyncExternalStore(subscribe, () => adding) === keyOf(el);
+  const [openSignal, setOpenSignal] = useState(0);
+  const value = css.fill && !/^none$/i.test(css.fill.trim()) ? colourFromCss(css.fill) : null;
+  const set = (c) =>
+    editable &&
+    write({
+      fill: c ? colourToCss(c) : 'none',
+      ...Object.fromEntries(
+        ['background', 'background-color', 'background-image']
+          .filter((k) => css[k])
+          .map((k) => [k, null])
+      ),
+    });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per "+", with this render's fill
+  useEffect(() => {
+    if (!open) return;
+    setAdding(null);
+    if (!value) set({ paint: slotPaint('fill'), opacity: 100 });
+    setOpenSignal((n) => n + 1);
+  }, [open]);
+  return (
+    <Row k="Fill" name="fill" dim={!value}>
+      <ColorControl
+        name="fill"
+        label="Fill"
+        ctx={ctx}
+        value={value}
+        colors={fam.color}
+        vals={fam.vals}
+        themes={fam.themes}
+        slotGroup="surfaces"
+        allowNone
+        showOpacity
+        disabled={!editable}
+        openSignal={openSignal}
+        onChange={set}
+      />
+    </Row>
+  );
+}
+
+export function FillBody(props) {
+  return props.kind === 'path' ? <PathFillBody {...props} /> : <BoxFillBody {...props} />;
+}
+
+function BoxFillBody({ el, selection, kind, ctx }) {
   const { cssAll, editable, write, live } = useCssWrite(targetOf({ el, selection, kind }), ctx);
   const fam = useDsFamilies(ctx);
   const open = useSyncExternalStore(subscribe, () => adding) === keyOf(el);
@@ -107,14 +167,7 @@ export function FillBody({ el, selection, kind, ctx }) {
     : null;
   // a gradient or a picture with no colour under it: the chip says so, not "None"
   const top = !red.mixed && fill && !fill.color ? fill.layers[0] : null;
-  const face = top
-    ? top.kind === 'gradient'
-      ? {
-          swatch: top.css,
-          word: `${GRADIENT_WORDS[parseGradient(top.css)?.type] ?? 'Linear'} gradient`,
-        }
-      : { swatch: 'var(--bg-4)', word: top.url.split('/').pop() }
-    : null;
+  const face = top ? layerFace(top, fam.vals) : null;
 
   // "+": an empty fill first gets the slot's role colour (IR-11), then the picker opens on it — a gradient or a picture is
   // a tab there, not a second row of buttons
@@ -164,19 +217,21 @@ export function FillBody({ el, selection, kind, ctx }) {
           }
         />
       </Row>
-      {fill
+      {/* one gradient or picture and nothing else is the Fill row above, not a second row that says it again */}
+      {fill && (fill.color || fill.layers.length > 1)
         ? fill.layers.map((layer, i) => (
             <Layer
               // biome-ignore lint/suspicious/noArrayIndexKey: layers are positional (top first)
               key={i}
               layer={layer}
               index={i}
+              vals={fam.vals}
               disabled={!editable}
               onRemove={() => set({ ...base, layers: base.layers.filter((_, j) => j !== i) })}
             />
           ))
         : null}
-      {!editable ? (
+      {!editable && !el?.id ? (
         <Quiet testid="insp-fill-locked">
           This object has no id yet. Edit element id… gives it one.
         </Quiet>
@@ -191,6 +246,9 @@ export const offFill = registerSlot('fill', {
   id: 'fill.words',
   order: 10,
   kinds: FILL_KINDS,
+  // a drawn Line has nothing inside: its colour is its Stroke
+  when: ({ selection }) =>
+    ![].concat(selection ?? []).some((e) => e?.attrs?.['data-shape'] === 'line'),
   Body: FillBody,
   add: ({ el }) => setAdding(adding === keyOf(el) ? null : keyOf(el)),
 });

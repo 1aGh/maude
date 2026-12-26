@@ -3,7 +3,7 @@
 //
 //   webHeightNote        "1573 now — grows as you add."
 //   widthWord            1440 → "Desktop", 1300 → "1300 px"
-//   addedWidthsWords     the toast after "Add a width": "Tablet and Mobile are beside Desktop. Their layout reflowed to fit."
+//   addedWidthsWords     the toast after "Add a width": "Tablet and Mobile are beside Desktop. Rows and columns reflow; what you placed freely stays where it was."
 //   ADD_PAIR             the one choice that adds Tablet AND Mobile (one write, one ⌘Z)
 //   lengthWords          450 frames at 30 fps → "0:15"
 //   posterFrame          the frame the poster is: the stored one, or 35 % of the length (V2-1.10 §5.5)
@@ -53,7 +53,7 @@ const join = (words) =>
 export function addedWidthsWords(widths, sourceWord) {
   const names = widths.map(widthWord);
   const one = names.length === 1;
-  return `${join(names)} ${one ? 'is' : 'are'} beside ${sourceWord}. ${one ? 'Its' : 'Their'} layout reflowed to fit.`;
+  return `${join(names)} ${one ? 'is' : 'are'} beside ${sourceWord}. Rows and columns reflow; what you placed freely stays where it was.`;
 }
 
 const mss = (sec) => {

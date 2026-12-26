@@ -10,6 +10,10 @@ import {
   borderFromCss,
   borderToCss,
   isStrokeTag,
+  lineStrokeFromCss,
+  lineStrokeToCss,
+  pathDashFromCss,
+  pathDashToCss,
   strokeFromCss,
   strokeToCss,
 } from '../../../../edit-ops/words-paint.ts';
@@ -31,7 +35,16 @@ const POSITIONS = [
 
 /** A line or a Pen path draws a stroke; everything else has a border. */
 export const isStroke = ({ el, kind }) =>
-  kind === 'path' || kind === 'line' || isStrokeTag(el?.tag);
+  kind === 'path' || kind === 'line' || isLine(el) || isStrokeTag(el?.tag);
+
+/** The Line of the Shape tool: a box with one `border-top`, not an SVG. */
+const isLine = (el) => el?.attrs?.['data-shape'] === 'line';
+
+const DASH_WORDS = [
+  { value: 'solid', label: 'Solid' },
+  { value: 'dashed', label: 'Dashes' },
+  { value: 'dotted', label: 'Dots' },
+];
 
 /**
  * The colour a new border or stroke starts as (P6 T3, IR-11 / TD3): the slot's role token with a literal fallback — a
@@ -46,10 +59,18 @@ export function BorderBody({ el, kind, ctx }) {
   const fam = useDsFamilies(ctx);
   const stroke = isStroke({ el, kind });
   const border = useMemo(() => (stroke ? null : borderFromCss(css)), [stroke, css]);
-  const line = stroke ? strokeFromCss(css) : border;
+  const drawn = isLine(el);
+  const line = drawn ? lineStrokeFromCss(css) : stroke ? strokeFromCss(css) : border;
+  const dash = drawn ? line?.dash : pathDashFromCss(css);
   const shadow = css['box-shadow'];
 
-  const patchFor = (next) => (stroke ? strokeToCss(next) : borderToCss(next, shadow));
+  const patchFor = (next) => {
+    if (drawn) return lineStrokeToCss(next ?? { ...line, width: 0 });
+    if (!stroke) return borderToCss(next, shadow);
+    // dashes are as long as the line is wide: another width, other dashes
+    const dashes = next && dash !== 'solid' ? pathDashToCss(dash, next.width) : {};
+    return { ...strokeToCss(next), ...dashes };
+  };
   const put = (next) => editable && write(patchFor(next));
   useAddRequest('border', el, () => {
     if (!line)
@@ -83,7 +104,7 @@ export function BorderBody({ el, kind, ctx }) {
           vals={fam.vals}
           themes={fam.themes}
           slotGroup="borders"
-          allowNone
+          allowNone={!drawn}
           noneLabel="None"
           disabled={!editable}
           onChange={(c) => put(c ? { ...line, color: c.paint } : null)}
@@ -104,7 +125,22 @@ export function BorderBody({ el, kind, ctx }) {
           />
         </span>
       </Row>
-      {stroke ? null : (
+      {stroke ? (
+        <Row k="Line" name="border-dash">
+          <span data-testid="insp-ctl-border-dash">
+            <Segmented
+              value={dash}
+              ariaLabel="Line style"
+              options={DASH_WORDS}
+              onChange={(d) =>
+                editable &&
+                d !== dash &&
+                write(drawn ? lineStrokeToCss({ ...line, dash: d }) : pathDashToCss(d, line.width))
+              }
+            />
+          </span>
+        </Row>
+      ) : (
         <Row k="Position" name="border-position">
           <span data-testid="insp-ctl-border-position">
             <Segmented
@@ -120,7 +156,7 @@ export function BorderBody({ el, kind, ctx }) {
           </span>
         </Row>
       )}
-      {!editable ? (
+      {!editable && !el?.id ? (
         <Quiet testid="insp-border-locked">
           This object has no id yet. Edit element id… gives it one.
         </Quiet>
@@ -135,6 +171,9 @@ export const offBorder = registerSlot('border', {
   id: 'border.words',
   order: 10,
   kinds: BORDER_KINDS,
+  // a polygon is cut out of its box: a border would follow the box, and be cut off with it
+  when: ({ selection }) =>
+    ![].concat(selection ?? []).some((e) => e?.attrs?.['data-shape'] === 'polygon'),
   Body: BorderBody,
   title: ({ el, kind }) => (isStroke({ el, kind }) ? 'Stroke' : null),
   add: ({ el }) => requestAdd('border', el),

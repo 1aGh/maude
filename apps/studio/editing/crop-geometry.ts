@@ -10,6 +10,8 @@
 // so a drag only ever needs to turn a wanted left / top back into X / Y, and a corner drag a wanted width back into Z.
 // Everything is in one unit (screen px); X and Y come out as percentages, Z as a factor, so scale does not matter.
 
+import { pointIn, zoomIn } from '../edit-ops/crop-style.ts';
+
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 8;
 
@@ -118,11 +120,10 @@ export const cropParams = (c: Crop): { fit: 'crop'; zoom: number; x: number; y: 
 
 /** `object-position` / `scale()` back out of an element's inline style (what the file wrote), for the starting crop. */
 export function cropFromStyle(style: { objectPosition?: string; transform?: string }): Crop {
-  const pos = /^(-?[\d.]+)%\s+(-?[\d.]+)%$/.exec((style.objectPosition ?? '').trim());
-  const scale = /^scale\(([\d.]+)\)$/.exec((style.transform ?? '').trim());
+  const at = pointIn(style.objectPosition);
   return {
-    zoom: scale ? clamp(Number(scale[1]), ZOOM_MIN, ZOOM_MAX) : 1,
-    x: pos ? clamp(Number(pos[1]), 0, 100) : 50,
-    y: pos ? clamp(Number(pos[2]), 0, 100) : 50,
+    zoom: clamp(zoomIn(style.transform), ZOOM_MIN, ZOOM_MAX),
+    x: clamp(at.x, 0, 100),
+    y: clamp(at.y, 0, 100),
   };
 }

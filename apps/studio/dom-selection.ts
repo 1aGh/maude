@@ -10,6 +10,7 @@
  *             lite comment mount.
  */
 
+import { boxParent, boxPlace, boxSize } from './box-size.ts';
 import { clientToWorld } from './comment-anchor.ts';
 import { parsePathD, pointCount } from './edit-ops/path-model.ts';
 import type { TextInfo } from './edit-ops/text-style.ts';
@@ -401,6 +402,10 @@ const KNOB_PROPS = [
   'border-color',
   'box-shadow',
   'opacity',
+  // a shadow and a blur by hand (sections/effects.jsx), a polygon's sides (kinds/shape.jsx)
+  'text-shadow',
+  'filter',
+  'clip-path',
   // feature-element-editing-robustness Stage B — promotes DDR-104 §3's OUT-list
   // into curated rows (superseded by the Stage-G DDR). Adding them here captures
   // their authored/computed values for the new panel controls AND moves them out
@@ -424,10 +429,12 @@ const KNOB_PROPS = [
   // Overflow
   'overflow',
   // P8 c10 (14 ed-pen) — a Pen path / line draws a stroke: the Stroke row and its Ends row read these
+  'fill',
   'stroke',
   'stroke-width',
   'stroke-linecap',
   'stroke-linejoin',
+  'stroke-dasharray',
   // Media framing
   'object-fit',
   'aspect-ratio',
@@ -562,8 +569,12 @@ export function styleMapsFor(el: Element | null): {
   }
 }
 
+/** Has it a box to read: any HTML element, or the `<svg>` of a drawn path. */
+const measured = (el: Element | null | undefined): el is Element =>
+  !!el && (el instanceof HTMLElement || el.tagName.toLowerCase() === 'svg');
+
 /** World-px box of `el` and its offset parent's client size (S2.3's Position / Size rows). */
-export function worldGeometry(el: HTMLElement): {
+export function worldGeometry(el: Element): {
   x: number;
   y: number;
   w: number;
@@ -571,12 +582,14 @@ export function worldGeometry(el: HTMLElement): {
   parentW: number;
   parentH: number;
 } {
-  const parent = el.offsetParent as HTMLElement | null;
+  const parent = boxParent(el);
+  const at = boxPlace(el);
+  const size = boxSize(el);
   return {
-    x: Math.round(el.offsetLeft),
-    y: Math.round(el.offsetTop),
-    w: Math.round(el.offsetWidth),
-    h: Math.round(el.offsetHeight),
+    x: Math.round(at.x),
+    y: Math.round(at.y),
+    w: Math.round(size.w),
+    h: Math.round(size.h),
     parentW: Math.round(parent?.clientWidth ?? 0),
     parentH: Math.round(parent?.clientHeight ?? 0),
   };
@@ -656,11 +669,11 @@ export function hoverTargetToSelection(target: HoverTarget, file?: string): Sele
     // `bounds`, which is the SCREEN rect and lies at any zoom other than 100%).
     // The Inspector's artboard-resize fields (Stage D4 tail) need the true
     // JSX-authored width/height to pre-fill correctly regardless of zoom.
-    worldW: el instanceof HTMLElement ? Math.round(artboardWorldW(el)) : undefined,
-    worldH: el instanceof HTMLElement ? Math.round(artboardWorldH(el)) : undefined,
+    worldW: measured(el) ? Math.round(artboardWorldW(el as HTMLElement)) : undefined,
+    worldH: measured(el) ? Math.round(artboardWorldH(el as HTMLElement)) : undefined,
     // S2.3 (via S2.1) — world-px box + the offset parent's client size (Position / Size /
     // Constraints). Layout px, so zoom-independent like worldW/worldH.
-    geometry: el instanceof HTMLElement ? worldGeometry(el) : undefined,
+    geometry: measured(el) ? worldGeometry(el) : undefined,
     html: el ? (el.outerHTML ?? '').slice(0, 4000) : '',
     // feature-photo-editor (Task 14) — flag a content-addressed artboard `<img>`
     // so the Inspector can offer the Photo tab. Only a real `assets/<sha8>.<ext>`
@@ -859,7 +872,7 @@ function artboardBody(el: HTMLElement): HTMLElement | null {
  * not the frame with its border), so the Preset row matches and a write-back never grows the board.
  */
 export function artboardWorldW(el: HTMLElement): number {
-  return artboardBody(el)?.offsetWidth ?? el.offsetWidth;
+  return artboardBody(el)?.offsetWidth ?? boxSize(el).w;
 }
 
 /**
@@ -894,7 +907,7 @@ export function artboardWorldH(el: HTMLElement): number {
   const body = artboardBody(el);
   if (body) return body.offsetHeight;
   if (el.getAttribute('data-dc-fixed') !== 'true' || !el.hasAttribute('data-dc-screen')) {
-    return el.offsetHeight;
+    return boxSize(el).h;
   }
   const label = Array.from(el.children).find((c) => c.classList.contains('dc-artboard-label')) as
     | HTMLElement

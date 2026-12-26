@@ -545,7 +545,14 @@ export interface ShellToCanvas {
   'ai-activity': { file: string; entry: AiActivityEntry | null };
   // selection + edit round-trips
   /** `add` (P8 round 7, 12 · ia-placed): add to the selection instead of replacing it — the placed photos as one group */
-  'select-by-id': { id?: Id; artboardId?: Id | null; index?: number; add?: boolean };
+  /** `rest`: the other objects of a selection of several, put back after a reload (client/selection-scope.js). */
+  'select-by-id': {
+    id?: Id;
+    artboardId?: Id | null;
+    index?: number;
+    add?: boolean;
+    rest?: Array<{ id: Id; artboardId?: Id | null; index?: number }>;
+  };
   /** S11.9 — Layers › Advanced › Select by selector: the canvas selects what the selector matches inside its
    *  artboards (capped at 500, scoped to `[data-dc-screen]`). */
   'select-by-selector': { selector: string };
@@ -1098,6 +1105,8 @@ const pinValues: V = (v) =>
 export const DS_DOTS_MAX = 200;
 const DOT_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const dotId: V = (v) => (typeof v === 'string' && DOT_ID.test(v) ? v : BAD);
+const restRef = shape({ id: str, artboardId: opt(nul(str)), index: opt(num) });
+const restRefs: V = (v) => (Array.isArray(v) && v.length <= 200 ? arrOf(restRef)(v) : BAD);
 const dotIds: V = (v) => (Array.isArray(v) && v.length <= DS_DOTS_MAX ? arrOf(dotId)(v) : BAD);
 /** S10.16c — `ds-theme-preview`: the board's own Light | Dark. */
 const dsThemeMode: V = lit('light', 'dark');
@@ -2241,7 +2250,13 @@ const s2c: S2C = {
     gate: 'parent',
     status: 'live',
     owner: CS,
-    parse: p({ id: opt(str), artboardId: opt(nul(str)), index: opt(num), add: opt(bool) }),
+    parse: p({
+      id: opt(str),
+      artboardId: opt(nul(str)),
+      index: opt(num),
+      add: opt(bool),
+      rest: opt(restRefs),
+    }),
   },
   'select-by-selector': {
     gate: 'parent',

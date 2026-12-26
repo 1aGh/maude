@@ -138,7 +138,7 @@ export function selectWhenRendered(ids: string[], replace: (s: Selection[]) => v
       document.querySelector(`[data-dc-screen="${CSS.escape(id)}"]`)
     );
     if (found.length === ids.length) return replace(ids.map(artboardSelection));
-    if (++tries < 25) setTimeout(attempt, 100);
+    if (++tries < 80) setTimeout(attempt, 100); // a slow Mac draws a large canvas in seconds
   };
   attempt();
 }

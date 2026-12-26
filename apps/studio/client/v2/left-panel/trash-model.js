@@ -63,7 +63,7 @@ export const DEFAULT_GROUP_ROOTS = ['ui'];
 /**
  * The folder a canvas lives in, as the Canvases panel names it — the design-root-relative path with the
  * canvas group's own prefix dropped: "ui/legacy/A.tsx" → "legacy", "ui/2026/social/A.tsx" → "2026/social",
- * "ui/A.tsx" → "root". `roots` are the project's canvas groups (design-root-relative); a path outside
+ * "ui/A.tsx" → "" (it is in no folder). `roots` are the project's canvas groups (design-root-relative); a path outside
  * every one keeps its folder as it is.
  */
 export function folderOf(path, roots = DEFAULT_GROUP_ROOTS) {
@@ -71,13 +71,13 @@ export function folderOf(path, roots = DEFAULT_GROUP_ROOTS) {
   parts.pop();
   let dir = parts.join('/');
   for (const r of roots) {
-    if (dir === r) return 'root';
+    if (dir === r) return '';
     if (r && dir.startsWith(`${r}/`)) {
       dir = dir.slice(r.length + 1);
       break;
     }
   }
-  return dir || 'root';
+  return dir;
 }
 
 /** A row's name: the canvas name, or the artboard's label (its id when it had none). */
@@ -88,7 +88,7 @@ export function itemName(item) {
   return baseName(item.path) || 'Untitled canvas';
 }
 
-/** A row's second line: "root · You, just now" / "artboard of Combine-kampan · Jonas, 14:05". */
+/** A row's second line: "You, just now" · "legacy · You, just now" / "artboard of Combine-kampan · Jonas, 14:05". */
 export function itemSub(item, { people, now, roots } = {}) {
   const by = `${whoLabel(item, people)}, ${whenLabel(item.at, now)}`;
   if (item.kind === 'token') return `token of ${item.systemLabel || item.system} · ${by}`;
@@ -96,7 +96,8 @@ export function itemSub(item, { people, now, roots } = {}) {
     const from = baseName(item.path) || 'a canvas';
     return `artboard of ${from}${item.canvasTrashed ? ' (in the trash)' : ''} · ${by}`;
   }
-  return `${folderOf(item.path, roots)} · ${by}`;
+  const folder = folderOf(item.path, roots);
+  return folder ? `${folder} · ${by}` : by;
 }
 
 /** Today / Earlier, in the order the server sent (newest first). Empty groups are left out. */

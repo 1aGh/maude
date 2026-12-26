@@ -146,6 +146,7 @@ describe('the canvas end: place-image is a parent-gated message; a click asks im
       targets: [],
       params: {
         asset: 'assets/cat.png',
+        name: 'cat.png',
         mode: 'loose',
         artboard: 'desktop',
         natural: { w: 100, h: 60 },

@@ -229,16 +229,16 @@ describe('the words', () => {
     const board = [{ artboard: 'b2', element: 'b2' }];
     expect(
       clipWords({ created: board, detail: { carried: { imports: 2, decls: 0, renamed: [] } } })
-    ).toBe('Pasted the artboard · added 2 imports');
+    ).toBe('Pasted the artboard · brought along what it uses');
     expect(
       clipWords({ created: board, detail: { carried: { imports: 1, decls: 0, renamed: [] } } })
-    ).toBe('Pasted the artboard · added 1 import');
+    ).toBe('Pasted the artboard · brought along what it uses');
     expect(
       clipWords({
         created: board,
         detail: { carried: { imports: 0, decls: 1, renamed: [{ from: 'W', to: 'W2' }] } },
       })
-    ).toBe('Pasted the artboard · added 1 declaration · renamed W to W2');
+    ).toBe('Pasted the artboard · brought along what it uses · renamed W to W2');
     expect(
       clipWords({
         created: [
@@ -247,13 +247,13 @@ describe('the words', () => {
         ],
         detail: { carried: { imports: 1, decls: 0, renamed: [] } },
       })
-    ).toBe('Pasted 2 artboards · added 1 import');
+    ).toBe('Pasted 2 artboards · brought along what it uses');
     expect(
       clipWords({
         created: [{ artboard: 'a', element: 'hero' }],
         detail: { carried: { imports: 0, decls: 2, renamed: [] } },
       })
-    ).toBe('Pasted the object · added 2 declarations');
+    ).toBe('Pasted the object · brought along what it uses');
   });
 
   test('several renames are named, then counted', () => {
@@ -284,7 +284,7 @@ describe('the words', () => {
       })
     );
     await runClipAction('canvas.paste', { objects: [], artboards: ['desktop'] }, f.deps);
-    expect(f.toasts).toEqual([['Pasted the artboard · added 2 imports', 'info']]);
+    expect(f.toasts).toEqual([['Pasted the artboard · brought along what it uses', 'info']]);
   });
 
   test('a plain paste toasts nothing', async () => {

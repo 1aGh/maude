@@ -30,6 +30,7 @@ import { useUndoStackOptional } from '../../use-undo-stack.tsx';
 import { type Container, containerAt, localFrame, NOT_ON_ARTBOARD } from '../draw-tools.tsx';
 import { type EditOpAsk, editOpRecord, runEditOp } from '../edit-op.ts';
 import { refOfElement, selectWhenRendered } from '../object-actions.ts';
+import { needsPageColour } from '../readable-text.ts';
 import { DRAW_HINTS, PEN_CSS, PenChip, PenHints, useFrameTick } from './overlay.tsx';
 import {
   CLOSE_CHIP_OFFSET,
@@ -57,6 +58,8 @@ export interface PenTarget {
   frameRef: ElementRef | null;
   /** the frame is `position: static`: the op gives it `position: relative` */
   relativeParent: boolean;
+  /** the usual stroke cannot be seen there (readable-text.ts) */
+  light?: boolean;
 }
 
 export const NEEDS_TWO = 'A path needs two points. Click once more, or esc to give it up.';
@@ -70,6 +73,7 @@ export function planPen(draft: Draft, closed: boolean, t: PenTarget): PenPlan {
   if (draft.points.length < 2) return { type: 'none', why: NEEDS_TWO };
   const params: Record<string, unknown> = { artboard: t.artboard, path: draftModel(draft, closed) };
   if (t.relativeParent) params.relativeParent = true;
+  if (t.light) params.light = true;
   return {
     type: 'op',
     ask: { op: 'object.insert-path', targets: t.frameRef ? [t.frameRef] : [], params },
@@ -111,11 +115,14 @@ export async function finishPen(
 }
 
 /** A container the first press landed in, as the target. */
-export function targetOf(c: Container): PenTarget {
+export function targetOf(c: Container, at?: { x: number; y: number }): PenTarget {
   return {
     artboard: c.artboard,
     frameRef: c.frame ? refOfElement(c.el) : null,
     relativeParent: c.frame && getComputedStyle(c.el).position === 'static',
+    ...(at && needsPageColour(c.el.ownerDocument, c.el, at.x, at.y, 'stroke')
+      ? { light: true }
+      : {}),
   };
 }
 
@@ -167,8 +174,10 @@ export function PenTool({ readOnly = false }: { readOnly?: boolean }) {
       const c = container.current;
       const d = draftRef.current;
       if (!c) return;
+      const first = d.points[0];
+      const start = first ? toScreen(localFrame(c), first) : undefined;
       reset();
-      void finishPen(d, closed, targetOf(c), {
+      void finishPen(d, closed, targetOf(c, start), {
         record: (rec) => ctx.current.undo?.record(rec),
         select: (created) =>
           selectWhenRendered(created, (s: Selection[]) => ctx.current.selSet.replace(s)),

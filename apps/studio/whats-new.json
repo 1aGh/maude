@@ -29,6 +29,15 @@
       "surface": "design-ui"
     },
     {
+      "id": "inspector-reaches-everything",
+      "version": null,
+      "date": null,
+      "kind": "improvement",
+      "title": "The Inspector reaches everything you draw",
+      "summary": "Lines, Pen paths and combined shapes resize and take dashes; shadows, blur and gradients are set by hand; several objects resize together. A zoomed crop is cut to its picture, and On click picks where a click goes.",
+      "surface": "design-ui"
+    },
+    {
       "id": "together-without-losses",
       "version": null,
       "date": null,

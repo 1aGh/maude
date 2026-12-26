@@ -326,6 +326,12 @@
       [data-dc-overlay],
       [data-mdcc-annotations] { display: none !important; }
     </style>
+    <!-- The hairline and the 2px corners around an artboard belong to the studio, not to the picture: a 1080 × 1350
+         post came out 1082 × 1352 with a pale line around it. Flipped together with the block above; its own block,
+         because everything listed there is hidden. -->
+    <style id="canvas-bare-frame" media="not all">
+      .dc-canvas .dc-artboard { border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+    </style>
     <!-- Tokens + DS component CSS — loaded by the host app via the canvas's
          .meta.json (set later via window.parent postMessage, OR by the dev-
          server when it knows the active DS). For now we load both common
@@ -1188,8 +1194,10 @@ function scopeCss(css, value, opts = {}) {
       // stylesheet from `media="not all"` to `media="all"`, hiding the
       // dev-server overlays during capture. See `<style id="canvas-hide-chrome">`.
       if (params.get('hide-chrome') === '1') {
-        const styleEl = document.getElementById('canvas-hide-chrome');
-        if (styleEl) styleEl.media = 'all';
+        for (const id of ['canvas-hide-chrome', 'canvas-bare-frame']) {
+          const styleEl = document.getElementById(id);
+          if (styleEl) styleEl.media = 'all';
+        }
         // Issue #125 — an export that opted into annotations paints the
         // annotation scene back in (more specific + !important beats the
         // block above). Comment pins + selection chrome stay hidden.

@@ -16,15 +16,14 @@ describe('sectionsFor', () => {
   const ids = (k: string) => sectionsFor(k).map((s: { id: string }) => s.id);
 
   // 14 Editing R5 — each kind opens on its own thing, and draws only what its board draws
-  test('a text opens on Type, then Fill; no Corners, Border or Effects', () => {
+  test('a text opens on Type, then Fill, then its opacity and shadow; no Corners or Border', () => {
     expect(ids('text').slice(0, 2)).toEqual(['type', 'fill']);
-    for (const gone of ['corners', 'border', 'effects', 'layout'])
-      expect(ids('text')).not.toContain(gone);
+    for (const gone of ['corners', 'border', 'layout']) expect(ids('text')).not.toContain(gone);
   });
-  test('a picture opens on Image and Adjust', () => {
+  test('a picture opens on Image and Adjust, then rounds, lines and shades like any box', () => {
     expect(ids('image').slice(0, 2)).toEqual(['image', 'adjust']);
-    for (const gone of ['corners', 'border', 'effects', 'layout'])
-      expect(ids('image')).not.toContain(gone);
+    expect(ids('image').slice(2, 5)).toEqual(['corners', 'border', 'effects']);
+    expect(ids('image')).not.toContain('layout');
   });
   test('a shape: Shape · Corners · Fill · Border · Effects', () => {
     expect(ids('shape').slice(0, 5)).toEqual(['size', 'corners', 'fill', 'border', 'effects']);

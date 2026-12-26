@@ -19433,6 +19433,21 @@
     "v2": "new"
   },
   {
+    "hook": "insp-ctl-border-dash",
+    "kind": "testid",
+    "meaning": "Border › Style of a line, a path or a border: Solid · Dashed · Dotted.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/sections/border.jsx",
+      "symbol": "BorderBody"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-paint.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
     "hook": "insp-border-locked",
     "kind": "testid",
     "meaning": "Border › the line shown instead of a write when the object has no id yet.",
@@ -19466,6 +19481,51 @@
     "hook": "insp-shadow-none",
     "kind": "testid",
     "meaning": "Effects › the quiet line when the system declares no shadow steps.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/sections/effects.jsx",
+      "symbol": "EffectsBody"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-paint.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
+    "hook": "insp-num-shadow-x",
+    "kind": "testid",
+    "meaning": "Effects › the X offset of a custom shadow in px; its siblings are `insp-num-shadow-y`, `-blur` and `-spread`.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/sections/effects.jsx",
+      "symbol": "EffectsBody"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-paint.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
+    "hook": "insp-shadow-other",
+    "kind": "testid",
+    "meaning": "Effects › the quiet line for a shadow the rows cannot say (several layers, inset).",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/sections/effects.jsx",
+      "symbol": "EffectsBody"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-paint.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
+    "hook": "insp-num-layer-blur",
+    "kind": "testid",
+    "meaning": "Effects › Layer blur in px; 0 removes it.",
     "producer": {
       "file": "apps/studio/client/v2/inspector/sections/effects.jsx",
       "symbol": "EffectsBody"
@@ -19553,12 +19613,57 @@
     "v2": "new"
   },
   {
+    "hook": "insp-align-left",
+    "kind": "testid",
+    "meaning": "Position › Align: puts one object against its frame. One button per edge: `insp-align-left`, `-hcentre`, `-right`, `-top`, `-vmiddle`, `-bottom`.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/sections/position.jsx",
+      "symbol": "PositionBody"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-paint.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
     "hook": "insp-mixed-width",
     "kind": "testid",
     "meaning": "Size › Width › \"Mixed\": the selected objects differ in width; typing a number makes all of them Fixed at it.",
     "producer": {
       "file": "apps/studio/client/v2/inspector/kinds/multi.jsx",
       "symbol": "MultiSize"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-paint.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
+    "hook": "insp-mixed-height",
+    "kind": "testid",
+    "meaning": "Size › Height field reading \"Mixed\": the selected objects differ in height; typing a number makes all of them Fixed at it.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/kinds/multi.jsx",
+      "symbol": "MultiAxis"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-paint.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
+    "hook": "insp-num-sides",
+    "kind": "testid",
+    "meaning": "Size › how many sides a polygon has.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/kinds/shape.jsx",
+      "symbol": "PolygonSidesBody"
     },
     "region": "inspector",
     "consumers": [],
@@ -19615,7 +19720,37 @@
   {
     "hook": "insp-ctl-click",
     "kind": "testid",
-    "meaning": "Interaction › On click: what the object's `data-cd-link` does, in words (\"Open cal.com/studio\", \"Go to Pricing\", \"None\"). The select is disabled when there is no link to change; \"None\" clears it (element.clear-link through /_api/edit-op).",
+    "meaning": "Interaction › On click: where a click goes, in words (\"Open cal.com/studio\", \"Go to Pricing\", \"None\"); picks another artboard of this canvas, \"A web address…\" (`insp-click-web`) or None.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/sections/interaction.jsx",
+      "symbol": "InteractionBody"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-interaction.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
+    "hook": "insp-click-web",
+    "kind": "testid",
+    "meaning": "Interaction › the web address a click opens, typed as people type it (cal.com/me); Enter sets it, Esc closes the row.",
+    "producer": {
+      "file": "apps/studio/client/v2/inspector/sections/interaction.jsx",
+      "symbol": "InteractionBody"
+    },
+    "region": "inspector",
+    "consumers": [],
+    "sourceConsumers": [
+      "apps/studio/test/v2-inspector-interaction.test.tsx"
+    ],
+    "v2": "new"
+  },
+  {
+    "hook": "insp-click-said",
+    "kind": "testid",
+    "meaning": "Interaction › why a link was not set (not a web address, a locked object, a refused write).",
     "producer": {
       "file": "apps/studio/client/v2/inspector/sections/interaction.jsx",
       "symbol": "InteractionBody"
@@ -19631,21 +19766,6 @@
     "hook": "insp-ctl-hover",
     "kind": "testid",
     "meaning": "Interaction › On hover: None, Lift to Resting / Floating / Sheet, Darken, Underline (a closed set; \"Custom\" for a value outside it). Writes `data-hover` through /_api/edit-attr.",
-    "producer": {
-      "file": "apps/studio/client/v2/inspector/sections/interaction.jsx",
-      "symbol": "InteractionBody"
-    },
-    "region": "inspector",
-    "consumers": [],
-    "sourceConsumers": [
-      "apps/studio/test/v2-inspector-interaction.test.tsx"
-    ],
-    "v2": "new"
-  },
-  {
-    "hook": "insp-click-pending",
-    "kind": "testid",
-    "meaning": "Interaction › the quiet line saying the click target cannot be changed from the inspector yet.",
     "producer": {
       "file": "apps/studio/client/v2/inspector/sections/interaction.jsx",
       "symbol": "InteractionBody"

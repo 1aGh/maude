@@ -156,7 +156,7 @@ describe('S1.8 Trash view — the shared list', () => {
     expect(qa(earlier as HTMLElement, 'canvases-trash-item').length).toBe(2);
     const subs = qa(host, 'canvases-trash-sub').map((s) => s.textContent);
     expect(subs).toEqual([
-      'root · You, just now',
+      'You, just now',
       'artboard of Combine-kampan · Jonas, 14:05',
       'legacy · Tereza, 3 Oct',
       '2026/social · You, 28 Sep',

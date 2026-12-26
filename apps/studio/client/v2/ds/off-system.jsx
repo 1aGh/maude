@@ -3,7 +3,7 @@
 // A hand-picked colour on a changed line of a canvas that follows a design system: the system offers its closest
 // colour — "Use Accent" — or to grow with the colour — "Add it to the system". A rule, not a judgement (S10 Q12): the
 // server finds it (S1 literal finding on the changed lines) and names the closest colour by OKLab distance. One
-// question at a time, quiet (role="status"), and "Not now" puts it away for the session.
+// question at a time, quiet (role="status"), and "Not now" puts it away until the canvas is opened again.
 //
 // Draws only. `onUse()` / `onAdd()` resolve to `{ ok: true }` or `{ ok: false, message }`.
 
@@ -11,7 +11,15 @@ import { useState } from 'react';
 import { StIcon } from '../../shell/icons.jsx';
 import { EDGE_WORDS, offSystemWords } from './edge-model.js';
 
-export function OffSystemQuestion({ finding, systemLabel, canvasName, onUse, onAdd, onDismiss }) {
+export function OffSystemQuestion({
+  finding,
+  systemLabel,
+  canvasName,
+  right = 0,
+  onUse,
+  onAdd,
+  onDismiss,
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (!finding) return null;
@@ -34,6 +42,8 @@ export function OffSystemQuestion({ finding, systemLabel, canvasName, onUse, onA
       aria-live="polite"
       data-testid="ds-off-system"
       data-literal={finding.literal}
+      // beside the Inspector, where the colour was just picked, not over it — and above the toolbar
+      style={right ? { right: `${right + 16}px`, bottom: '88px' } : undefined}
     >
       <p className="ds-edge-ask-hd">
         <StIcon name="spark" size={14} />

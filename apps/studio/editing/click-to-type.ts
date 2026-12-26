@@ -12,6 +12,7 @@ import { pointToLocal } from './draw-geometry.ts';
 import { containerAt, localFrame } from './draw-tools.tsx';
 import { type EditOpAsk, editOpRecord, runEditOp } from './edit-op.ts';
 import { refOfElement } from './object-actions.ts';
+import { needsPageColour } from './readable-text.ts';
 import { declaredTypeValues } from './type-role.ts';
 
 /** canvas-shell.tsx listens: enter the in-place caret on this element. */
@@ -93,12 +94,28 @@ export function hasBodyRole(doc: Document): boolean {
  */
 export function holdTyping(doc: Document, maxMs = 4000): { typed(): string; release(): void } {
   const win = doc.defaultView;
-  let typed = '';
   let done = false;
+  // An empty field out of sight takes the words: accents typed with a dead key, an input method and dictation only
+  // exist where there is a field to write into, and all of them were lost while the text was on its way.
+  const field = doc.createElement('textarea');
+  field.setAttribute('aria-hidden', 'true');
+  field.tabIndex = -1;
+  field.style.cssText =
+    'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none;pointer-events:none';
+  doc.body?.appendChild(field);
+  field.focus({ preventScroll: true });
+  const held = doc.activeElement === field;
+  let typed = '';
   const onKey = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape') {
       release();
+      return;
+    }
+    if (held && e.target === field) {
+      // the field writes it; nobody else hears it
+      if (e.key === 'Enter' || e.key === 'Tab') e.preventDefault();
+      e.stopImmediatePropagation();
       return;
     }
     if (e.key.length === 1) typed += e.key;
@@ -113,9 +130,11 @@ export function holdTyping(doc: Document, maxMs = 4000): { typed(): string; rele
     done = true;
     clearTimeout(timer);
     win?.removeEventListener('keydown', onKey, true);
+    typed = field.value + typed;
+    field.remove();
   }
   win?.addEventListener('keydown', onKey, true);
-  return { typed: () => typed, release };
+  return { typed: () => (done ? typed : field.value + typed), release };
 }
 
 /** Resolve once `[data-cd-id=element]` of that artboard is in the document (null after `waitMs`). */
@@ -173,6 +192,7 @@ export async function insertTextAt(
     const pos = frameRef ? doc.defaultView?.getComputedStyle(c.el).position : 'relative';
     if (!pos || pos === 'static') params.relativeParent = true;
     if (hasBodyRole(doc)) params.role = BODY_ROLE;
+    if (needsPageColour(doc, c.el, at.x, at.y)) params.light = true;
     const ask: EditOpAsk = {
       op: 'object.insert-shape',
       targets: frameRef ? [frameRef] : [],

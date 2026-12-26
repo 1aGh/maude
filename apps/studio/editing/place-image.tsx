@@ -58,6 +58,8 @@ export function askForImageAt(
   const h = req.natural?.h ?? 0;
   const params: Record<string, unknown> = { asset: req.asset, mode: 'loose', artboard };
   if (req.natural) params.natural = req.natural;
+  // the file's own name; the asset's is a hash
+  if (req.label && !/^[0-9a-f]{8}\./.test(req.label)) params.name = req.label;
   params.at = {
     x: Math.max(0, Math.round(point.x - w / 2)),
     y: Math.max(0, Math.round(point.y - h / 2)),

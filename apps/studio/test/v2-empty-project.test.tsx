@@ -206,6 +206,15 @@ describe('EmptyProject', () => {
     expect(f.bodies).toEqual([{ kind: 'blank' }]);
   });
 
+  test('in a browser: no prompt nobody would read, a blank canvas and no ⌘N', async () => {
+    const { host } = await mount(({ React, card }) =>
+      React.createElement(card.EmptyProject, { model: { ...empty, canDraft: false } })
+    );
+    expect(q(host, 'empty-project-prompt')).toBeNull();
+    expect(text(q(host, 'empty-project-blank'))).toBe('Start with an empty canvas');
+    expect(text(q(host, 'empty-project'))).toContain('desktop app');
+  });
+
   test('Can view: the situation only — no prompt, no send, no button', async () => {
     const { host } = await mount(({ React, card }) =>
       React.createElement(card.EmptyProject, {

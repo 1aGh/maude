@@ -59,6 +59,7 @@ import { artboardLabels, copyId, copyName } from './duplicate-at-width.ts';
 import { isCoord } from './layout-patch.ts';
 import { scopeAt } from './scope-names.ts';
 import { lineIndent, reindent } from './siblings.ts';
+import { ownSvgRefs } from './svg-refs.ts';
 import type { ClipScope, EditOp, ElementRef, LayoutPatch, ResolvedEditOp } from './types.ts';
 
 export type ClipKind = 'objects' | 'artboards';
@@ -482,6 +483,7 @@ function pasteObjects(source: string, req: ResolvedEditOp, clip: Clip) {
     if (!item || ['DCArtboard', 'DCSection', 'DesignCanvas'].includes(item.root.tag))
       return fail(req.file, 'That copy can not be pasted here.');
     let text = plan ? renameRefs(item.text, plan.renames, true) : item.text;
+    text = ownSvgRefs(text, source + block);
     const id = generateElementId(seedOf(item.root), used);
     text = withIdAttr(text, id);
     created.push({ artboard, element: id });
@@ -520,7 +522,7 @@ function pasteArtboards(source: string, req: ResolvedEditOp, clip: Clip) {
     ids.add(id);
     const label = copyName(name.label, labels);
     labels.add(label);
-    const text = renameBoard(item.text, id, label, req.file);
+    const text = ownSvgRefs(renameBoard(item.text, id, label, req.file), source + block);
     block += `\n${indent}${reindent(plan ? renameRefs(text, plan.renames, true) : text, '', indent)}`;
     created.push({ artboard: id, element: id });
     if (place) {

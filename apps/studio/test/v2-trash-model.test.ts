@@ -84,7 +84,7 @@ describe('S1.8 trash model — words', () => {
   test('a canvas row names its folder without the canvas group prefix (S1.23: "legacy", not "ui/legacy")', () => {
     const inUi = { ...OLD, path: 'ui/legacy/letak-nabor-2022-old.tsx' };
     expect(itemSub(inUi, { now: NOW })).toBe('legacy · Tereza, 3 Oct');
-    expect(itemSub({ ...AHOJ, path: 'ui/ahoj.tsx' }, { now: NOW })).toBe('root · You, just now');
+    expect(itemSub({ ...AHOJ, path: 'ui/ahoj.tsx' }, { now: NOW })).toBe('You, just now');
     expect(itemSub({ ...OLD, path: 'ui/2026/social/a.tsx' }, { now: NOW })).toBe(
       '2026/social · Tereza, 3 Oct'
     );
@@ -92,7 +92,7 @@ describe('S1.8 trash model — words', () => {
     expect(itemSub({ ...OLD, path: 'screens/web/a.tsx' }, { now: NOW, roots: ['screens'] })).toBe(
       'web · Tereza, 3 Oct'
     );
-    expect(folderOf('ui/a.tsx')).toBe('root');
+    expect(folderOf('ui/a.tsx')).toBe('');
     expect(folderOf('ui/a/b/c.tsx')).toBe('a/b');
     // outside every group: as it is
     expect(folderOf('notes/a.tsx')).toBe('notes');
@@ -100,7 +100,7 @@ describe('S1.8 trash model — words', () => {
 
   test('a row: name and the sub of pn-trash', () => {
     expect(itemName(AHOJ)).toBe('ahoj');
-    expect(itemSub(AHOJ, { now: NOW })).toBe('root · You, just now');
+    expect(itemSub(AHOJ, { now: NOW })).toBe('You, just now');
     expect(itemName(ARCH)).toBe('Arch 2 · vnitřek');
     expect(itemSub(ARCH, { now: NOW })).toBe('artboard of Combine-kampan · Jonas, 14:05');
     expect(itemSub(OLD, { now: NOW })).toBe('legacy · Tereza, 3 Oct');

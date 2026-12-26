@@ -16,7 +16,7 @@
 //   targets   ≥ 2 siblings in one parent: rectangles, ellipses, polygons (a div with data-shape) or Pen paths
 //
 // The result takes the place of the bottom shape (data-cd-id "union", "subtract", …); the operands are removed
-// in the same write — one edit, one undo. The fill is the bottom shape's token (never a hex). The mask's `white` /
+// in the same write — one edit, one undo. The fill is the bottom shape's own. The mask's `white` /
 // `black` are luminance, not design colours.
 // Refused (nothing written): fewer than two shapes, a line, a frame, a rotated shape (reset the rotation), shapes
 // from different parents, a computed `d` or `clip-path`.
@@ -47,12 +47,15 @@ import {
 } from './path-model.ts';
 import { siblingModel } from './siblings.ts';
 import type { EditOp, ResolvedEditOp } from './types.ts';
+import { isCssColor } from './words-paint.ts';
 
 export { COMBINE_KINDS, type CombineKind };
 
 /** Area outside every shape a mask must still cover, so a stroke at the edge is not cut. */
 const PAD = 200;
-const TOKEN_FILL = /^var\(--[a-z0-9-]+\)$/i;
+/** One colour as it stands: a token (with what stands in for it) or a colour somebody picked. */
+const plainFill = (v: string): boolean =>
+  /^var\(\s*--[a-z0-9-]+\s*(?:,\s*#[0-9a-f]{3,8}\s*)?\)$/i.test(v) || isCssColor(v);
 
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -204,10 +207,7 @@ function combineOp(kind: CombineKind): EditOp {
         subs.push({
           index: hit.index,
           subs: outline.map(clockwise),
-          fill:
-            fill.kind === 'literal' && TOKEN_FILL.test(fill.value.trim())
-              ? fill.value.trim()
-              : null,
+          fill: fill.kind === 'literal' && plainFill(fill.value.trim()) ? fill.value.trim() : null,
         });
         kids.push({
           ...(hit.group.kids[hit.index] as { start: number; end: number }),
@@ -225,7 +225,11 @@ function combineOp(kind: CombineKind): EditOp {
       const ordered = order.map((i) => subs[i] as (typeof subs)[number]);
       const orderedKids = order.map((i) => kids[i] as (typeof kids)[number]);
       const union: PathModel = path(ordered.flatMap((o) => o.subs));
-      const b = pathBounds(union);
+      const b = resultBounds(
+        kind,
+        ordered.map((o) => pathBounds(path(o.subs))),
+        pathBounds(union)
+      );
       const w = r2(Math.max(1, b.w));
       const h = r2(Math.max(1, b.h));
       const local = ordered.map((o) => translatePath(path(o.subs), -b.x, -b.y).subs);
@@ -259,6 +263,21 @@ function combineOp(kind: CombineKind): EditOp {
       return { source: out, created: [{ artboard, element: id }] };
     },
   };
+}
+
+/**
+ * The box the result is drawn in. What is cut away is not part of it: Subtract stays in the bottom shape, Intersect in
+ * what the boxes share. (It had the box of all of them: a small leaf sat in a large empty frame.)
+ */
+function resultBounds(kind: CombineKind, boxes: Box[], all: Box): Box {
+  const bottom = boxes[0];
+  if (!bottom || kind === 'union' || kind === 'exclude') return all;
+  if (kind === 'subtract') return bottom;
+  const x = Math.max(...boxes.map((b) => b.x));
+  const y = Math.max(...boxes.map((b) => b.y));
+  const w = Math.min(...boxes.map((b) => b.x + b.w)) - x;
+  const h = Math.min(...boxes.map((b) => b.y + b.h)) - y;
+  return w > 0 && h > 0 ? { x, y, w, h } : bottom;
 }
 
 export const shapeCombineOps: readonly EditOp[] = COMBINE_KINDS.map(combineOp);

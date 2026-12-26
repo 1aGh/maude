@@ -12,6 +12,7 @@
 // (canvas-shell.tsx) moves it among its siblings. `freeDragTakes` is how that listener knows to stand back.
 
 import { useEffect, useRef, useState } from 'react';
+import { boxParent } from '../box-size.ts';
 import { canvasModeStore } from '../bridge/canvas-mode-store.ts';
 import { showCanvasToast } from '../canvas-notifications.tsx';
 import { resolveSelectionEl } from '../dom-selection.ts';
@@ -134,8 +135,7 @@ interface Drag {
 
 /** The corner an absolutely placed object counts from: the padding box of what holds it. */
 function originOf(el: HTMLElement): { x: number; y: number } {
-  const holder =
-    (el.offsetParent as HTMLElement | null) ?? (el.closest('.dc-artboard-body') as HTMLElement);
+  const holder = boxParent(el) ?? (el.closest('.dc-artboard-body') as HTMLElement);
   const k = worldScaleOf(el);
   const r = holder.getBoundingClientRect();
   return { x: r.left + borderPx(holder, 'left') * k, y: r.top + borderPx(holder, 'top') * k };

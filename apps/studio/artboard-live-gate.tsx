@@ -569,11 +569,13 @@ export function ArtboardLiveGate({
     rt.registry.setWeight(id, b.getElementsByTagName('*').length);
     // its colour at once (four elements at most): the next placeholders of this canvas take it
     rememberBackground(id, backgroundOf(b));
-    const own = knownBackground(id, background);
+    // Drawn, it is the colour it has or none at all: the colour of its neighbours is a guess for a board nobody has
+    // seen yet, and a new empty artboard came out brown beside brown ones.
+    const own = backgroundOf(b) || background || '';
     if (own) {
       articleRef.current?.style.setProperty('--dc-own-bg', own);
       stills?.update(id, { bg: own });
-    }
+    } else articleRef.current?.style.removeProperty('--dc-own-bg');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const shoot = () => {
       if (!b.isConnected) return;

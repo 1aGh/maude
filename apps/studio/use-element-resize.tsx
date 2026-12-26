@@ -27,6 +27,7 @@
  */
 
 import { type ReactNode, useCallback, useEffect, useRef } from 'react';
+import { boxSize } from './box-size.ts';
 import { globalCdOccurrence, resolveSelectionEl } from './dom-selection.ts';
 import { isElementDragActive } from './drag-state.ts';
 import { frameCaf, frameRaf } from './frame-clock.ts';
@@ -508,8 +509,9 @@ export function ElementResizeOverlay(): ReactNode {
       const cy = r.top + r.height / 2;
       const deg = rotationDegFromMatrix(getComputedStyle(el).transform);
       const zoom = worldZoomFor(el);
-      const hw = (el.offsetWidth * zoom) / 2;
-      const hh = (el.offsetHeight * zoom) / 2;
+      const own = boxSize(el);
+      const hw = (own.w * zoom) / 2;
+      const hh = (own.h * zoom) / 2;
       // Rotate zones sit ON each corner (same offset), 20×20, z-index below the
       // 8×8 corner square — so the square wins the center + the ring rotates.
       const localOffset: Record<string, [number, number]> = {
@@ -563,8 +565,8 @@ export function ElementResizeOverlay(): ReactNode {
       const readout = c.children[handles.length] as HTMLElement;
       const drag = dragRef.current;
       if (drag && drag.el === el && !drag.corner.startsWith('rot-')) {
-        const w = drag.lastResult?.width ?? el.offsetWidth;
-        const h = drag.lastResult?.height ?? el.offsetHeight;
+        const w = drag.lastResult?.width ?? own.w;
+        const h = drag.lastResult?.height ?? own.h;
         let label = `${Math.round(w)} × ${Math.round(h)}`;
         const lx = drag.lastResult?.left;
         const ly = drag.lastResult?.top;
@@ -639,8 +641,10 @@ export function ElementResizeOverlay(): ReactNode {
       e.preventDefault();
       e.stopPropagation();
       const rect = el.getBoundingClientRect();
-      const elZoom = el.offsetWidth ? rect.width / el.offsetWidth : 1;
+      const own = boxSize(el);
       const cs = getComputedStyle(el);
+      const turned = rotationDegFromMatrix(cs.transform);
+      const elZoom = turned ? worldZoomFor(el) : own.w ? rect.width / own.w : 1;
       // Stage D4 — an artboard NEVER derives left/top from a resize drag (the
       // route only writes width/height PROPS; layout.artboards[] x/y stays
       // untouched — see the plan's Task D4 gotcha). Forcing outOfFlow=false here
@@ -674,8 +678,8 @@ export function ElementResizeOverlay(): ReactNode {
         start: {
           // World-px border box. rect is the AABB; for a rotated element that
           // over-states w/h, so derive from offset dims when rotated.
-          w: (angle ? el.offsetWidth : rect.width / z) || rect.width / z,
-          h: (angle ? el.offsetHeight : rect.height / z) || rect.height / z,
+          w: (angle ? own.w : rect.width / z) || rect.width / z,
+          h: (angle ? own.h : rect.height / z) || rect.height / z,
           left: startLeft,
           top: startTop,
         },
@@ -695,6 +699,8 @@ export function ElementResizeOverlay(): ReactNode {
         lastTransform: null,
       };
       dragRef.current = drag;
+      // a drawn path is stretched with its box while it is dragged; the file then gets the points themselves
+      if (el.getAttribute('data-shape') === 'path') el.setAttribute('preserveAspectRatio', 'none');
       try {
         t.setPointerCapture(e.pointerId);
       } catch {

@@ -165,6 +165,8 @@ export function CornersBody({ el, selection, kind, ctx }) {
   );
 }
 
+const CORNERLESS = new Set(['ellipse', 'line', 'polygon']);
+
 /** Everything with a box except a Pen path (it has no corners to round). */
 export const CORNER_KINDS = BOXY_KINDS.filter((k) => k !== 'path');
 
@@ -172,6 +174,9 @@ export const offCorners = registerSlot('corners', {
   id: 'corners.words',
   order: 10,
   kinds: CORNER_KINDS,
+  // an ellipse, a line and a polygon have no corners a radius could round
+  when: ({ selection }) =>
+    ![].concat(selection ?? []).some((e) => CORNERLESS.has(e?.attrs?.['data-shape'])),
   Body: CornersBody,
   aside: ({ el }) => <UnlinkToggle el={el} />,
 });

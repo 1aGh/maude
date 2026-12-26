@@ -125,6 +125,7 @@ import {
   insertElementIntoArtboard,
   type MovePosition,
   moveElement,
+  readAttributeState,
   removeAttribute,
   reorderClip,
   resizeArtboard,
@@ -6245,6 +6246,22 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     }
   }
 
+  /** Is one of these objects a path drawn with the Pen (or a combined shape)? */
+  async function holdsPath(
+    abs: string,
+    list: ReadonlyArray<{ id: string; occurrence?: number }>
+  ): Promise<boolean> {
+    try {
+      const source = await Bun.file(abs).text();
+      return list.some((t) => {
+        const s = readAttributeState(abs, source, t.id, 'data-shape', t.occurrence);
+        return s.kind === 'literal' && s.value === 'path';
+      });
+    } catch {
+      return false; // a missing or broken canvas is the writer's own refusal
+    }
+  }
+
   async function editCss(input: {
     canvas?: unknown;
     id?: unknown;
@@ -6342,7 +6359,10 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         [camel, ...more.map((m) => m.key)]
       );
     const every = input.every === true;
-    if (more.length > 0 || others.length > 0 || every) {
+    // a drawn path takes a size as new points: the canvas has to draw the file, not keep what the drag showed
+    const sized = [camel, ...more.map((m) => m.key)].some((k) => k === 'width' || k === 'height');
+    const path = sized && (await holdsPath(r.abs, [at, ...others]));
+    if (more.length > 0 || others.length > 0 || every || path) {
       // ONE write for the whole gesture: one undo step, one `source-written` (a half-moved element has no row)
       return suppressedEdit(
         r.abs,
@@ -6359,7 +6379,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         reset ? 'reset failed' : 'edit failed',
         undefined,
         label,
-        true
+        !path
       );
     }
     // Phase 12.3 — `reset: true` REMOVES the inline property (back to class /

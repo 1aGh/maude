@@ -308,7 +308,7 @@ export function LayoutBody({ el, ctx }) {
           {kidsLine(el?.kids)}
         </Quiet>
       ) : null}
-      {!editable ? (
+      {!editable && !el?.id ? (
         <Quiet testid="insp-layout-locked">
           This object has no id yet. Edit element id… gives it one.
         </Quiet>

@@ -55,14 +55,16 @@ export interface PlaceBox {
 export function placeBox(i: PlaceInputs): PlaceBox {
   const k = i.scale > 0 ? i.scale : 1;
   const round = (n: number) => Math.round(n);
+  // rounded up: a line of text given a fraction of a pixel less than it needs wraps (the margin is measuring noise)
+  const up = (n: number) => Math.ceil(n - 0.02);
   const wide = i.child.width / k;
   const high = i.child.height / k;
   const content = i.boxSizing === 'content-box';
   return {
     x: round((i.child.left - i.frame.left) / k - i.frameBorder.left - i.margin.left),
     y: round((i.child.top - i.frame.top) / k - i.frameBorder.top - i.margin.top),
-    w: round(content ? wide - i.padBorder.w : wide),
-    h: round(content ? high - i.padBorder.h : high),
+    w: up(content ? wide - i.padBorder.w : wide),
+    h: up(content ? high - i.padBorder.h : high),
   };
 }
 

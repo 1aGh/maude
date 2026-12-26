@@ -29,6 +29,8 @@ export const LAYER_TYPE_ICON = {
   list: 'list',
   nav: 'layers',
   box: 'box',
+  shape: 'square',
+  path: 'pen',
   // feature-4 T7 — synthetic group row (unstamped wrapper with stamped kids).
   group: 'folder',
 };
@@ -101,6 +103,7 @@ export const canNestInto = (node) =>
   node?.type !== 'heading' &&
   node?.type !== 'image' &&
   node?.type !== 'shape' &&
+  node?.type !== 'path' &&
   node?.type !== 'input';
 
 /** A layer's name as typed ("Karta nabídky"), without what would break out of the attribute or a selector on it. */

@@ -12,6 +12,7 @@
 // as it always did. Replace… opens the asset picker (`ctx.onReplaceMedia`); its answer is the `image.replace` op.
 // The kind chip says "Image" for an `<img>` and for a tile (kinds/index.js).
 
+import { zoomIn } from '../../../../edit-ops/crop-style.ts';
 import { useEffect, useState } from 'react';
 import { Segmented } from '../../../inspector-controls.jsx';
 import { NumberField } from '../../../inspector-controls.jsx';
@@ -47,9 +48,7 @@ export function fitOf(el) {
 
 /** The crop's zoom (1 – 8) from `transform: scale(Z)`; 1 when there is none. */
 export function zoomOf(el) {
-  const m = /^scale\(([\d.]+)\)$/.exec(String(el?.authored?.transform ?? '').trim());
-  const z = m ? Number(m[1]) : 1;
-  return Number.isFinite(z) && z >= 1 ? z : 1;
+  return zoomIn(String(el?.authored?.transform ?? ''));
 }
 
 export const isFromFigma = (el) => el?.attrs?.['data-source'] === 'figma';

@@ -8,6 +8,9 @@
 // The kind is read from the file's own attribute, so a shape an agent wrote by hand reads the same.
 // The bodies register themselves (append-only, sections/index.js).
 
+import { polygonClip, sidesOf } from '../../../../edit-ops/polygon.ts';
+import { NumberField } from '../../../inspector-controls.jsx';
+import { useCssWrite } from '../css-write.js';
 import { Row } from '../sections/row.jsx';
 import { registerSlot } from '../slots.js';
 import { registerKind, singleOf } from './index.js';
@@ -35,6 +38,29 @@ function ShapeKindBody({ el }) {
   );
 }
 
+/** How many corners a polygon has: 3 to 12, as the tool draws them. A clip somebody shaped by hand has no such number. */
+function PolygonSidesBody({ el, ctx }) {
+  const { css, editable, write } = useCssWrite(el, ctx);
+  const sides = sidesOf(css['clip-path']);
+  if (sides === null) return null;
+  return (
+    <Row k="Sides" name="shape-sides">
+      <span data-testid="insp-num-sides">
+        <NumberField
+          value={sides}
+          min={3}
+          max={12}
+          ariaLabel="Sides"
+          className="insp-nf"
+          onCommit={(n) =>
+            editable && n !== sides && write({ 'clip-path': polygonClip(Math.round(n)) })
+          }
+        />
+      </span>
+    </Row>
+  );
+}
+
 let offs = [];
 
 /** Register the kind and the Kind row (idempotent; tests that unregistered call it again). */
@@ -47,6 +73,14 @@ export function registerShapeKind() {
       order: 5,
       kinds: ['shape'],
       Body: ShapeKindBody,
+    }),
+    registerSlot('size', {
+      id: 'size.shape-sides',
+      order: 6,
+      kinds: ['shape'],
+      when: ({ selection }) =>
+        [].concat(selection ?? []).every((e) => e?.attrs?.['data-shape'] === 'polygon'),
+      Body: PolygonSidesBody,
     }),
   ];
 }

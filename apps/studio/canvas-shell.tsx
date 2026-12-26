@@ -28,6 +28,7 @@
 
 import {
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
   useEffect,
@@ -108,8 +109,11 @@ import { useArtboardActions } from './editing/artboard-actions.ts';
 import { type ArtboardMenuDeps, artboardMenuSections } from './editing/artboard-menu.tsx';
 import { useClipboard } from './editing/clipboard-actions.ts';
 import { clippedGrab } from './editing/clipped-grab.ts';
+import { syncCropCorners } from './editing/crop-rect.ts';
 import { drawToolOfAction } from './editing/draw-geometry.ts';
+import { editOpRecord, runEditOp } from './editing/edit-op.ts';
 import { freeDragTakes, pressedObject } from './editing/free-drag.tsx';
+import { type Grip, groupItems, startGroupResize } from './editing/group-resize.ts';
 import { EditingLayer } from './editing/index.tsx';
 import { selectWhenRendered, useObjectOps } from './editing/object-actions.ts';
 import { type ObjectMenuDeps, objectMenuSections } from './editing/object-menu.tsx';
@@ -175,7 +179,7 @@ import {
 } from './use-selection-set.tsx';
 import { SpacingHandlesOverlay } from './use-spacing-handles.tsx';
 import { useToolMode } from './use-tool-mode.tsx';
-import { useUndoSinks, useUndoStack } from './use-undo-stack.tsx';
+import { useUndoSinks, useUndoStack, useUndoStackOptional } from './use-undo-stack.tsx';
 import { ViewOnlyGesture } from './view-only-gesture.tsx';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -294,6 +298,14 @@ const HALO_CSS = `
   border-radius: 1px;
   box-shadow: 0 0 0 1px var(--maude-chrome-bg-0, #ffffff);
 }
+/* a square that can be dragged (editing/group-resize.ts), with a little more to catch than it shows */
+.dc-cv-group-bbox .tick:not([data-live]) { display: none; }
+.dc-cv-group-bbox .tick[data-live] { pointer-events: auto; touch-action: none; }
+.dc-cv-group-bbox .tick[data-live]::after { content: ''; position: absolute; inset: -4px; }
+.dc-cv-group-bbox .tick-tl, .dc-cv-group-bbox .tick-br { cursor: nwse-resize; }
+.dc-cv-group-bbox .tick-tr, .dc-cv-group-bbox .tick-bl { cursor: nesw-resize; }
+.dc-cv-group-bbox .tick-t, .dc-cv-group-bbox .tick-b { cursor: ns-resize; }
+.dc-cv-group-bbox .tick-l, .dc-cv-group-bbox .tick-r { cursor: ew-resize; }
 .dc-cv-group-bbox .tick-tl { top: -3px; left: -3px; }
 .dc-cv-group-bbox .tick-tr { top: -3px; right: -3px; }
 .dc-cv-group-bbox .tick-bl { bottom: -3px; left: -3px; }
@@ -528,6 +540,7 @@ function layerType(el: Element): string {
     return 'button';
   if (/^h[1-6]$/.test(tag) || role === 'heading') return 'heading';
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return 'input';
+  if (tag === 'svg' && el.getAttribute('data-shape') === 'path') return 'path';
   if (tag === 'img' || tag === 'svg' || tag === 'picture' || tag === 'video') return 'image';
   if (tag === 'a') return 'link';
   if (tag === 'ul' || tag === 'ol' || tag === 'li') return 'list';
@@ -637,7 +650,8 @@ export function serializeArtboardTree(root: Element): LayerNode[] {
             (child as HTMLElement).style.display === 'none' || child.hasAttribute('data-cd-hidden'),
           locked: child.hasAttribute('data-cd-locked'),
           dcElement: child.getAttribute('data-dc-element'),
-          children: walk(child),
+          // the `<path>` inside a drawn path is how it is written, not a layer of its own
+          children: child.getAttribute('data-shape') === 'path' ? [] : walk(child),
         });
       } else if (hasStampedDescendant(child)) {
         // ENGINE chrome wrappers (`.dc-artboard-body`, any `dc-*` layer) are
@@ -3086,7 +3100,29 @@ function CanvasRouter({
       // request-layers re-walks + posts the tree for an artboard.
       if (m.dgn === 'select-by-id') {
         if (e.source !== window.parent) return; // V2-2.8 S1 (see tool-set above)
-        const mm = m as { id?: string; artboardId?: string | null; index?: number; add?: boolean };
+        type Ref = { id?: string; artboardId?: string | null; index?: number };
+        const mm = m as Ref & { add?: boolean; rest?: Ref[] };
+        // several objects, put back after a reload: the selection as it was, no camera move
+        if (mm.id && mm.rest?.length) {
+          const back = [mm, ...mm.rest].flatMap((r) => {
+            const el = resolveSelectionEl(document, {
+              id: r.id,
+              artboardId: r.artboardId,
+              index: r.index,
+            });
+            return el
+              ? [
+                  hoverTargetToSelection({
+                    el,
+                    cdId: r.id,
+                    artboardId: r.artboardId ?? null,
+                  } as HoverTarget),
+                ]
+              : [];
+          });
+          if (back.length > 1) selSet.replaceFromShell(back);
+          return;
+        }
         // Dogfood follow-up — a bare ARTBOARD selection (no data-cd-id, the
         // ArtboardKnobs panel's own case) has no `mm.id` to resolve by, so
         // the element branch below never ran for it: after a structural
@@ -3121,7 +3157,12 @@ function CanvasRouter({
           const picked = hoverTargetToSelection({
             el: target,
             cdId: mm.id,
-            artboardId: mm.artboardId ?? null,
+            // the selection kept from the last visit knows its id and not its artboard; without one, everything that
+            // names a place (a link, align, paste into) had nothing to say where
+            artboardId:
+              mm.artboardId ??
+              target.closest('[data-dc-screen]')?.getAttribute('data-dc-screen') ??
+              null,
           } as HoverTarget);
           // P8 round 7 (12 · ia-placed) — `add` grows the selection (the photos a place made, as one group)
           // r2-first-canvas-inspector — the shell sends back what IT holds; a pick made here that it has not heard
@@ -3273,6 +3314,7 @@ function CanvasRouter({
               // Live-DOM preview only; the reload renders the authoritative value.
               if (mm.value == null || mm.value === '') style.removeProperty(mm.prop);
               else style.setProperty(mm.prop, mm.value);
+              if (mm.prop.endsWith('radius')) syncCropCorners(target as HTMLElement);
             } catch {
               /* invalid prop/value — ignore; the reload is the source of truth */
             }
@@ -3623,7 +3665,13 @@ function CanvasRouter({
           const curIdx = currentId
             ? chain.findIndex((n) => n.getAttribute('data-cd-id') === currentId)
             : -1;
-          const next = curIdx >= 0 && curIdx + 1 < chain.length ? chain[curIdx + 1] : chain[0];
+          // the deepest one is selected already: there is nothing further in, and going back out is esc's
+          if (curIdx >= 0 && curIdx === chain.length - 1) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          const next = chain[curIdx + 1] ?? chain[0];
           if (next) {
             e.preventDefault();
             e.stopPropagation();
@@ -4774,8 +4822,21 @@ export function groupPhotoCount(els: ReadonlyArray<Element | null | undefined>):
 // ─────────────────────────────────────────────────────────────────────────────
 // GroupBbox — dashed outline around the union of selected elements when N > 1.
 
+const TICK_GRIP: Record<string, Grip> = {
+  'tick-tl': { x: -1, y: -1 },
+  'tick-t': { x: 0, y: -1 },
+  'tick-tr': { x: 1, y: -1 },
+  'tick-r': { x: 1, y: 0 },
+  'tick-br': { x: 1, y: 1 },
+  'tick-b': { x: 0, y: 1 },
+  'tick-bl': { x: -1, y: 1 },
+  'tick-l': { x: -1, y: 0 },
+};
+
 function GroupBbox() {
-  const { selected } = useSelectionSet();
+  const { selected, replace } = useSelectionSet();
+  const { tool } = useToolMode();
+  const undo = useUndoStackOptional();
   const ref = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -4825,12 +4886,45 @@ function GroupBbox() {
     };
   }, [selected]);
 
+  const grab = (cls: string) => (e: ReactPointerEvent) => {
+    const items = e.button === 0 ? groupItems(selected, document) : null;
+    if (!items) return;
+    startGroupResize(
+      e.nativeEvent,
+      TICK_GRIP[cls] as Grip,
+      items,
+      async (ask) => {
+        const r = await runEditOp(ask);
+        if (!r.ok) showCanvasToast(r.message || 'That did not go through.', 'error');
+        const rec =
+          r.ok && r.actionId === null && r.writeId ? editOpRecord(r.writeId, 'Resize') : null;
+        if (rec) undo?.record(rec);
+        return r;
+      },
+      (ok) => {
+        // the Inspector reads the sizes off the selection: say it again, on whatever the canvas shows by then
+        if (ok)
+          selectWhenRendered(
+            items.map((i) => i.target.ref),
+            (s) => replace(s)
+          );
+      }
+    );
+  };
+
   if (selected.length < 2) return null;
+  // squares nobody can drag are not drawn (artboards, objects a layout places, a locked one)
+  const live = tool === 'move' && groupItems(selected, document) !== null;
   const photos = groupPhotoCount(selected.map((sel) => resolveSelectionEl(document, sel)));
   return (
     <div ref={ref} className="dc-cv-group-bbox" aria-hidden="true">
       {GROUP_TICK_CLASSES.map((cls) => (
-        <i key={cls} className={`tick ${cls}`} />
+        <i
+          key={cls}
+          className={`tick ${cls}`}
+          data-live={live ? 'true' : undefined}
+          onPointerDown={live ? grab(cls) : undefined}
+        />
       ))}
       {photos ? (
         <span className="dc-cv-group-tag" data-testid="canvas-group-tag">

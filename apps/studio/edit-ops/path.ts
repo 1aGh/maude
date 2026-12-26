@@ -27,7 +27,7 @@ import { applyEdit, readAttributeState } from '../canvas-edit.ts';
 import { generateElementId, usedIds, walkIdElements } from '../element-ids.ts';
 import { ARTBOARD_ID_RE } from './artboard-resize.ts';
 import { inlinePosition, refuse, writeStyle } from './constraints.ts';
-import { appendChild, LINE_STROKE, SHARED_FRAME_LINE } from './insert-shape.ts';
+import { appendChild, LIGHT_INK, LINE_STROKE, SHARED_FRAME_LINE } from './insert-shape.ts';
 import {
   type Box,
   cleanPath,
@@ -37,6 +37,7 @@ import {
   serializePath,
   translatePath,
 } from './path-model.ts';
+import { dSpan } from './path-resize.ts';
 import type { EditOp, ElementRef, ResolvedEditOp } from './types.ts';
 
 /** What a new path is drawn with: the neutral stroke role, its literal behind it (TD3). */
@@ -120,7 +121,9 @@ export const objectInsertPath: EditOp = {
     if (parent.artboard !== artboard) return refuse(req, SHARED_FRAME_LINE);
 
     const id = generateElementId({ tag: 'svg', dcElement: 'path' }, usedIds(walk.elements));
-    let out = appendChild(source, parent, pathSvg(id, placementOf(model)), req);
+    const drawn = pathSvg(id, placementOf(model));
+    const svg = req.params.light === true ? drawn.replace(PATH_STROKE, LIGHT_INK) : drawn;
+    let out = appendChild(source, parent, svg, req);
     const check = parseSync('path.tsx', out, { sourceType: 'module' });
     if (check.errors?.length)
       return refuse(req, 'That drawing would break the canvas; nothing was written.');
@@ -132,14 +135,7 @@ export const objectInsertPath: EditOp = {
   },
 };
 
-/** The first `<path d="…">` inside an element: where its `d` literal sits in the source. */
-export function dSpan(source: string, start: number, end: number): [number, number] | null {
-  const slice = source.slice(start, end);
-  const m = /<path\b[^>]*?\sd=(["'])([^"']*)\1/.exec(slice);
-  if (!m) return null;
-  const valueStart = start + m.index + m[0].length - 1 - (m[2] as string).length;
-  return [valueStart, valueStart + (m[2] as string).length];
-}
+export { dSpan };
 
 export const pathEdit: EditOp = {
   id: 'path.edit',

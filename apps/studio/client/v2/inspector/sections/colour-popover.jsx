@@ -274,7 +274,13 @@ export function ColourPopover({
     };
     measure();
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    // a stop added to a gradient makes it taller: without this its foot went under the window
+    const grown = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measure()) : null;
+    grown?.observe(el);
+    return () => {
+      grown?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [anchorRef, tab, kind, asked, pageColours.length]);
 
   // F30: focus starts in Search (Libraries) or on the open tab (Custom). Not `autoFocus` — that runs at mount, before

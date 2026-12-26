@@ -250,7 +250,7 @@ describe('Web page (ak-web-hug, ak-web-widths)', () => {
     };
     const toast = settleAddedWidths(body, { ok: true });
     expect(toast?.message).toBe(
-      'Tablet and Mobile are beside Desktop. Their layout reflowed to fit.'
+      'Tablet and Mobile are beside Desktop. Rows and columns reflow; what you placed freely stays where it was.'
     );
     expect(toast?.action?.label).toBe('Undo');
     toast?.action?.onClick();
@@ -481,13 +481,13 @@ describe('the pure parts', () => {
       '../client/v2/inspector/kinds/artboard-kinds-model.js'
     );
     expect(addedWidthsWords([834, 390], 'Desktop')).toBe(
-      'Tablet and Mobile are beside Desktop. Their layout reflowed to fit.'
+      'Tablet and Mobile are beside Desktop. Rows and columns reflow; what you placed freely stays where it was.'
     );
     expect(addedWidthsWords([834], 'Desktop')).toBe(
-      'Tablet is beside Desktop. Its layout reflowed to fit.'
+      'Tablet is beside Desktop. Rows and columns reflow; what you placed freely stays where it was.'
     );
     expect(addedWidthsWords([1000], 'Desktop')).toBe(
-      '1000 px is beside Desktop. Its layout reflowed to fit.'
+      '1000 px is beside Desktop. Rows and columns reflow; what you placed freely stays where it was.'
     );
   });
 

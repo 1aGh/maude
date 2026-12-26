@@ -249,10 +249,14 @@ export function NumberField({
   onInput, // (n, activeSides?) => void   live preview during scrub/step (optional)
   onCommit, // (n, activeSides?) => void  final commit (blur / scrub-end / step / arrow)
   onCancel, // () => void  a scrub was cancelled with Esc: undo whatever onInput previewed
+  mixed, // several objects that differ: the field says "Mixed" (the string is that state's testid) until a number is typed
   ariaLabel,
   className = '',
 }) {
   const ref = useRef(null);
+  // the text the field had when it was entered, and whether Enter was pressed: passing through a field (click in,
+  // click away; Tab) must write nothing, or a rounded number replaces the real one and "Mixed" becomes one number
+  const entered = useRef({ text: null, enter: false });
   const fmt = useCallback(
     (n) => (format ? format(n) : String(snap(Number(n) || 0, step))),
     [format, step]
@@ -261,13 +265,15 @@ export function NumberField({
 
   // Re-sync the uncontrolled input from an external value change, but never
   // while focused (don't fight typing / mid-scrub imperative writes).
+  const shown = mixed ? 'Mixed' : fmt(value);
   useEffect(() => {
-    if (ref.current && document.activeElement !== ref.current) ref.current.value = fmt(value);
-  }, [value, fmt]);
+    if (ref.current && document.activeElement !== ref.current) ref.current.value = shown;
+  }, [shown]);
 
   const commit = (n, activeSides) => {
     const v = snap(clampTo(n, min, max), step);
     if (ref.current) ref.current.value = fmt(v);
+    entered.current.text = fmt(v);
     onCommit?.(v, activeSides);
   };
   const preview = (n, activeSides) => {
@@ -283,7 +289,7 @@ export function NumberField({
     onCancel?.();
   };
   const onScrub = useScrub({
-    getBase: () => (ref.current ? ref.current.value : numOf(value)),
+    getBase: () => (ref.current && !mixed ? ref.current.value : numOf(value)),
     min,
     max,
     step,
@@ -296,7 +302,7 @@ export function NumberField({
     onTap: () => ref.current?.focus(),
   });
   const startScrub = (e) => {
-    startText.current = ref.current ? ref.current.value : fmt(value);
+    startText.current = ref.current ? ref.current.value : shown;
     onScrub(e);
   };
   // hand the row's label this field's scrub (see ScrubLabelContext)
@@ -308,7 +314,10 @@ export function NumberField({
     return labelCtx.register((e) => scrubRef.current(e));
   }, [scrub, labelCtx]);
 
-  const bump = (dir, mult) => commit(numOf(ref.current?.value ?? value) + dir * step * mult);
+  const bump = (dir, mult) => {
+    const now = Number.parseFloat(ref.current?.value ?? '');
+    commit((Number.isNaN(now) ? numOf(value) : now) + dir * step * mult);
+  };
 
   const onKeyDown = (e) => {
     const mult = e.shiftKey ? 10 : 1;
@@ -331,6 +340,7 @@ export function NumberField({
       e.preventDefault();
       commit(max);
     } else if (e.key === 'Enter') {
+      entered.current.enter = true;
       e.currentTarget.blur();
     }
   };
@@ -340,18 +350,28 @@ export function NumberField({
     // Deferred past the browser's own click-caret placement; a SECOND click (already
     // focused → no focus event) places the caret instead. That's the pro-tool escape hatch.
     const el = e.currentTarget;
+    entered.current = { text: el.value, enter: false };
     requestAnimationFrame(() => {
       if (document.activeElement === el) el.select();
     });
   };
 
   const onBlur = (e) => {
-    const raw = String(e.currentTarget.value).trim();
-    if (raw === '') return;
+    // "12,5" is how half of Europe types it
+    const raw = String(e.currentTarget.value)
+      .trim()
+      .replace(/^(-?\d+),(?=\d)/, '$1.');
+    const { text, enter } = entered.current;
+    entered.current = { text: null, enter: false };
+    if (raw === '') {
+      e.currentTarget.value = shown;
+      return;
+    }
+    if (!enter && raw === text) return;
     const n = parse ? parse(raw) : Number.parseFloat(raw);
     if (n == null || Number.isNaN(n)) {
       // Revert to the last good value.
-      e.currentTarget.value = fmt(value);
+      e.currentTarget.value = shown;
       return;
     }
     commit(n);
@@ -383,7 +403,8 @@ export function NumberField({
         aria-valuenow={numOf(value)}
         aria-valuemin={min}
         aria-valuemax={max}
-        defaultValue={fmt(value)}
+        defaultValue={shown}
+        data-testid={mixed || undefined}
         inputMode="decimal"
         onFocus={onFocus}
         onKeyDown={onKeyDown}

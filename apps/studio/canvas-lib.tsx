@@ -145,7 +145,7 @@ import { previewWheelPassthrough } from './preview/wheel-scroll.ts';
 import type { ArtboardPrintProp } from './print/units.ts';
 import { useGovernedMode } from './use-governed-mode.ts';
 import { VideoLinksLayer } from './video-links-overlay.tsx';
-import { viewportAtFit } from './viewport-fit.ts';
+import { viewportAtFit, wholePixel } from './viewport-fit.ts';
 // feature-2-print-artboards T3 — side-effect import: registers the print
 // kind's overlay content (bleed/trim/margin) into artboard-guides-overlay's
 // registry at module load, per that file's own "call registerKindOverlay at
@@ -1662,8 +1662,18 @@ export function useViewportController(opts: ViewportControllerOptions): Viewport
       // Skip it when the burst never changed scale (pure pan): the layer is
       // already crisp at this zoom, so releasing + repainting the whole world
       // plane would be a wasted main-thread spike on large canvases.
-      if (vpRef.current.zoom !== zoomAtInteractStartRef.current) {
-        writeTransform(vpRef.current, { crisp: true });
+      // Where it stopped is a whole device pixel: a world resting half a pixel off draws every line and letter
+      // smeared over two, which a display that is not Retina shows.
+      const v = vpRef.current;
+      const rest = { ...v, x: wholePixel(v.x), y: wholePixel(v.y) };
+      const moved = rest.x !== v.x || rest.y !== v.y;
+      if (
+        (moved && worldPlacedByRuntime(worldRef.current)) ||
+        v.zoom !== zoomAtInteractStartRef.current
+      ) {
+        vpRef.current = rest;
+        liveViewport = rest;
+        writeTransform(rest, { crisp: true });
       }
       // The gesture is over — NOW publish. Everything that reads the published
       // viewport (LOD banding, collab awareness, the active-artboard pick) is
@@ -1758,7 +1768,8 @@ export function useViewportController(opts: ViewportControllerOptions): Viewport
     if (interactingRef.current) return;
     // r2-export-size-race — a camera someone else wrote into the DOM (a capture at zoom 1) is theirs.
     if (!worldPlacedByRuntime(worldRef.current)) return;
-    const next = computeBootRef.current();
+    const boot = computeBootRef.current();
+    const next = { ...boot, x: wholePixel(boot.x), y: wholePixel(boot.y) };
     vpRef.current = { ...next };
     liveViewport = { ...next };
     writeTransform(vpRef.current, { crisp: true });

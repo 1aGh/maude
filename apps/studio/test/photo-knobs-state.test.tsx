@@ -68,8 +68,15 @@ for (const ordering of ['click-before-blur', 'blur-before-click']) {
     });
     expect(previews.at(-1)).toEqual({ grain: { amount: 0.1 } });
     expect(writes).toEqual([{ grain: { amount: 0.1 } }]);
+    // leaving a field nobody typed into is not an edit: the reset is the only step
+    expect(history).toHaveLength(1);
     // A follow-up commit must use the result of reset as its history base.
-    if (ordering === 'click-before-blur')
-      expect(history.at(-1)?.[0]).toEqual({ grain: { amount: 0.1 } });
+    await act(async () => {
+      contrast.focus();
+      contrast.value = '10';
+      contrast.blur();
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    expect(history.at(-1)?.[0]).toEqual({ grain: { amount: 0.1 } });
   });
 }

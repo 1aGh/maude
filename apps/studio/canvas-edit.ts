@@ -38,7 +38,10 @@ import { parseSync } from 'oxc-parser';
 import { fileText } from '../../cli/lib/finding-text.mjs';
 import { saveHold } from './ai/save-hold.ts';
 import { formatLinkTarget, type LinkTarget, parseLinkTarget } from './bridge/link-target.ts';
+import { cropClip, isCropClip, pointIn, zoomIn } from './edit-ops/crop-style.ts';
+import { resizePath } from './edit-ops/path-resize.ts';
 import { slotCss } from './edit-ops/slot-defaults.ts';
+import { ownSvgRefs } from './edit-ops/svg-refs.ts';
 import {
   attrRemovalSpan,
   copySeedOf,
@@ -417,6 +420,7 @@ export async function editAttribute(
     }
     const next = applyEdit(canvasAbsPath, source, id, attr, value, occurrence);
     if (next.source === source) return { source, delta: 0, changed: false, previous };
+    if (isCorner(attr)) next.source = followCorners(canvasAbsPath, next.source, id, occurrence);
     await writeCanvasSource(canvasAbsPath, next.source);
     return { ...next, changed: true, previous };
   });
@@ -455,10 +459,29 @@ export async function removeAttribute(
     }
     const next = applyRemove(canvasAbsPath, source, id, attr, occurrence);
     if (next.source === source) return { source, delta: 0, changed: false, previous };
+    if (isCorner(attr)) next.source = followCorners(canvasAbsPath, next.source, id, occurrence);
     await writeCanvasSource(canvasAbsPath, next.source);
     return { ...next, changed: true, previous };
   });
 }
+
+/** New corners on a zoomed crop: its clip-path carries them too (edit-ops/crop-style.ts), so it is written along. */
+function followCorners(file: string, source: string, id: string, occurrence?: number): string {
+  const read = (key: string) => {
+    const s = readAttributeState(file, source, id, `style.${key}`, occurrence);
+    return s.kind === 'literal' ? s.value : null;
+  };
+  const clip = read('clipPath');
+  if (!isCropClip(clip)) return source;
+  const next = cropClip(
+    { zoom: zoomIn(read('transform')), ...pointIn(read('objectPosition')) },
+    read('borderRadius')
+  );
+  return next && next !== clip
+    ? applyEdit(file, source, id, 'style.clipPath', JSON.stringify(next), occurrence).source
+    : source;
+}
+const isCorner = (attr: string) => /^(style\.)?border(-r|R)adius$/.test(attr);
 
 /** One inline style key of a {@link editStyles} write: a CSS string, or null to take the key out. */
 export interface StyleEdit {
@@ -517,7 +540,12 @@ export async function editStyles(
     }
     const stamped = out;
     for (const t of ids) {
+      const sizes = Object.fromEntries(edits.map((e) => [e.key, e.value]));
+      const path = resizePath(canvasAbsPath, out, t, sizes);
+      if (path !== null) out = path;
       for (const e of edits) {
+        // the size of a drawn path is its points (above), never a style beside them
+        if (path !== null && (e.key === 'width' || e.key === 'height')) continue;
         out =
           e.value === null
             ? applyRemove(canvasAbsPath, out, t.id, `style.${e.key}`, t.occurrence).source
@@ -530,6 +558,8 @@ export async function editStyles(
                 t.occurrence
               ).source;
       }
+      if (edits.some((e) => isCorner(e.key)))
+        out = followCorners(canvasAbsPath, out, t.id, t.occurrence);
     }
     if (every)
       for (const t of ids)
@@ -888,6 +918,23 @@ export function applyTextEdit(
   text: string,
   opts?: DynamicTextOpts
 ): EditResult {
+  const done = writeText(canvasAbsPath, source, id, text, opts);
+  if (!text.includes('\n') || done.source === source) return done;
+  // a page folds a line break into a space unless the element says its line breaks count
+  const now = readAttributeState(canvasAbsPath, done.source, id, 'style.whiteSpace');
+  if (now.kind === 'expression' || (now.kind === 'literal' && /^(pre|break)/.test(now.value)))
+    return done;
+  const out = applyEdit(canvasAbsPath, done.source, id, 'style.whiteSpace', '"pre-line"').source;
+  return { source: out, delta: out.length - source.length };
+}
+
+function writeText(
+  canvasAbsPath: string,
+  source: string,
+  id: string,
+  text: string,
+  opts?: DynamicTextOpts
+): EditResult {
   const parsed = parseSync(canvasAbsPath, source, { sourceType: 'module' });
   if (parsed.errors && parsed.errors.length > 0) {
     const first = parsed.errors[0];
@@ -983,7 +1030,9 @@ export function applyTextEdit(
   const lead = /^\s*/.exec(raw)?.[0] ?? '';
   const trail = /\s*$/.exec(raw)?.[0] ?? '';
   const s = new MagicString(source);
-  s.overwrite(start, end, `${lead}${escapeJsxText(text)}${trail}`);
+  // JSX joins the lines of a text; a line break the person typed is kept by a string: {"one\ntwo"}
+  const jsx = text.includes('\n') ? `{${JSON.stringify(text)}}` : escapeJsxText(text);
+  s.overwrite(start, end, `${lead}${jsx}${trail}`);
   const out = s.toString();
   return { source: out, delta: out.length - source.length };
 }
@@ -4235,7 +4284,7 @@ export function applyDuplicateElement(
   // newId — the v1 key golden pins that id in the inspector). Descendants stay lazy.
   const walk = walkIdElements(source, canvasAbsPath);
   let cloneText = walk.ok
-    ? copyWithoutIds(source, walk.elements, elStart, elEnd)
+    ? ownSvgRefs(copyWithoutIds(source, walk.elements, elStart, elEnd), source)
     : source.slice(elStart, elEnd);
   const root = walk.ok ? walk.elements.find((e) => e.start === elStart) : undefined;
   if (walk.ok && root && root.id !== null) {
@@ -5489,7 +5538,7 @@ export function applyDuplicateArtboard(
     if (board)
       out =
         out.slice(0, board.start) +
-        copyWithoutIds(out, copyWalk.elements, board.start, board.end) +
+        ownSvgRefs(copyWithoutIds(out, copyWalk.elements, board.start, board.end), out) +
         out.slice(board.end);
   }
   const check = parseSync(canvasAbsPath, out, { sourceType: 'module' });

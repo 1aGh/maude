@@ -635,8 +635,11 @@ export function applyInsertClipAt(
     assertParses(canvasAbsPath, out, artboardId ?? '');
   }
   assertCompSemantics(canvasAbsPath, out);
-  // A clip landing past the current comp end stretches the timeline to it.
-  out = applyFitTotalToContent(canvasAbsPath, out, artboardId).source;
+  // A clip landing past the current comp end stretches the timeline to it. The words somebody puts on a video, and the
+  // first thing in an empty one, never shorten it: the length they stand in is the one the person chose.
+  const fitted = applyFitTotalToContent(canvasAbsPath, out, artboardId);
+  const grows = (fitted.total ?? 0) >= (cc.durationInFrames ?? 0);
+  if (grows || !(titleText || cc.clips.length === 0)) out = fitted.source;
   const after = enumerateClips(canvasAbsPath, out, artboardId);
   const standalone = after.clips.filter((c) => c.kind === 'sequence' && c.tag === 'Sequence');
   return {

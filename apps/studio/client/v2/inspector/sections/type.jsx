@@ -155,7 +155,7 @@ export function TypeBody({ el, selection, kind, ctx }) {
           set={set}
         />
       )}
-      {!editable ? (
+      {!editable && !el?.id ? (
         <Quiet testid="insp-type-locked">
           This object has no id yet. Edit element id… gives it one.
         </Quiet>

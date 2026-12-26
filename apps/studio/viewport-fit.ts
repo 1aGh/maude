@@ -26,3 +26,9 @@ export function viewportAtFit(vp: FitViewport | null, mark: FitViewport | null):
     Math.abs(vp.y - mark.y) <= PAN_TOL
   );
 }
+
+/** `v` (screen px) on the nearest pixel this display has: whole on a plain one, halves on a Retina one. */
+export function wholePixel(v: number, ratio = globalThis.devicePixelRatio): number {
+  const k = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+  return Math.round(v * k) / k;
+}

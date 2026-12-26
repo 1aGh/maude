@@ -24,6 +24,8 @@ const COPY_ID = {
   offline: 'es-canvas-three.offline',
 };
 
+const BY_HAND = 'Add an artboard, then draw on it: shapes, text, pictures.';
+
 /**
  * @param {{ model: ReturnType<typeof import('./use-empty-canvas.js').emptyCanvasModel>,
  *   onAsk: () => void, onNewArtboard: () => void }} props
@@ -32,6 +34,8 @@ export function EmptyCanvas({ model, onAsk, onNewArtboard }) {
   if (!model) return null;
   const words = copy(COPY_ID[model.variant]);
   const door = copy('es-canvas-ai.door');
+  // where no AI chat exists, the line does not send anyone to it
+  const next = model.ask ? words.next : BY_HAND;
   const actions = (
     <>
       {model.ask ? (
@@ -41,7 +45,7 @@ export function EmptyCanvas({ model, onAsk, onNewArtboard }) {
       ) : null}
       <button
         type="button"
-        className="btn btn--ghost btn--sm"
+        className={model.ask ? 'btn btn--ghost btn--sm' : 'btn btn--primary btn--sm'}
         data-testid="empty-canvas-door"
         onClick={onNewArtboard}
       >
@@ -58,9 +62,9 @@ export function EmptyCanvas({ model, onAsk, onNewArtboard }) {
         quiet={model.quiet}
         title={words.title}
         next={
-          model.offlineLine ? (
+          model.ask && model.offlineLine ? (
             <>
-              {words.next}
+              {next}
               <br />
               <span className="es-off-line" data-testid="empty-canvas-offline">
                 <StIcon name="offline" size={13} />
@@ -68,7 +72,7 @@ export function EmptyCanvas({ model, onAsk, onNewArtboard }) {
               </span>
             </>
           ) : (
-            words.next
+            next
           )
         }
         actions={actions}

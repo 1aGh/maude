@@ -30,7 +30,8 @@ async (selector) => {
     const style = document.createElement('style');
     style.id = 'maude-capture-layout';
     style.textContent = `${hidden.join(',')} { display: none !important; }
-      .dc-artboard-body { content-visibility: visible !important; }`;
+      .dc-artboard-body { content-visibility: visible !important; }
+      .dc-canvas .dc-artboard { border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }`;
     document.head.append(style);
   }
   for (const ab of document.querySelectorAll('[data-dc-screen][aria-current]'))

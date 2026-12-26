@@ -13,13 +13,23 @@ import type { ElementRef } from './types.ts';
 
 export { nameOf };
 
+/** An id that is only a tag says nothing to a person ("Changed the corners of Img"). */
+const TAG_WORDS: Readonly<Record<string, string>> = {
+  img: 'the picture',
+  div: 'the box',
+  svg: 'the shape',
+  p: 'the text',
+  span: 'the text',
+};
+const said = (id: string): string => TAG_WORDS[id.replace(/-\d+$/, '')] ?? nameOf(id);
+
 type Say = (n: string, p: Record<string, unknown>, count: number) => string;
 
 /** "See pricing" for one target, "3 objects" for several, "an object" for none we can name. */
 export function targetsName(targets: readonly ElementRef[]): string {
   if (targets.length > 1) return `${targets.length} objects`;
   const only = targets[0];
-  return (only && nameOf(only.element)) || 'an object';
+  return (only && said(only.element)) || 'an object';
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -72,6 +82,7 @@ const ROWS: Readonly<Record<string, Say>> = {
     p.guides === null ? `Removed guides from ${n}` : `Set guides on ${n}`,
   'object.place-freely': (n) => `Placed ${n} freely`,
   'object.move': (n, p) => {
+    if (Array.isArray(p.boxes)) return `Resized ${n}`;
     if (p.copy === true) return `Duplicated ${n}`;
     if (p.into === 'frame' || p.into === 'artboard') return `Moved ${n} into another frame`;
     const by = (p.by && typeof p.by === 'object' ? p.by : {}) as Record<string, unknown>;
@@ -92,7 +103,7 @@ const ROWS: Readonly<Record<string, Say>> = {
   'element.set-link': (n) => `Linked ${n}`,
   'element.clear-link': (n) => `Removed the link from ${n}`,
   'artboard.trash': (n) => `Moved ${n} to the trash`,
-  'text.set': (n) => (/^text( \d+)?$/i.test(n) ? 'Changed a text' : `${cap(n)} text`),
+  'text.set': (n) => (/^(?:text( \d+)?|an object)$/i.test(n) ? 'Changed a text' : `${cap(n)} text`),
   'text.set-language': (n) => `Set the language of ${n}`,
   'text.set-case': (n) => `Changed the case of ${n}`,
   'text.use-style': (n) => `Gave ${n} a text style`,
@@ -159,7 +170,7 @@ export function opLabel(
   // an artboard op names its board in `params.artboard` and has no targets
   const board = typeof params?.artboard === 'string' ? params.artboard : '';
   const about = subjectsOf(op, params, targets);
-  const name = about.length === 0 && board ? nameOf(board) || 'an artboard' : targetsName(about);
+  const name = about.length === 0 && board ? said(board) || 'an artboard' : targetsName(about);
   if (row) return row(name, params ?? {}, targets.length);
   const registry = ACTIONS_BY_ID.get(op as never)?.label;
   if (registry) return registry;
@@ -173,7 +184,7 @@ export function opLabel(
  * `id` is the element's authored id — a generated one reads "an object".
  */
 export function moveLabel(id: string, dx: number, dy: number): string {
-  return moveWords(nameOf(id) || 'an object', dx, dy);
+  return moveWords(said(id) || 'an object', dx, dy);
 }
 
 function moveWords(name: string, dx: number, dy: number): string {
@@ -209,7 +220,7 @@ const CSS_PARTS: ReadonlyArray<readonly [RegExp, string]> = [
 
 /** The history line of a CSS write nobody named: "Changed the fill of See pricing", "Changed the size of 3 objects". */
 export function cssEditLabel(ids: readonly string[], keys: readonly string[]): string {
-  const who = ids.length > 1 ? `${ids.length} objects` : nameOf(ids[0] ?? '') || 'an object';
+  const who = ids.length > 1 ? `${ids.length} objects` : said(ids[0] ?? '') || 'an object';
   for (const [re, part] of CSS_PARTS) {
     if (keys.some((k) => re.test(k))) return `Changed the ${part} of ${who}`;
   }
@@ -218,7 +229,7 @@ export function cssEditLabel(ids: readonly string[], keys: readonly string[]): s
 
 /** The history line of an attribute write nobody named: a layer's name, a picture's description, a clip's file. */
 export function attrEditLabel(id: string, attr: string): string {
-  const who = nameOf(id) || 'an object';
+  const who = said(id) || 'an object';
   if (attr === 'data-dc-element') return `Renamed ${who}`;
   if (attr === 'alt') return `Described ${who}`;
   if (attr === 'src') return `Replaced the file of ${who}`;

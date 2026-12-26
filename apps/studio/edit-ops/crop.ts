@@ -7,9 +7,9 @@
 //   Fill   object-fit: cover                              (the picture fills the box, cropped to fit)
 //   Fit    object-fit: contain                            (all of it, letterboxed)
 //   Crop   object-fit: cover + object-position: X% Y% — the point of the picture that stays put — and, past 100 %,
-//          transform: scale(Z) about the same point (transform-origin: X% Y%); `data-image-fit="crop"` says "this one
-//          was cropped by hand" so Fill and an uncropped Crop can be told apart; the frame gets `overflow: hidden`
-//          so the zoom is clipped to it.
+//          a scale about the same point and a clip-path that cuts the picture back to its own box (crop-style.ts);
+//          `data-image-fit="crop"` says "this one was cropped by hand" so Fill and an uncropped Crop can be told apart.
+//          A rotation is kept.
 //   Tile   the `<img>` becomes `<div role="img" data-image-tile="assets/…" data-image-fit="tile">` with the same box and
 //          background-image / background-repeat: repeat. Fill / Fit / Crop turn it back into an `<img>`.
 //
@@ -28,6 +28,7 @@ import { parseSync } from 'oxc-parser';
 import { applyEdit, applyRemove, readAttributeState } from '../canvas-edit.ts';
 import { type IdElement, walkIdElements } from '../element-ids.ts';
 import { refuse, writeStyle } from './constraints.ts';
+import { besideCrop, cropClip, cropTransform, pointIn, zoomIn } from './crop-style.ts';
 import { elementOf, isPicture, stampElement, walkOrRefuse } from './image-fit.ts';
 import type { EditOp, ElementRef, ResolvedEditOp } from './types.ts';
 import type { CssPatch } from './words-css.ts';
@@ -77,15 +78,10 @@ export function cropStateOf(source: string, file: string, id: string): CropState
   const objectFit = literal(file, source, id, 'style.objectFit');
   if (objectFit === 'contain') return { ...out, fit: 'fit' };
   if (marker !== 'crop') return out;
-  const pos = /^(-?[\d.]+)%\s+(-?[\d.]+)%$/.exec(
-    literal(file, source, id, 'style.objectPosition') ?? ''
-  );
-  const scale = /^scale\(([\d.]+)\)$/.exec(literal(file, source, id, 'style.transform') ?? '');
   return {
     fit: 'crop',
-    zoom: scale ? Number(scale[1]) : 1,
-    x: pos ? Number(pos[1]) : 50,
-    y: pos ? Number(pos[2]) : 50,
+    zoom: zoomIn(literal(file, source, id, 'style.transform')),
+    ...pointIn(literal(file, source, id, 'style.objectPosition')),
   };
 }
 
@@ -187,24 +183,10 @@ function reTag(
   return s.toString();
 }
 
-// ── the parent clips the zoom ──────────────────────────────────────────────────────────────────
-
-function clipParent(source: string, req: ResolvedEditOp, id: string, artboard: string): string {
-  const walk = walkOrRefuse(source, req);
-  const el = walk.elements.find((e) => e.id === id);
-  const parent = el && el.parent >= 0 ? walk.elements[el.parent] : undefined;
-  if (!parent || !/^[a-z]/.test(parent.tag)) return source;
-  const stamped = stampElement(source, req, parent);
-  const ref: ElementRef = { artboard, element: stamped.id };
-  const now = literal(req.file, stamped.source, ref.element, 'style.overflow');
-  if (now === 'hidden' || now === 'clip') return stamped.source;
-  return writeStyle(stamped.source, req, ref, { overflow: 'hidden' });
-}
-
 // ── the op ─────────────────────────────────────────────────────────────────────────────────────
 
 // camelCase, like every style a canvas writes (React's own spelling)
-const RESET: CssPatch = { objectPosition: null, transform: null, transformOrigin: null };
+const RESET: CssPatch = { objectPosition: null, transformOrigin: null, clipPath: null };
 const BACKGROUND: CssPatch = {
   backgroundImage: null,
   backgroundRepeat: null,
@@ -232,6 +214,8 @@ export const imageCrop: EditOp = {
     };
     if (fit === 'tile' && el.tag === 'div') return { source };
     let out = source;
+    const turned = literal(req.file, source, t.element, 'style.transform');
+    const uncropped: CssPatch = { ...RESET, transform: besideCrop(turned) || null };
 
     // out of a tile, back into a picture
     if (el.tag === 'div' && fit !== 'tile') {
@@ -269,7 +253,7 @@ export const imageCrop: EditOp = {
       );
       out = writeStyle(out, req, t, {
         objectFit: null,
-        ...RESET,
+        ...uncropped,
         backgroundImage: `url("${asset}")`,
         backgroundRepeat: 'repeat',
         backgroundSize: 'auto',
@@ -278,7 +262,10 @@ export const imageCrop: EditOp = {
     }
 
     if (fit === 'fill' || fit === 'fit') {
-      out = writeStyle(out, req, t, { objectFit: fit === 'fit' ? 'contain' : 'cover', ...RESET });
+      out = writeStyle(out, req, t, {
+        objectFit: fit === 'fit' ? 'contain' : 'cover',
+        ...uncropped,
+      });
       if (readAttributeState(req.file, out, t.element, FIT_ATTR).kind !== 'absent')
         out = applyRemove(req.file, out, t.element, FIT_ATTR).source;
       return { source: out };
@@ -288,8 +275,9 @@ export const imageCrop: EditOp = {
     const patch: CssPatch = {
       objectFit: 'cover',
       objectPosition: `${next.x}% ${next.y}%`,
-      transform: next.zoom > 1 ? `scale(${next.zoom})` : null,
-      transformOrigin: next.zoom > 1 ? `${next.x}% ${next.y}%` : null,
+      transform: cropTransform(next, turned),
+      transformOrigin: null,
+      clipPath: cropClip(next, literal(req.file, source, t.element, 'style.borderRadius')),
     };
     out = writeStyle(out, req, t, patch);
     if (
@@ -297,7 +285,6 @@ export const imageCrop: EditOp = {
       literal(req.file, out, t.element, FIT_ATTR) !== 'crop'
     )
       out = applyEdit(req.file, out, t.element, FIT_ATTR, 'crop').source;
-    if (next.zoom > 1) out = clipParent(out, req, t.element, t.artboard);
     return { source: out };
   },
 };

@@ -6,7 +6,7 @@
 //   · text settings show only when every object is text.
 //
 // This file owns the helpers every section uses to ask "what am I editing?" and the things only the Mixed inspector
-// draws: Position and Size with "Mixed" where the objects differ (S2.23 G2, 14 Editing ed-obj-multi), the Opacity row
+// draws: Position and Size with "Mixed" in the field where the objects differ (S2.23 G2, 14 Editing ed-obj-multi), the Opacity row
 // (under Fill — for one object it sits under Effects) and the line at the foot.
 
 import { RotateCw } from 'lucide-react';
@@ -51,13 +51,6 @@ const MODES = [
   { value: 'fixed', label: 'Fixed' },
 ];
 
-/** "Mixed" beside a quiet field (the Opacity row's pattern): the objects differ, typing a number sets all of them. */
-const Mixed = ({ testid }) => (
-  <span className="insp-mixed" data-testid={testid}>
-    Mixed
-  </span>
-);
-
 function MultiPosition({ el, selection, kind, ctx }) {
   const targets = targetOf({ el, selection, kind });
   const { cssAll, editable, write, live } = useCssWrite(targets, ctx);
@@ -85,10 +78,10 @@ function MultiPosition({ el, selection, kind, ctx }) {
     <>
       <Row k="X · Y" name="xy" dim={!placed}>
         <span className="insp-pair">
-          {x.mixed ? <Mixed testid="insp-mixed-x" /> : null}
           <span data-testid="insp-num-x" data-quiet={quiet(x)}>
             <NumberField
-              value={x.mixed ? 0 : (x.value ?? 0)}
+              value={x.mixed ? (words[0]?.x ?? 0) : (x.value ?? 0)}
+              mixed={x.mixed ? 'insp-mixed-x' : undefined}
               ariaLabel="X"
               lead="X"
               scrub={placed && editable}
@@ -100,10 +93,10 @@ function MultiPosition({ el, selection, kind, ctx }) {
               }
             />
           </span>
-          {y.mixed ? <Mixed testid="insp-mixed-y" /> : null}
           <span data-testid="insp-num-y" data-quiet={quiet(y)}>
             <NumberField
-              value={y.mixed ? 0 : (y.value ?? 0)}
+              value={y.mixed ? (words[0]?.y ?? 0) : (y.value ?? 0)}
+              mixed={y.mixed ? 'insp-mixed-y' : undefined}
               ariaLabel="Y"
               lead="Y"
               scrub={placed && editable}
@@ -119,10 +112,10 @@ function MultiPosition({ el, selection, kind, ctx }) {
       </Row>
       <Row k="Rotation" name="rotation">
         <span className="insp-pair">
-          {rot.mixed ? <Mixed testid="insp-mixed-rotation" /> : null}
           <span data-testid="insp-num-rotation" data-quiet={quiet(rot)}>
             <NumberField
-              value={rot.mixed ? 0 : (rot.value ?? 0)}
+              value={rot.mixed ? (words[0]?.rotation ?? 0) : (rot.value ?? 0)}
+              mixed={rot.mixed ? 'insp-mixed-rotation' : undefined}
               ariaLabel="Rotation"
               lead={<RotateCw size={12} />}
               step={1}
@@ -143,57 +136,59 @@ function MultiPosition({ el, selection, kind, ctx }) {
   );
 }
 
-function MultiSize({ el, selection, kind, ctx }) {
+/** Width or Height of several objects: the shared number, or Mixed; a number typed goes to all of them. */
+function MultiAxis({ axis, el, selection, kind, ctx }) {
+  const label = axis === 'width' ? 'Width' : 'Height';
   const targets = targetOf({ el, selection, kind });
   const { cssAll, editable, parent, write, live } = useCssWrite(targets, ctx);
   const list = Array.isArray(targets) ? targets : [];
-  const widths = reduceMixed(list.map((t) => worldSize(t).width));
+  const widths = reduceMixed(list.map((t) => worldSize(t)[axis]));
   const modes = reduceMixed(
     list.map(
       (t, i) =>
         toWords(cssAll[i] ?? {}, {
           parent: { display: t?.parentDisplay, flexDirection: t?.parentFlexDirection },
-        }).size.width.mode
+        }).size[axis].mode
     )
   );
   const mode = modes.mixed ? 'fixed' : modes.value;
-  const shown = widths.mixed ? 0 : widths.value;
+  const shown = widths.mixed ? worldSize(list[0])[axis] : widths.value;
   return (
-    <Row k="Width" name="width">
+    <Row k={label} name={axis}>
       <span className="insp-pair">
-        {widths.mixed ? <Mixed testid="insp-mixed-width" /> : null}
         <span
-          data-testid="insp-num-width"
+          data-testid={`insp-num-${axis}`}
           data-quiet={widths.mixed || mode !== 'fixed' ? 'true' : undefined}
         >
           <NumberField
             value={shown}
+            mixed={widths.mixed ? `insp-mixed-${axis}` : undefined}
             min={0}
-            ariaLabel="Width"
+            ariaLabel={label}
             steppers={false}
             scrub={editable}
-            {...live((n) => axisToCss('width', { mode: 'fixed', px: n }, parent))}
+            {...live((n) => axisToCss(axis, { mode: 'fixed', px: n }, parent))}
             className="insp-nf"
             onCommit={(n) =>
               editable &&
               (widths.mixed || n !== shown) &&
-              write(axisToCss('width', { mode: 'fixed', px: n }, parent))
+              write(axisToCss(axis, { mode: 'fixed', px: n }, parent))
             }
           />
         </span>
         <Select
           value={mode}
           options={MODES}
-          ariaLabel="Width sizing"
-          testId="insp-mode-width"
+          ariaLabel={`${label} sizing`}
+          testId={`insp-mode-${axis}`}
           mini
           onChange={(m) =>
             editable &&
             write(
               axisToCss(
-                'width',
+                axis,
                 m === 'fixed'
-                  ? { mode: m, px: widths.mixed ? worldSize(list[0]).width : shown }
+                  ? { mode: m, px: widths.mixed ? worldSize(list[0])[axis] : shown }
                   : { mode: m },
                 parent
               )
@@ -202,6 +197,15 @@ function MultiSize({ el, selection, kind, ctx }) {
         />
       </span>
     </Row>
+  );
+}
+
+function MultiSize(props) {
+  return (
+    <>
+      <MultiAxis axis="width" {...props} />
+      <MultiAxis axis="height" {...props} />
+    </>
   );
 }
 

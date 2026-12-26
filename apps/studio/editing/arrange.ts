@@ -9,6 +9,7 @@
 //
 // Pure where it can be (the measuring takes its rects as arguments, so it runs without layout).
 
+import { boxParent } from '../box-size.ts';
 import { alignLabel, equalSpacingLabel } from '../commands/equal-spacing-command.ts';
 import { resolveSelectionEl } from '../dom-selection.ts';
 import type { ArrangeItem } from '../edit-ops/arrange.ts';
@@ -226,6 +227,59 @@ export function runArrange(
   deps: ArrangeDeps = {}
 ): Promise<EditOpResult | null> {
   return runArranged(action, (ARRANGE[action] as ArrangeSpec).label, refs, { items }, deps);
+}
+
+/**
+ * ONE object aligns to what holds it, as in every design tool: how far it has to go (world px) to touch that edge, or
+ * the middle, of the frame it is placed in. `box` and `frame` are screen rects, the frame's inside its border.
+ */
+export function alignInFrame(
+  action: ArrangeAction,
+  box: RectLike,
+  frame: RectLike,
+  scale: number
+): { dx: number; dy: number } {
+  const mode = (ARRANGE[action] as ArrangeSpec).align;
+  const k = scale > 0 ? scale : 1;
+  const go = (near: number, size: number, from: number, room: number, at: 0 | 0.5 | 1) =>
+    Math.round((from + (room - size) * at - near) / k);
+  const x = { left: 0, 'center-x': 0.5, right: 1 }[mode as string] as 0 | 0.5 | 1 | undefined;
+  const y = { top: 0, 'center-y': 0.5, bottom: 1 }[mode as string] as 0 | 0.5 | 1 | undefined;
+  return {
+    dx: x === undefined ? 0 : go(box.left, box.width, frame.left, frame.width, x),
+    dy: y === undefined ? 0 : go(box.top, box.height, frame.top, frame.height, y),
+  };
+}
+
+/** Align one selected object to its frame: an `object.move`, so the edges it is kept by stay the same ones. */
+export async function alignOne(
+  action: ArrangeAction,
+  t: ObjectTarget,
+  deps: ArrangeDeps = {}
+): Promise<EditOpResult | null> {
+  const place = placementOf(getComputedStyle(t.el));
+  const parent = boxParent(t.el);
+  if (!place || !parent) {
+    deps.toast?.(FREE_PLACEMENT_LINE, 'info');
+    return null;
+  }
+  const k = worldScaleOf(t.el);
+  const r = parent.getBoundingClientRect();
+  const frame = {
+    left: r.left + borderPx(parent, 'left', k) * k,
+    top: r.top + borderPx(parent, 'top', k) * k,
+    width: parent.clientWidth * k,
+    height: parent.clientHeight * k,
+  };
+  const by = alignInFrame(action, t.el.getBoundingClientRect(), frame, k);
+  if (by.dx === 0 && by.dy === 0) return null; // it is there
+  return runArranged(
+    'object.move',
+    (ARRANGE[action] as ArrangeSpec).label,
+    [t.ref],
+    { by, to: [{ left: Math.round(place.left + by.dx), top: Math.round(place.top + by.dy) }] },
+    deps
+  );
 }
 
 // ── the guide that says where things landed ───────────────────────────────────────────────────

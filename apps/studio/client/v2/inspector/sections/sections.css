@@ -213,6 +213,9 @@
     font-size: var(--type-xs);
     font-variant-numeric: tabular-nums;
   }
+  .insp-num-in.insp-click-web.insp-click-web {
+    width: 140px;
+  }
   /* nothing is written: the number the page uses anyway, quieter than one the person set */
   .insp-num[data-quiet="true"] .insp-num-in:not(:focus) {
     color: var(--fg-2);
@@ -411,6 +414,19 @@
   }
   .insp-color {
     flex-wrap: wrap;
+  }
+  /* a long colour name ("Border default") gives way by its end; it used to lie over the width beside it */
+  .insp-color > .insp-chip {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .insp-color > .insp-chip > .insp-chip-face {
+    min-width: 0;
+  }
+  .insp-color > .insp-chip > .insp-chip-face > b {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .insp-opacity {
     display: inline-flex;
@@ -616,10 +632,46 @@
     text-decoration: underline;
     cursor: pointer;
   }
+  /* ── Align: one object in its frame, six icons (sections/position.jsx) ── */
+  .insp-aligns {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .insp-align-b {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--fg-1);
+    cursor: pointer;
+  }
+  .insp-align-b:hover {
+    background: var(--bg-3);
+    color: var(--fg-0);
+  }
+  .insp-align-b:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
   /* ── Combine shapes (S2.14 → 14 Editing `ISeg`): four icon segments (the kit's `.seg` / `.k-seg-b`), dim for one ── */
   .insp-combine {
     flex-wrap: wrap;
     min-width: 0;
+  }
+  /* four in one row: the label beside them is long, so they are as wide as their icon needs */
+  .insp-combine {
+    flex-wrap: nowrap;
+    flex: none;
+  }
+  .insp-combine .insp-combine-btn {
+    min-width: 0;
+    width: 28px;
+    padding: 0;
+    justify-content: center;
   }
   .insp-combine-btn {
     appearance: none;

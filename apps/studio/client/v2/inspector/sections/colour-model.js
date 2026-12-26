@@ -285,6 +285,20 @@ export function gradientCss(g) {
   return `${g.type}-gradient(${head}, ${stops})`;
 }
 
+/**
+ * The same gradient with every token written as the colour it has in this system. The shell has tokens of its own under
+ * the same names, so a preview drawn from `var(--bg-0)` faded to the app's black where the canvas fades to cream.
+ */
+export function literalGradient(css, vals = {}) {
+  const g = typeof css === 'string' ? parseGradient(css) : css;
+  if (!g) return css;
+  const colour = (c) => {
+    const rgba = parseRgba(c, vals);
+    return rgba ? rgbaCss(rgba) : c;
+  };
+  return gradientCss({ ...g, stops: g.stops.map((x) => ({ ...x, color: colour(x.color) })) });
+}
+
 /** A fresh two-stop gradient from one colour to another. */
 export const newGradient = (type, from, to) => ({
   type,
@@ -389,7 +403,12 @@ const SRC_COLOUR_RE =
 export function coloursInSource(source, max = 24) {
   const seen = new Map();
   let order = 0;
-  for (const raw of String(source ?? '').match(SRC_COLOUR_RE) ?? []) {
+  // `var(--bg-3, #d4d4d8)`: the grey is what stands in for a missing token, not a colour on this page
+  const said = String(source ?? '').replace(
+    /(var\(\s*--[\w-]+\s*),\s*#[0-9a-fA-F]{3,8}\s*\)/g,
+    '$1)'
+  );
+  for (const raw of said.match(SRC_COLOUR_RE) ?? []) {
     const c = raw.replace(/\s+/g, ' ').trim();
     const key = c.toLowerCase();
     if (!isCssColor(c)) continue;

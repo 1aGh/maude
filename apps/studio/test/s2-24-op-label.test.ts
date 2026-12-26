@@ -10,7 +10,7 @@ import {
   EDIT_OPS,
   type LandPlan,
 } from '../edit-ops/dispatch.ts';
-import { nameOf, opLabel, targetsName } from '../edit-ops/op-label.ts';
+import { cssEditLabel, nameOf, opLabel, targetsName } from '../edit-ops/op-label.ts';
 import { createWriteLog } from '../edit-ops/revert.ts';
 
 const FILE = 'ui/Home.tsx';
@@ -48,6 +48,7 @@ describe('the words of an op', () => {
   test('a readable authored id is a name; a generated one is not', () => {
     expect(nameOf('see-pricing')).toBe('See pricing');
     expect(nameOf('cc8caada')).toBe('');
+    expect(cssEditLabel(['img-2'], ['borderRadius'])).toBe('Changed the corners of the picture');
     expect(targetsName([{ artboard: 'desktop', element: 'see-pricing' }])).toBe('See pricing');
     expect(targetsName([{ artboard: 'desktop', element: 'cc8caada' }])).toBe('an object');
     expect(

@@ -1,5 +1,6 @@
 // hooks/use-canvas-bridge.jsx — moved verbatim out of client/app.jsx (Maude v2 plan V2-0.2, move-only split).
 
+import { styleOf, stylePatchFor } from '../v2/inspector/style-clip.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SYSTEM_TAB, isModuleCanvasPath } from '../shell/constants.js';
 import { acceptCanvasNotice } from '../../canvas-notice-message.ts';
@@ -603,7 +604,7 @@ export function useCanvasBridge({
                           const payload = legacyRecordPayload(r, 'Paste');
                           if (payload)
                             replyTo?.postMessage({ dgn: 'record-edit', payload }, expectedOrigin);
-                          // #122 — said where the paste landed: what came along ("· added 2 imports")
+                          // #122 — said where the paste landed: what came along ("· brought along what it uses")
                           const said = clipWords(r);
                           if (said)
                             replyTo?.postMessage(
@@ -2232,35 +2233,9 @@ export function useCanvasBridge({
 
   // Task L4 — copy-style / paste-style. Captures a selection's AUTHORED inline
   // styles (not resolved/computed, so DS-token + inherited values aren't baked in)
-  // minus layout/geometry props, then applies them to another element via chained
-  // edit-css writes (one per prop, like resize — N-step undo). Clipboard lives in
-  // the shell so it survives selection + canvas changes.
+  // minus layout and geometry (v2/inspector/style-clip.js), then applies them to the selection
+  // in ONE edit-css write. Clipboard lives in the shell so it survives selection + canvas changes.
   const copiedStyleRef = useRef(null);
-  // Appearance-only: exclude position/size/margin so paste-style copies the LOOK,
-  // not the layout (Figma parity — padding/color/border/shadow/font/… carry over).
-  const PASTE_STYLE_EXCLUDE = useMemo(
-    () =>
-      new Set([
-        'position',
-        'top',
-        'right',
-        'bottom',
-        'left',
-        'inset',
-        'width',
-        'height',
-        'min-width',
-        'max-width',
-        'min-height',
-        'max-height',
-        'margin',
-        'margin-top',
-        'margin-right',
-        'margin-bottom',
-        'margin-left',
-      ]),
-    []
-  );
   // p8-sweep-close — both say what happened (`styleNotice`, top of file).
   const copyStyle = useCallback(() => {
     const sel = selectedRef.current;
@@ -2269,15 +2244,8 @@ export function useCanvasBridge({
       styleNotice('Nothing copied. Select one object, then choose Copy style.', 'info');
       return;
     }
-    const map = {};
-    for (const [k, v] of Object.entries(one.authored || {})) {
-      if (!PASTE_STYLE_EXCLUDE.has(k)) map[k] = v;
-    }
-    for (const [k, v] of Object.entries(one.customStyles || {})) {
-      if (!PASTE_STYLE_EXCLUDE.has(k)) map[k] = v;
-    }
-    const n = Object.keys(map).length;
-    if (!n) {
+    const map = styleOf(one);
+    if (!map) {
       // The earlier copy (if any) is kept — a miss does not empty the clipboard.
       styleNotice(
         'Nothing copied. This object has no style of its own — its look comes from its classes.',
@@ -2286,11 +2254,8 @@ export function useCanvasBridge({
       return;
     }
     copiedStyleRef.current = map;
-    styleNotice(
-      `Style copied — ${n} ${n === 1 ? 'property' : 'properties'}. Select another object and choose Paste style.`,
-      'success'
-    );
-  }, [PASTE_STYLE_EXCLUDE]);
+    styleNotice('Style copied. Select another object and choose Paste style.', 'success');
+  }, []);
   const pasteStyle = useCallback(
     (id) => {
       const canvas = activePath;
@@ -2300,35 +2265,57 @@ export function useCanvasBridge({
         return;
       }
       if (!canvas || !id || !map) return;
-      const entries = Object.entries(map);
       const sel = selectedRef.current;
-      const one = Array.isArray(sel) ? (sel.length === 1 ? sel[0] : null) : sel;
-      const at = one?.id === id ? placeOf(one) : {};
-      const shown = one?.id === id ? { artboardId: one.artboardId, index: one.index ?? 0 } : {};
-      let chain = editApplyChainRef.current.catch(() => {});
-      for (const [property, value] of entries) {
-        applyOptimisticStyle({ id, ...shown, prop: property, value }); // preview + arm no-flicker
-        chain = chain.then(() =>
+      const list = Array.isArray(sel) ? sel : [sel];
+      const held = list.find((x) => x?.id === id);
+      const first = held ?? { id };
+      const others = held ? list.filter((x) => x?.id && x !== held) : [];
+      const patch = stylePatchFor(map, first.tag ? first : null);
+      const props = Object.keys(patch);
+      if (!props.length) return;
+      for (const t of [first, ...others])
+        for (const prop of props)
+          applyOptimisticStyle({
+            id: t.id,
+            ...(t.artboardId ? { artboardId: t.artboardId, index: t.index ?? 0 } : {}),
+            prop,
+            value: patch[prop],
+          }); // preview + arm no-flicker
+      const change = (property) =>
+        patch[property] === null ? { property, reset: true } : { property, value: patch[property] };
+      const [head, ...rest] = props;
+      const body = {
+        canvas,
+        id,
+        ...(first.tag ? placeOf(first) : {}),
+        ...change(head),
+        ...(rest.length ? { also: rest.map(change) } : {}),
+        ...(others.length ? { others: others.map((t) => ({ id: t.id, ...placeOf(t) })) } : {}),
+        // one look, one line in the history, one ⌘Z
+        label: 'Pasted a style',
+      };
+      const chain = editApplyChainRef.current
+        .catch(() => {})
+        .then(() =>
           fetch('/_api/edit-css', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ canvas, id, ...at, property, value }),
+            body: JSON.stringify(body),
           })
-            .then((r) => r.json().catch(() => ({})))
-            .then((j) => {
-              if (j.ok)
-                recordSourceEdit({
-                  op: 'css',
-                  canvas,
-                  id,
-                  key: property,
-                  before: replacedValue(j, null),
-                  after: value,
-                });
-            })
-            .catch(() => {})
-        );
-      }
+        )
+        .then((r) => r.json().catch(() => ({})))
+        .then((j) => {
+          if (j.ok)
+            recordSourceEdit({
+              op: 'css',
+              canvas,
+              id,
+              key: head,
+              before: replacedValue(j, null),
+              after: patch[head],
+            });
+        })
+        .catch(() => {});
       editApplyChainRef.current = chain;
     },
     [activePath, applyOptimisticStyle, recordSourceEdit]

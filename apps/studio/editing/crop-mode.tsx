@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { acceptFromShell } from '../bridge/dgn-protocol.ts';
 import { showCanvasToast } from '../canvas-notifications.tsx';
+import { cropClip, cropTransform } from '../edit-ops/crop-style.ts';
 import type { EditOpResult, ElementRef } from '../edit-ops/types.ts';
 import { frameCaf, frameRaf } from '../frame-clock.ts';
 import { isReadOnlyCanvas } from '../read-only-mode.ts';
@@ -80,8 +81,9 @@ export function measureBox(el: HTMLElement): BoxRect {
 const applyCrop = (el: HTMLElement, c: Crop): void => {
   el.style.objectFit = 'cover';
   el.style.objectPosition = `${c.x}% ${c.y}%`;
-  el.style.transform = c.zoom > 1 ? `scale(${c.zoom})` : '';
-  el.style.transformOrigin = c.zoom > 1 ? `${c.x}% ${c.y}%` : '';
+  el.style.transform = cropTransform(c) ?? ''; // upright while it is cropped; the file keeps its rotation
+  el.style.transformOrigin = '';
+  el.style.clipPath = cropClip(c, el.style.borderRadius) ?? '';
 };
 
 interface Saved {
@@ -89,18 +91,21 @@ interface Saved {
   objectPosition: string;
   transform: string;
   transformOrigin: string;
+  clipPath: string;
 }
 const saveStyle = (el: HTMLElement): Saved => ({
   objectFit: el.style.objectFit,
   objectPosition: el.style.objectPosition,
   transform: el.style.transform,
   transformOrigin: el.style.transformOrigin,
+  clipPath: el.style.clipPath,
 });
 const restoreStyle = (el: HTMLElement, s: Saved): void => {
   el.style.objectFit = s.objectFit;
   el.style.objectPosition = s.objectPosition;
   el.style.transform = s.transform;
   el.style.transformOrigin = s.transformOrigin;
+  el.style.clipPath = s.clipPath;
 };
 
 // ── one run of the op ──────────────────────────────────────────────────────────────────────
@@ -142,12 +147,16 @@ const CSS_TEXT = `
   user-select: none;
   -webkit-user-drag: none;
 }
+/* the picture's own handles, size tag and distances step back while it is cropped */
+body:has(.ed-crop-frame) :is(.dc-el-resize-handle, .dc-el-resize-readout, .ed-name-tag, .ed-parent-outline, .dc-spacing-handle, .ed-band, .ed-order, .ed-focus-ring, .dc-measure) {
+  display: none !important;
+}
 .ed-crop-ghost[data-dragging] { cursor: grabbing; }
 .ed-crop-frame {
   position: fixed;
   z-index: 6;
   pointer-events: none;
-  box-shadow: 0 0 0 1.5px var(--accent, #4a7bff);
+  box-shadow: 0 0 0 1.5px var(--maude-hud-accent, #0d99ff);
 }
 .ed-crop-bracket {
   position: fixed;
@@ -155,7 +164,7 @@ const CSS_TEXT = `
   width: 14px;
   height: 14px;
   pointer-events: none;
-  border: 0 solid var(--accent, #4a7bff);
+  border: 0 solid var(--maude-hud-accent, #0d99ff);
 }
 .ed-crop-bracket[data-c="nw"] { border-top-width: 3px; border-left-width: 3px; }
 .ed-crop-bracket[data-c="ne"] { border-top-width: 3px; border-right-width: 3px; }
@@ -167,9 +176,9 @@ const CSS_TEXT = `
   width: 10px;
   height: 10px;
   margin: -5px 0 0 -5px;
-  border: 1.5px solid var(--accent, #4a7bff);
+  border: 1.5px solid var(--maude-hud-accent, #0d99ff);
   border-radius: 2px;
-  background: var(--bg-0, #fff);
+  background: #fff;
   touch-action: none;
 }
 .ed-crop-handle[data-c="nw"], .ed-crop-handle[data-c="se"] { cursor: nwse-resize; }
@@ -180,8 +189,8 @@ const CSS_TEXT = `
   pointer-events: none;
   padding: 2px 8px;
   border-radius: 6px;
-  background: var(--accent, #4a7bff);
-  color: var(--accent-fg, #fff);
+  background: var(--maude-hud-accent, #0d99ff);
+  color: var(--maude-hud-accent-fg, #fff);
   font: 500 11px/16px var(--maude-chrome-font, system-ui, sans-serif);
   white-space: nowrap;
 }
@@ -191,8 +200,8 @@ const CSS_TEXT = `
   pointer-events: none;
   padding: 3px 10px;
   border-radius: 8px;
-  background: var(--bg-3, #222);
-  color: var(--fg-0, #fff);
+  background: #222;
+  color: #fff;
   font: 500 11px/16px var(--maude-chrome-font, system-ui, sans-serif);
   white-space: nowrap;
 }
@@ -200,7 +209,7 @@ const CSS_TEXT = `
   font: inherit;
   padding: 0 4px;
   border-radius: 4px;
-  background: var(--bg-4, #444);
+  background: #444;
 }
 `.trim();
 
@@ -280,7 +289,7 @@ export function CropMode({ readOnly }: { readOnly?: boolean }) {
         saved: saveStyle(el),
         start,
         src: el.currentSrc || el.src,
-        name: el.getAttribute('alt') || ref.element,
+        name: el.getAttribute('data-dc-element') || el.getAttribute('alt') || 'Picture',
       };
       applyCrop(el, start);
       setActive(next);

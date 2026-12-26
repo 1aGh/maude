@@ -17,19 +17,24 @@
 // `.dc-multi-artboard-tb` on the bar over artboards.
 
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { canvasModeStore } from '../bridge/canvas-mode-store.ts';
+import { canvasKeyIndex, resolveCanvasKey } from '../actions/canvas-keys.ts';
+import { canvasModeStore, canvasSingleKeys } from '../bridge/canvas-mode-store.ts';
 import { acceptFromShell } from '../bridge/dgn-protocol.ts';
 import { useArtboardsContext, useDragStateContext } from '../canvas-lib.tsx';
 import { showCanvasToast } from '../canvas-notifications.tsx';
 import { isElementDragActive } from '../drag-state.ts';
 import { frameCaf, frameRaf } from '../frame-clock.ts';
+import { isEditableTarget } from '../input-router.tsx';
 import { isReadOnlyCanvas } from '../read-only-mode.ts';
+import type { CommandRecord } from '../undo-stack.ts';
 import { useSelectionSet } from '../use-selection-set.tsx';
 import { useUndoStackOptional } from '../use-undo-stack.tsx';
 import {
   ARRANGE,
+  ARRANGE_ACTIONS,
   type ArrangeAction,
   alignGuide,
+  alignOne,
   arrangeBoardsOrSay,
   type BarModel,
   type BoardRect,
@@ -300,6 +305,8 @@ function boxOf(els: Element[]): { l: number; t: number; r: number; b: number } |
   return Number.isFinite(l) ? { l, t, r, b } : null;
 }
 
+const ALIGN_KEYS = canvasKeyIndex(ARRANGE_ACTIONS);
+
 const GUIDE_MS = 1800;
 
 // The guide outlives the remount its own write causes: Align writes the file, and the soft reload re-renders the
@@ -352,6 +359,15 @@ export function AlignBar({ readOnly = false }: { readOnly?: boolean }) {
 
   const run = useCallback((action: ArrangeAction) => {
     const { selected: sel, world: w, bus: b, undo: u, model: m } = live.current;
+    const deps = {
+      toast: (msg: string, k?: string) => showCanvasToast(msg, k === 'error' ? 'error' : 'info'),
+      record: (rec: CommandRecord) => u.record(rec),
+    };
+    const one = sel.length === 1 && sel[0]?.id ? objectTargets(sel, document)[0] : null;
+    if (one && ARRANGE[action]?.align) {
+      void alignOne(action, one, deps);
+      return;
+    }
     if (!m || sel.length < minimumFor(action)) {
       showCanvasToast(
         minimumFor(action) === 3 ? NOT_ENOUGH_LINE : 'Select two or more to align them.',
@@ -389,10 +405,7 @@ export function AlignBar({ readOnly = false }: { readOnly?: boolean }) {
       action,
       targets.map((t) => t.ref),
       measured.items,
-      {
-        toast: (msg, k) => showCanvasToast(msg, k === 'error' ? 'error' : 'info'),
-        record: (rec) => u.record(rec),
-      }
+      deps
     ).then((r) => {
       if (!r?.ok || !g) return;
       holdAlignGuide(g);
@@ -442,6 +455,25 @@ export function AlignBar({ readOnly = false }: { readOnly?: boolean }) {
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [run, tidy]);
+
+  // ⌥A · H · D · W · V · S while the canvas has the keyboard (the shell hands the same action over when a panel has it)
+  useEffect(() => {
+    if (readOnly) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !e.altKey || isReadOnlyCanvas()) return;
+      const sel = live.current.selected;
+      const kind = sel[0]?.id ? 'object' : sel[0]?.artboardId ? 'artboard' : null;
+      if (!kind) return;
+      const mode = canvasModeStore(window).get().mode ?? undefined;
+      const typing = isEditableTarget(e.target);
+      const id = resolveCanvasKey(ALIGN_KEYS, e, typing, mode, canvasSingleKeys(), kind);
+      if (!isArrangeAction(id)) return;
+      e.preventDefault();
+      run(id);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [readOnly, run]);
 
   // sit above the selection, flipping below near the top edge, following pan / zoom
   const kind = model?.kind ?? null;

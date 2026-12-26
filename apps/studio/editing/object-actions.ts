@@ -85,7 +85,7 @@ export function selectWhenRendered(
       if (el) els.push(el);
     }
     if (els.length === refs.length && els.length > 0) return replace(els.map(selectionOf));
-    if (++tries < 25) setTimeout(attempt, 100);
+    if (++tries < 80) setTimeout(attempt, 100); // a slow Mac draws a large canvas in seconds
   };
   attempt();
 }

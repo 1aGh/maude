@@ -77,6 +77,9 @@ const STROKE_THICK = 6;
 // S4.8 — the Shape tool's popover offers canvas 15's five kinds (an-today cell 2): rectangle, ellipse,
 // diamond, triangle, triangle down. `rounded` is the Rectangle the popover draws; `square` stays one
 // click away on the small toolbar above a selected shape (annotations-context-toolbar.tsx).
+/** The letters of Edit's More tools (actions/defs/tool.ts), said where they are picked. */
+const MORE_KEYS: Readonly<Record<string, string>> = { line: 'L', ellipse: 'O' };
+
 const SHAPE_KINDS: ReadonlyArray<{ kind: ShapeKind; label: string }> = [
   { kind: 'rounded', label: 'Rectangle' },
   { kind: 'circle', label: 'Ellipse' },
@@ -646,6 +649,14 @@ export function ToolPalette() {
                   >
                     {KidIcon ? <KidIcon /> : null}
                     <span className="dc-tp-label">{c.label}</span>
+                    {MORE_KEYS[c.tool as string] ? (
+                      <span
+                        aria-hidden="true"
+                        style={{ marginLeft: 'auto', font: 'inherit', opacity: 0.6 }}
+                      >
+                        {MORE_KEYS[c.tool as string]}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}

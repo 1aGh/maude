@@ -13,7 +13,11 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CAPTURE_HIDDEN_SELECTORS } from '../exporters/capture-chrome.ts';
+import {
+  BARE_FRAME_CSS,
+  CAPTURE_HIDDEN_SELECTORS,
+  captureChromeCss,
+} from '../exporters/capture-chrome.ts';
 import { DEV_SERVER_ROOT } from '../paths.ts';
 
 const SHELL_HTML_PATH = join(
@@ -84,5 +88,12 @@ describe('capture-chrome.ts agrees with the _shell.html block', () => {
   test('every CAPTURE_HIDDEN_SELECTORS entry is in the shell block', () => {
     const theirs = new Set(shellSelectors);
     expect(CAPTURE_HIDDEN_SELECTORS.filter((s) => !theirs.has(s))).toEqual([]);
+  });
+
+  test('neither lane exports the studio’s hairline around an artboard: 1080 × 1350 is 1080 × 1350', () => {
+    const frame = shellHtml.match(/<style id="canvas-bare-frame"[^>]*>([\s\S]*?)<\/style>/)?.[1];
+    expect(frame?.trim()).toBe(BARE_FRAME_CSS);
+    expect(captureChromeCss()).toContain(BARE_FRAME_CSS);
+    expect(shellHtml).toContain("['canvas-hide-chrome', 'canvas-bare-frame']");
   });
 });

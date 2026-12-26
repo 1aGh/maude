@@ -40,3 +40,9 @@ describe('the shell side', () => {
     expect(zoomPctLabel(1, undefined)).toBe('100%');
   });
 });
+
+import { wholePixel } from '../viewport-fit.ts';
+
+test('wholePixel: whole on a plain display, halves on Retina', () => {
+  expect([wholePixel(3.4, 1), wholePixel(3.4, 2), wholePixel(-0.2, 1) + 0]).toEqual([3, 3.5, 0]);
+});

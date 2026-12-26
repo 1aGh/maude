@@ -219,9 +219,8 @@ describe('a fixed artboard is its declared size', () => {
 
   // The capture hides the label, so the export already carried the full
   // declared height before this fix — the canvas did not. Guard that it still
-  // does. (The 1 px frame border is inside the capture on a content-box design
-  // system: 402×302 for 400×300, before and after — a separate question.)
-  test('export: the PNG of the fixed artboard is width × height (+ the 1 px frame border)', async () => {
+  // does, and that the studio's 1 px hairline is not part of the picture.
+  test('export: the PNG of the fixed artboard is width × height', async () => {
     const file = join(out, 'fixed.png');
     const r = Bun.spawnSync([
       'bun',
@@ -237,7 +236,7 @@ describe('a fixed artboard is its declared size', () => {
     ]);
     expect(new TextDecoder().decode(r.stderr)).not.toContain('Error');
     expect(r.exitCode).toBe(0);
-    expect(pngSize(file)).toEqual({ w: W + 2, h: H + 2 });
+    expect(pngSize(file)).toEqual({ w: W, h: H });
     // r2-export-size-race — the PNG shows the artboard at 1:1, not the whole canvas re-fitted into the
     // artboard-sized viewport. The shim zeroes the world's zoom and then shrinks the viewport to the
     // artboard; the runtime's boot-fit-follows-the-host re-fit (p8-edit-multi-flake) used to answer that
@@ -246,8 +245,8 @@ describe('a fixed artboard is its declared size', () => {
     // the file itself came out a fraction of the size (107×81 on the mini).
     const near = (got: number[], want: number[]) =>
       got.every((v, i) => Math.abs(v - (want[i] ?? 0)) <= 4);
-    const centre = pngPixel(file, Math.floor((W + 2) / 2), Math.floor((H + 2) / 2));
-    const foot = pngPixel(file, Math.floor((W + 2) / 2), H - 9);
+    const centre = pngPixel(file, Math.floor(W / 2), Math.floor(H / 2));
+    const foot = pngPixel(file, Math.floor(W / 2), H - 10);
     expect({ centre, ok: near(centre, [0x13, 0x20, 0x38]) }).toEqual({ centre, ok: true });
     expect({ foot, ok: near(foot, [0xff, 0x00, 0xff]) }).toEqual({ foot, ok: true });
   }, 120_000);

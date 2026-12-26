@@ -416,7 +416,7 @@ export function AssetsPanel({
           ? { w: img.naturalWidth, h: img.naturalHeight }
           : undefined;
       const r = await placeAsset(
-        { asset: path, target: placeTarget, natural },
+        { asset: path, target: placeTarget, natural, name: byPath.get(path)?.name },
         { record: onRecord }
       );
       if (!r.ok && alive.current) setErr(r.message);

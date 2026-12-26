@@ -518,8 +518,8 @@ describe('the Edit toolbar (ungoverned, an editor)', () => {
     expect(q('toolbar-popover-more')?.getAttribute('role')).toBe('menu');
     const rows = [...document.querySelectorAll('[data-testid^="toolbar-more-"]')];
     expect(rows.map((r) => r.textContent)).toEqual([
-      'Line',
-      'Ellipse',
+      'LineL',
+      'EllipseO',
       'Polygon',
       'Crop',
       'Export area',

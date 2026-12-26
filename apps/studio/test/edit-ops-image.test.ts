@@ -373,16 +373,18 @@ describe('image.crop — Fill · Fit · Crop · Tile', () => {
     expect(cropStateOf(h.src(), FILE, 'old-photo')).toEqual({ fit: 'fit', zoom: 1, x: 50, y: 50 });
   });
 
-  test('Crop writes object-position, and a zoom as scale() about the same point; the frame clips', async () => {
+  test('Crop writes object-position, and a zoom as scale() about the same point; the picture clips itself', async () => {
     const h = harness();
     good(await h.run('image.crop', { fit: 'crop', zoom: 1.28, x: 40, y: 30 }, ['old-photo']));
     const img = tagOf(h.src(), 'old-photo');
     expect(styled(img, 'objectFit', 'cover')).toBe(true);
     expect(styled(img, 'objectPosition', '40% 30%')).toBe(true);
-    expect(styled(img, 'transform', 'scale(1.28)')).toBe(true);
-    expect(styled(img, 'transformOrigin', '40% 30%')).toBe(true);
+    expect(styled(img, 'transform', 'translate(2.8%, 5.6%) scale(1.28)')).toBe(true);
+    expect(styled(img, 'clipPath', 'inset(6.563% 13.125% 15.313% 8.75%)')).toBe(true);
+    expect(img).not.toContain('transformOrigin');
     expect(img).toContain('data-image-fit="crop"');
-    expect(tagOf(h.src(), 'mvp')).toContain('overflow: "hidden"');
+    // the frame is nobody's business: its other children are not cut off
+    expect(tagOf(h.src(), 'mvp')).not.toContain('overflow');
     expect(cropStateOf(h.src(), FILE, 'old-photo')).toEqual({
       fit: 'crop',
       zoom: 1.28,

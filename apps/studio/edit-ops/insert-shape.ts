@@ -30,6 +30,7 @@ import { applyInsertArtboard, applySetArtboardKind, TEXT_FONT_FALLBACK } from '.
 import { generateElementId, type IdElement, usedIds, walkIdElements } from '../element-ids.ts';
 import { ARTBOARD_ID_RE } from './artboard-resize.ts';
 import { inlinePosition, refuse, writeStyle } from './constraints.ts';
+import { polygonClip } from './polygon.ts';
 import { lineIndent } from './siblings.ts';
 import { slotCss } from './slot-defaults.ts';
 import { ROLE_CLASS_RE } from './text-style.ts';
@@ -53,6 +54,8 @@ export const FRAME_FILL = slotCss('background');
 export const FRAME_BORDER = slotCss('border');
 export const LINE_STROKE = slotCss('stroke');
 export const TEXT_COLOR = slotCss('text');
+/** What a text or a line is drawn with where its own colour could not be seen (a dark artboard; the canvas says so). */
+export const LIGHT_INK = slotCss('gradientEnd');
 
 const MAX_PX = 10_000;
 const DEFAULT_SIDES = 6;
@@ -83,17 +86,7 @@ function boxOf(req: ResolvedEditOp, raw: unknown): Box {
   return { x: raw.x, y: raw.y, w: raw.w, h: raw.h };
 }
 
-/** A regular polygon's `clip-path`: `sides` points on the box's inscribed ellipse, the first at the top. */
-export function polygonClip(sides: number): string {
-  const pts: string[] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
-    const x = round(50 + 50 * Math.cos(a));
-    const y = round(50 + 50 * Math.sin(a));
-    pts.push(`${x}% ${y}%`);
-  }
-  return `polygon(${pts.join(', ')})`;
-}
+export { polygonClip };
 
 type Style = Array<[string, string]>;
 
@@ -116,7 +109,7 @@ function styleFor(req: ResolvedEditOp, kind: DrawnKind): { style: Style; shape: 
       ['top', px(l.y1)],
       ['width', px(len)],
       ['height', '0'],
-      ['borderTop', `2px solid ${LINE_STROKE}`],
+      ['borderTop', `2px solid ${req.params.light === true ? LIGHT_INK : LINE_STROKE}`],
     ];
     if (deg !== 0) {
       style.push(['transform', `rotate(${deg}deg)`], ['transformOrigin', '0 0']);
@@ -205,9 +198,14 @@ function textChild(req: ResolvedEditOp, id: string): string {
     ['left', px(at.x)],
     ['top', px(at.y)],
     ['margin', '0'],
+    // as wide as its words: near the edge of its frame the browser would break the line on its own
+    ['width', 'max-content'],
   ];
   // a system body style carries its own font and colour; without one, the neutral text role + the body font
-  if (!role) style.push(['color', TEXT_COLOR], ['fontFamily', TEXT_FONT_FALLBACK]);
+  const light = req.params.light === true;
+  if (!role)
+    style.push(['color', light ? LIGHT_INK : TEXT_COLOR], ['fontFamily', TEXT_FONT_FALLBACK]);
+  else if (light) style.push(['color', LIGHT_INK]);
   const cls = role ? ` className="${role}"` : '';
   return `<p data-cd-id="${id}"${cls} style=${styleText(style)}>Text</p>`;
 }

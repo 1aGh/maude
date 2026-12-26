@@ -362,18 +362,22 @@ describe('Border', () => {
 });
 
 describe('Effects', () => {
-  test('the Shadow segment is built from the system’s own elevation names', async () => {
+  const shadow = (host: HTMLElement) =>
+    host.querySelector('[data-testid="insp-ctl-shadow"] select');
+  const steps = (host: HTMLElement) =>
+    [...(shadow(host)?.querySelectorAll('option') ?? [])].map((o) => o.textContent);
+  test('the Shadow list is built from the system’s own elevation names, then Custom', async () => {
     const host = await one({ authored: { 'box-shadow': 'var(--shadow-resting)' } });
-    expect(segLabels(host, 'insp-ctl-shadow')).toEqual(['Flat', 'Resting', 'Floating', 'Sheet']);
-    await click(segment(host, 'insp-ctl-shadow', 'Floating'));
+    expect(steps(host)).toEqual(['Flat', 'Resting', 'Floating', 'Sheet', 'Custom']);
+    await pick(shadow(host), '--shadow-floating');
     expect(written()).toEqual({ 'box-shadow': 'var(--shadow-floating)' });
   });
 
   test('another system gets its own names — not this list', async () => {
     tokensCss = OTHER_CSS;
     const host = await one({ authored: {} });
-    expect(segLabels(host, 'insp-ctl-shadow')).toEqual(['Flat', 'SM', 'MD', 'LG']);
-    await click(segment(host, 'insp-ctl-shadow', 'MD'));
+    expect(steps(host)).toEqual(['Flat', 'SM', 'MD', 'LG', 'Custom']);
+    await pick(shadow(host), '--shadow-md');
     expect(written()).toEqual({ 'box-shadow': 'var(--shadow-md)' });
   });
 
@@ -381,8 +385,21 @@ describe('Effects', () => {
     const host = await one({
       authored: { 'box-shadow': 'inset 0 0 0 2px var(--ink), var(--shadow-sheet)' },
     });
-    await click(segment(host, 'insp-ctl-shadow', 'Flat'));
+    await pick(shadow(host), 'flat');
     expect(written()).toEqual({ 'box-shadow': 'inset 0 0 0 2px var(--ink)' });
+  });
+
+  test('Custom is a shadow by hand: its numbers and its colour', async () => {
+    const host = await one({ authored: {} });
+    await pick(shadow(host), 'custom');
+    expect(written()).toEqual({
+      'box-shadow': '0px 8px 24px 0px color-mix(in srgb, #000000 25%, transparent)',
+    });
+    posts.length = 0;
+    await enter(q(host, 'insp-num-shadow-blur')?.querySelector('input') ?? null, '40');
+    expect(written()).toEqual({
+      'box-shadow': '0px 8px 40px 0px color-mix(in srgb, #000000 25%, transparent)',
+    });
   });
 
   test('+ takes the lowest step of the system; Opacity is a percent', async () => {
@@ -475,6 +492,15 @@ describe('several objects: Mixed', () => {
     expect(q(host, 'insp-mixed-y')).toBeNull();
     expect(q(host, 'insp-mixed-width')).not.toBeNull();
     expect(q(host, 'insp-num-rotation')).not.toBeNull();
+    const x = must(q(host, 'insp-num-x')?.querySelector('input') ?? null, 'x') as HTMLInputElement;
+    expect(x.value).toBe('Mixed');
+    // clicking into a Mixed field and away again changes nothing (it used to put every object at 0)
+    await act(async () => {
+      x.focus();
+      x.blur();
+    });
+    expect(edits()).toEqual([]);
+    expect(x.value).toBe('Mixed');
     // one value for every object, one write each where it differs: X typed once puts b where a already is
     await enter(q(host, 'insp-num-x')?.querySelector('input') ?? null, '64');
     expect(edits().map((p) => [p.body.id, p.body.property, p.body.value])).toEqual([

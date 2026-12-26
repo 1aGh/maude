@@ -22,6 +22,7 @@ import { useSelectionSet } from '../use-selection-set.tsx';
 import { useToolModeOptional } from '../use-tool-mode.tsx';
 import { useUndoStackOptional } from '../use-undo-stack.tsx';
 import { worldScaleOf } from './arrange.ts';
+import { syncCropCorners } from './crop-rect.ts';
 import type { Pt } from './draw-geometry.ts';
 import { editOpRecord, runEditOp } from './edit-op.ts';
 import { refOfElement } from './object-actions.ts';
@@ -190,7 +191,10 @@ interface Box {
 
 /** A frame or a shape: the things that have a radius to round. Text, images, SVG and controls do not. */
 export function roundable(el: Element): boolean {
-  if (el.hasAttribute('data-shape')) return el.getAttribute('data-shape') !== 'line';
+  // an ellipse is round already: its four dots met in one stray dot in the middle (and a polygon's corners
+  // are not the box's)
+  const shape = el.getAttribute('data-shape');
+  if (shape) return shape !== 'line' && shape !== 'ellipse' && shape !== 'polygon';
   const tag = el.tagName.toLowerCase();
   return [
     'div',
@@ -273,6 +277,7 @@ export function CornerDots({ readOnly = false }: { readOnly?: boolean }) {
       if (v) el.style.setProperty(prop, v);
       else el.style.removeProperty(prop);
     }
+    syncCropCorners(el);
   };
 
   const begin = (corner: Corner) => (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -302,6 +307,7 @@ export function CornerDots({ readOnly = false }: { readOnly?: boolean }) {
         for (const c of CORNER_ORDER)
           el.style.setProperty(LONGHAND[c], `${c === t ? px : radii[c]}px`);
       }
+      syncCropCorners(el);
       const next = { ...d, radius: px };
       dragRef.current = next;
       setDrag(next);

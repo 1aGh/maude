@@ -19,7 +19,6 @@
 
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-
 import { getLiveViewport, useWorldRefContext } from '../canvas-lib.tsx';
 import { showCanvasToast } from '../canvas-notifications.tsx';
 import type { EditOpResult, ElementRef } from '../edit-ops/types.ts';
@@ -53,6 +52,7 @@ import {
   refOfElement,
   selectWhenRendered as selectElementsWhenRendered,
 } from './object-actions.ts';
+import { needsPageColour } from './readable-text.ts';
 import { isLockedDom } from './selection.tsx';
 
 // ── the container under a press ─────────────────────────────────────────────────────────────
@@ -96,6 +96,8 @@ export function containerAt(doc: Document, x: number, y: number): Container | nu
       if (
         at.hasAttribute('data-cd-id') &&
         CONTAINER_TAGS.has(at.tagName.toLowerCase()) &&
+        // a drawn rectangle or ellipse is a shape, not a frame: what is drawn over it lies on it, beside it in the layers
+        !at.hasAttribute('data-shape') &&
         // an instance of a component holds what its component says; the object lies beside it instead
         !at.hasAttribute('data-cd-comp') &&
         !isLockedDom(at)
@@ -168,6 +170,7 @@ export function beginLive(
         origin,
         k,
         relativeParent: !!frameRef && getComputedStyle(c.el).position === 'static',
+        light: kind === 'line' && needsPageColour(doc, c.el, from.x, from.y, 'stroke'),
       };
     }
   }
@@ -179,6 +182,8 @@ export interface Target {
   artboard: string;
   /** null = straight into the artboard */
   frameRef: ElementRef | null;
+  /** the usual line colour cannot be seen there (readable-text.ts) */
+  light?: boolean;
   origin: Pt;
   k: number;
   /** the frame is `position: static`: the op gives it `position: relative` so left / top mean something */
@@ -256,6 +261,7 @@ export function planDraw(l: Live, vp: { x: number; y: number; zoom: number }): P
   const t = l.target;
   const params: Record<string, unknown> = { kind: l.kind, artboard: t.artboard };
   if (t.relativeParent) params.relativeParent = true;
+  if (t.light) params.light = true;
   if (l.kind === 'line') {
     if (click) return { type: 'none' };
     const p = pointToLocal(a, t.origin, t.k);

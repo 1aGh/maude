@@ -23,6 +23,7 @@ import {
   addStop,
   coloursInSource,
   gradientCss,
+  literalGradient,
   hexDigits,
   hslToRgb,
   hsvToRgb,
@@ -462,7 +463,7 @@ function StopsBar({ name, gf, vals }) {
       ref={bar}
       className="insp-gbar"
       data-testid={`insp-gbar-${name}`}
-      style={{ background: gradientCss({ ...g, type: 'linear', angle: 90 }) }}
+      style={{ background: literalGradient({ ...g, type: 'linear', angle: 90 }, vals) }}
       onPointerDown={barDown}
       onPointerMove={barMove}
       onPointerUp={barUp}

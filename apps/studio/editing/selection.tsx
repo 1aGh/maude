@@ -12,6 +12,7 @@
 // (S2-edit-ops.md §7) through use-selection-set's describer seam.
 
 import { useEffect, useRef } from 'react';
+import { boxSize } from '../box-size.ts';
 import type { SelectionCrumb } from '../bridge/dgn-protocol.ts';
 import { hoverTargetToSelection, resolveSelectionEl } from '../dom-selection.ts';
 import type { ElementRef } from '../edit-ops/types.ts';
@@ -103,12 +104,15 @@ export function crumbNodeOf(el: Element): CrumbNode {
   };
 }
 
+/** The name each artboard was last seen with: while a canvas draws again its name can be missing for a moment. */
+const labelsSeen = new Map<string, string>();
+
 function artboardNode(el: Element): CrumbNode {
   const screen = el.closest('[data-dc-screen]');
-  const label =
-    screen?.querySelector(':scope > .dc-artboard-label')?.textContent ??
-    screen?.getAttribute('data-dc-screen') ??
-    '';
+  const id = screen?.getAttribute('data-dc-screen') ?? '';
+  const shown = screen?.querySelector(':scope > .dc-artboard-label')?.textContent;
+  if (shown) labelsSeen.set(id, shown);
+  const label = shown || labelsSeen.get(id) || id;
   return { id: null, tag: 'article', artboardLabel: label };
 }
 
@@ -236,12 +240,12 @@ export function EditingSelection({ readOnly = false }: { readOnly?: boolean }) {
       const el = resolveSelectionEl(document, one);
       place(outlineRef.current, el ? stampedParent(el) : null);
       place(tagRef.current, el, true);
-      if (tagRef.current && el instanceof HTMLElement) {
+      if (tagRef.current && el) {
         const label = crumbLabel(crumbNodeOf(el));
         // 14 ed-lay-auto: a gap drag in flight (the token ruler is up) names the layout, not the size
         const text = tokenRuler.get()
           ? layoutTag(label)
-          : nameTag(label, el.offsetWidth, el.offsetHeight);
+          : nameTag(label, boxSize(el).w, boxSize(el).h);
         if (tagRef.current.textContent !== text) {
           // "<name> · <w> × <h>": the name in the tag's semibold, the size after it regular (14 .ed-tag-q)
           const tag = tagRef.current;

@@ -192,7 +192,7 @@ export const sectionById = (id) => BY_ID.get(id);
  * where it sits must stay one click from the inspector (Advanced holds the CSS, not the numbers).
  */
 export const KIND_SECTIONS = Object.freeze({
-  text: ['type', 'fill', 'position', 'size', 'interaction', 'export'],
+  text: ['type', 'fill', 'effects', 'position', 'size', 'interaction', 'export'],
   shape: ['size', 'corners', 'fill', 'border', 'effects', 'position', 'interaction', 'export'],
   // 14 ed-pen: a Pen path opens on its point, then its Stroke; Combine shapes follows; where it sits stays one click away
   path: [
@@ -206,7 +206,18 @@ export const KIND_SECTIONS = Object.freeze({
     'interaction',
     'export',
   ],
-  image: ['image', 'adjust', 'position', 'size', 'interaction', 'export'],
+  // a picture gets rounded corners, a line and a shadow in every design tool; they were a trip to the raw CSS here
+  image: [
+    'image',
+    'adjust',
+    'corners',
+    'border',
+    'effects',
+    'position',
+    'size',
+    'interaction',
+    'export',
+  ],
   instance: [],
   'multi-artboard': ['size', 'fill', 'safe-zones', 'export'],
 });

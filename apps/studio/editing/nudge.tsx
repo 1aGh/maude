@@ -8,6 +8,7 @@
 // of a drag). It never writes and never takes a key.
 
 import { useEffect, useRef, useState } from 'react';
+import { boxPlace, boxSize } from '../box-size.ts';
 import { resolveSelectionEl } from '../dom-selection.ts';
 import { frameRaf } from '../frame-clock.ts';
 import { type Selection, useSelectionSet } from '../use-selection-set.tsx';
@@ -126,7 +127,7 @@ export function NudgeReadout({ readOnly = false }: { readOnly?: boolean }) {
       if (!parent) return setGaps(null);
       const inner = boxOf(one.el);
       const outer = boxOf(parent);
-      const w = (one.el as HTMLElement).offsetWidth;
+      const { w } = boxSize(one.el);
       const scale = w > 0 ? (inner.right - inner.left) / w : 1;
       setGaps({ d: distancesToParent(inner, outer, scale), inner, outer });
     };
@@ -136,8 +137,8 @@ export function NudgeReadout({ readOnly = false }: { readOnly?: boolean }) {
       // after v1's handler has run (it previews inline in the same task)
       frameRaf(() => {
         const one = oneElement(selRef.current);
-        if (!one || !(one.el instanceof HTMLElement)) return;
-        const t = nudgeTag(e.key, one.el.offsetLeft, one.el.offsetTop);
+        if (!one) return;
+        const t = nudgeTag(e.key, boxPlace(one.el).x, boxPlace(one.el).y);
         if (!t) return;
         const r = one.el.getBoundingClientRect();
         setTag({ tag: t, left: r.right + 6, top: r.top });

@@ -190,6 +190,10 @@ const CSS_TEXT = `
 }
 /* gate-a-polish - a selected name is the accent pill (04/14 canvases): --maude-hud-accent-fg on --maude-hud-accent
    (6.3:1 dark, 5.4:1 light), semibold, with the size after it in tabular figures. */
+/* The pill is wider than a small board: it lies over the neighbour's name, not under it. */
+.dc-canvas .dc-artboard.dc-positioned[data-ed-selected] {
+  z-index: 1;
+}
 .dc-canvas .dc-artboard.dc-positioned[data-ed-selected] > .dc-artboard-label {
   left: -2px;
   max-width: none;
