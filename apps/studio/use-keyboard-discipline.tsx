@@ -28,6 +28,7 @@ import { useEffect, useRef } from 'react';
 import { canvasModeStore, canvasSingleKeys } from './bridge/canvas-mode-store.ts';
 import { useArtboardsContext, useDragStateContext } from './canvas-lib.tsx';
 import {
+  globalCdOccurrence,
   hoverTargetToSelection,
   resolveSelectionEl,
   scopedCdSelector,
@@ -49,6 +50,10 @@ import { useToolModeOptional } from './use-tool-mode.tsx';
 
 const STEP_SMALL = 1;
 const STEP_LARGE = 10;
+
+/** Which of the like objects of the whole canvas this selection is — what the studio counts `<Component/>`s by. */
+const occurrenceOf = (sel: Selection): number =>
+  sel.id ? globalCdOccurrence(document, sel.id, resolveSelectionEl(document, sel)) : 0;
 
 export interface NudgeInput {
   key: string;
@@ -122,6 +127,7 @@ export function useKeyboardDiscipline(): void {
   // commit once after a short pause (one undo per settle, not per keypress).
   const nudgeRef = useRef<{
     id: string;
+    idIndex: number;
     beforeLeft: number;
     beforeTop: number;
     left: number;
@@ -205,7 +211,7 @@ export function useKeyboardDiscipline(): void {
             () => {
               try {
                 window.parent.postMessage(
-                  { dgn: 'duplicate-request', id, idIndex: one.index },
+                  { dgn: 'duplicate-request', id, idIndex: occurrenceOf(one) },
                   '*'
                 );
               } catch {
@@ -281,7 +287,7 @@ export function useKeyboardDiscipline(): void {
             // the reused-component usage index — so a shared-instance delete
             // targets the right <Component/> usage (resolveUsageId, canvas-edit).
             window.parent.postMessage(
-              { dgn: 'delete-request', id: one.id, idIndex: one.index },
+              { dgn: 'delete-request', id: one.id, idIndex: occurrenceOf(one) },
               '*'
             );
           } catch {
@@ -355,6 +361,8 @@ export function useKeyboardDiscipline(): void {
           el.style.top = `${top}px`;
           if (prev) clearTimeout(prev.timer);
           const id = one.id;
+          // one instance of a component moves alone: say which of the like objects this is
+          const idIndex = globalCdOccurrence(document, id, el);
           const timer = setTimeout(() => {
             const s = nudgeRef.current;
             nudgeRef.current = null;
@@ -368,6 +376,7 @@ export function useKeyboardDiscipline(): void {
                   top: s.top,
                   beforeLeft: s.beforeLeft,
                   beforeTop: s.beforeTop,
+                  idIndex: s.idIndex,
                 },
                 '*'
               );
@@ -375,7 +384,7 @@ export function useKeyboardDiscipline(): void {
               /* detached / cross-origin */
             }
           }, 350);
-          nudgeRef.current = { id, beforeLeft, beforeTop, left, top, timer };
+          nudgeRef.current = { id, idIndex, beforeLeft, beforeTop, left, top, timer };
           return;
         }
       }

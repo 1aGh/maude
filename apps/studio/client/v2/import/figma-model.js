@@ -38,6 +38,12 @@ export const FIGMA_WORDS = Object.freeze({
   notConnectedRest: 'Connect once to read this file.',
   connect: 'Connect…',
   boardWorks: 'A board from FigJam works too — it comes in as annotations.',
+  // the way in without a link or a token: the file itself (Figma: File › Save local copy…)
+  fileOr: 'No link? Save the file in Figma with ',
+  fileOrMenu: 'File › Save local copy…',
+  fileOrRest:
+    ' and choose it here. Its frames arrive as layers you can edit, and nothing is asked of Figma.',
+  fileChoose: 'Choose a .fig file…',
   connectTitle: 'Connect Figma',
   connectSteps: [
     ['In Figma, open ', 'Settings › Security', '.'],
@@ -96,6 +102,12 @@ export function figmaFailureWords(reason) {
       return 'Figma refused the token. Replace it in Settings › Connections.';
     case 'rate_limited':
       return 'Figma asked Maude to slow down. Try again in a minute.';
+    case 'not-a-fig':
+      return "That isn't a Figma file Maude can read. Save it again in Figma with File › Save local copy…";
+    case 'no-frames':
+      return 'There is no frame in it. In Figma, put the objects in a frame first.';
+    case 'too-large':
+      return 'That file is too large to bring in whole. Copy the frames you need in Figma and paste them here.';
     case 'not-on-page':
       return 'The file changed while you were picking. Paste the link again.';
     default:
@@ -160,7 +172,7 @@ export function frameSummaryRows(r) {
   const rows = [
     {
       tone: 'ok',
-      text: `${count(r.artboards ?? 0, 'artboard', 'artboards')}, at ${r.artboards === 1 ? 'its' : 'their'} Figma ${r.artboards === 1 ? 'size' : 'sizes'}, as ${r.artboards === 1 ? 'a picture' : 'pictures'}`,
+      text: `${count(r.artboards ?? 0, 'artboard', 'artboards')}, at ${r.artboards === 1 ? 'its' : 'their'} Figma ${r.artboards === 1 ? 'size' : 'sizes'}, as ${r.layers ? 'layers' : r.artboards === 1 ? 'a picture' : 'pictures'}`,
     },
   ];
   const c = r.comments ?? {};
@@ -178,7 +190,9 @@ export function frameSummaryRows(r) {
   if (pending > 0)
     rows.push({
       tone: 'warn',
-      text: `${count(pending, 'frame', 'frames')} Figma couldn't draw — ${pending === 1 ? 'its' : 'their'} artboard shows a gap`,
+      text: r.layers
+        ? `${count(pending, 'picture', 'pictures')} the file didn't carry — ${pending === 1 ? 'its' : 'their'} place is empty`
+        : `${count(pending, 'frame', 'frames')} Figma couldn't draw — ${pending === 1 ? 'its' : 'their'} artboard shows a gap`,
     });
   if (by.get('asset-degraded'))
     rows.push({

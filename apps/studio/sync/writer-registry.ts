@@ -383,6 +383,11 @@ export const WRITER_REGISTRY: Record<string, WriterEntry> = {
     class: 'file-plane',
     rows: 'I04/I05 (canvases join by cold start)',
   },
+  // … and the same from a .fig the person chose, or pasted from Figma
+  '/_api/figma/import-file': {
+    class: 'file-plane',
+    rows: 'I04/I05 (canvases join by cold start)',
+  },
   '/_api/generate-jobs': { class: 'file-plane', rows: 'S29' },
   // S8.16 — N takes land in assets/ with their `.gen.json` sidecars (companion text); the quote and the reads write nothing
   '/_api/generate-takes': { class: 'file-plane', rows: 'S29' },

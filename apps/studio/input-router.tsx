@@ -310,6 +310,11 @@ function classifyToolKey(chord: string, mode: CanvasModeV2, input: ClassifyInput
   return t ? { kind: 'tool', tool: t } : { kind: 'no-op' };
 }
 
+const EDIT_MORE_KEYS: Readonly<Record<string, Tool>> = {
+  'tool.ellipse': 'ellipse',
+  'tool.line': 'line',
+};
+
 function classifyKey(input: ClassifyInput): RouterAction {
   const chord = chordFromEvent({
     key: input.key ?? '',
@@ -343,6 +348,12 @@ function classifyKey(input: ClassifyInput): RouterAction {
       };
     return { kind: 'tool', tool: input.activeTool === 'browse' ? 'move' : 'browse' };
   }
+  // Edit's More tools are not toolbar slots, so the slot table does not know their letters (O, L)
+  const more = EDIT_MORE_KEYS[id];
+  if (more)
+    return (input.caps ?? ALL_CAPS).edit
+      ? { kind: 'tool', tool: more }
+      : classifyToolKey('R', mode, input);
   if (id.startsWith('tool.')) return classifyToolKey(r.binding.chord, mode, input);
   const fixed = ROUTER_FIXED[id];
   if (!fixed) return { kind: 'no-op' };
@@ -1009,6 +1020,15 @@ export function useInputRouter(opts: UseInputRouterOptions): void {
         // capture phase so this fires before descendants.
         e.preventDefault();
         if (!yields) e.stopImmediatePropagation();
+        // A prevented pointerdown brings no mousedown, so the press that selects would leave the keyboard with the
+        // shell: right after a canvas opened, the arrows, ⌫ and ⌘Z did nothing until something else took focus.
+        if (action.kind === 'select' && !document.hasFocus()) {
+          try {
+            window.focus();
+          } catch {
+            /* focus may be rejected outside a user gesture */
+          }
+        }
       }
       dispatch(action);
     };

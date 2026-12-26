@@ -101,11 +101,14 @@ const LANE_LABEL: Record<LaneProposal['lane'], string> = {
 
 /**
  * T7.3b (#113) — an annotations edit goes out under the person's gesture in words when the canvas
- * said it ("Ticked “Write the post”"), cleaned (untrusted canvas text); else the lane's label. The
+ * said it ("Ticked “Write the post”"), and a studio edit under what it did ("Moved Card 10 px"), cleaned
+ * (untrusted canvas text); else the lane's label. The
  * hub stores `label` as it stores any label, so a v1 hub needs nothing new.
  */
 function laneLabel(p: LaneProposal): string {
-  return (p.lane === 'annotations' && cleanGestureLabel(p.label)) || LANE_LABEL[p.lane];
+  const said =
+    p.lane === 'annotations' || p.lane === 'html' ? cleanGestureLabel(p.label) : undefined;
+  return said || LANE_LABEL[p.lane];
 }
 
 /**

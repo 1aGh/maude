@@ -58,7 +58,7 @@ export const PLACE_MODES = Object.freeze(['fill', 'loose', 'fill-in-order', 'gri
  *   asset?: string, assets?: string[],
  *   target: { canvas: string, artboardId: string, frameId?: string, occurrence?: number },
  *   mode?: 'fill' | 'loose' | 'fill-in-order' | 'grid' | 'auto',
- *   natural?: { w: number, h: number }, alt?: string, from?: { name?: string }
+ *   natural?: { w: number, h: number }, at?: { x: number, y: number }, alt?: string, from?: { name?: string }
  * }} req
  * @param {{ fetch?: typeof fetch, record?: (payload: { op: 'edit-op', writeId: string, label: string }) => void }} [opts]
  * @returns {Promise<{ ok: true, writeId: string, created: Array<{ artboard: string, element: string }> } | { ok: false, message: string }>}
@@ -76,6 +76,7 @@ export async function placeAsset(req, opts = {}) {
   else params.asset = req.asset;
   if (!t.frameId) params.artboard = t.artboardId;
   if (req.natural) params.natural = req.natural;
+  if (req.at && !t.frameId) params.at = req.at; // artboard px: the picture's top left
   if (typeof req.alt === 'string') params.alt = req.alt;
   if (req.from) params.from = req.from;
   const targets = t.frameId

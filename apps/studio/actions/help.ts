@@ -49,7 +49,6 @@ export const MOVED_KEYS: readonly MovedKey[] = [
     note: 'Preview draws annotation shapes, Edit design ones',
     to: 'tool.shape',
   },
-  { was: 'Ellipse O', now: 'Edit › More › Ellipse', to: 'tool.ellipse' },
   {
     was: 'Highlighter I',
     now: 'Marker › Highlighter tip',

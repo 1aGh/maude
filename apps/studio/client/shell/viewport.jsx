@@ -13,7 +13,7 @@ import { useDsPreviewTarget, withDsPreview } from '../v2/ds/preview-mode.js';
 import { useViewing } from '../v2/history/history-host.jsx';
 import { SYSTEM_TAB } from './constants.js';
 import { FilePreview, sanitizeDisplayText } from '../panels/file-preview.jsx';
-import { basename, previewKind, shellToast } from './util.js';
+import { basename, previewKind, shellToast, canvasName } from './util.js';
 import { SystemView } from '../system/system-view.jsx';
 import { isNativeApp } from '../github.js';
 import { exportSelectionFor } from '../selection-scope.js';
@@ -244,7 +244,7 @@ export function Viewport({
               className="sh-not-local active"
               style={{ '--es-cx': freeCx }}
             >
-              <NotLocalCanvas name={basename(t.path).replace(/\.(tsx|html)$/i, '')} />
+              <NotLocalCanvas name={canvasName(t.path)} />
             </div>
           );
         if (tooHeavy && t.path === activePath)
@@ -255,7 +255,7 @@ export function Viewport({
               style={{ '--es-cx': freeCx }}
             >
               <TooHeavyCanvas
-                name={basename(t.path).replace(/\.(tsx|html)$/i, '')}
+                name={canvasName(t.path)}
                 onLight={() => guard.chooseLight(t.path)}
                 onAll={() => guard.forgive(t.path)}
               />
@@ -268,7 +268,7 @@ export function Viewport({
               className="sh-not-local active"
               style={{ '--es-cx': freeCx }}
             >
-              <ArrivingCanvas name={basename(t.path).replace(/\.(tsx|html)$/i, '')} />
+              <ArrivingCanvas name={canvasName(t.path)} />
             </div>
           );
         // p8-secfix-f F1 — sibling frames on the one canvas origin can read each other; a canvas-only

@@ -44,9 +44,12 @@ import {
   FOLDER_WORDS,
   foldToAllowedName,
   nameFromPrompt,
+  namesFromPrompt,
   nextFreeCanvasName,
+  readCanvasName,
   renderBlankCanvas,
   renderBriefBoard,
+  shownTitle,
   UNTITLED_CANVAS,
   validateCanvasName,
   validateFolderName,
@@ -70,6 +73,7 @@ import { folderSystemOf } from './ds/ds-resolver.ts';
 import { DS_CANVAS } from './ds/engine.ts';
 import { readHead } from './ds/head.ts';
 import { dsRenderIndex } from './ds/render-rev.ts';
+import { CANVAS_CREATED_LABEL } from './history/titles.ts';
 import { dropPin, rekeyUserState } from './home/user-state.ts';
 import { atomicWrite } from './sync/atomic-write.ts';
 import { dedupeCommentsById } from './sync/comment-identity.ts';
@@ -111,6 +115,7 @@ import {
   type EditScope,
   editArrayElementString,
   editAttribute,
+  editStyles,
   ensureStamped,
   enumerateClips,
   type InsertKind,
@@ -127,6 +132,7 @@ import {
   retimeSequence,
   retimeSequenceByClip,
   editText as runEditText,
+  type StyleEdit,
   sayingCanvasWrites,
   setArtboardGuides,
   setArtboardHug,
@@ -136,6 +142,8 @@ import {
   setArtboardStyle,
   toggleClipHidden,
   usageIdOf,
+  writeIdInArtboard,
+  writeIdsInArtboard,
 } from './canvas-edit.ts';
 import {
   applyFitTotalToContent,
@@ -146,6 +154,7 @@ import {
 } from './clip-ops.ts';
 import type { Context } from './context.ts';
 import { lockedRefusal } from './edit-ops/dispatch.ts';
+import { attrEditLabel, cssEditLabel } from './edit-ops/op-label.ts';
 import { walkIdElements } from './element-ids.ts';
 import {
   type AudioMatch,
@@ -1584,6 +1593,13 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
    */
   function noteSourceWritten(rel: string, after: string, label: string): void {
     ctx.bus.emit('source-written', { rel, content: after, label });
+  }
+
+  /** One finished structural edit: its undo seq, and the home told it was the person's (see `noteSourceWritten`). */
+  function logEdit(rel: string, abs: string, before: string, after: string, label: string): number {
+    const seq = logUndo(abs, before, after);
+    noteSourceWritten(rel, after, label);
+    return seq;
   }
 
   /**
@@ -4434,7 +4450,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     }
     // A blank canvas with no name is named below, once the folder is known.
     const autoName = kind === 'blank' && noName;
-    let v = autoName ? validateCanvasName(UNTITLED_CANVAS) : validateCanvasName(input.name);
+    let v: ReturnType<typeof readCanvasName> = autoName
+      ? validateCanvasName(UNTITLED_CANVAS)
+      : readCanvasName(input.name);
     if (!v.ok || !v.name || !v.componentName) {
       return { ok: false, status: 400, error: v.error ?? 'invalid name' };
     }
@@ -4452,6 +4470,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     if (autoName) {
       const base =
         input.fromPrompt == null ? UNTITLED_CANVAS : nameFromPrompt(input.fromPrompt).canvas;
+      const worded = input.fromPrompt == null ? base : namesFromPrompt(input.fromPrompt).canvas;
       // A canvas in the trash is not in the folder, so it does not hold its name.
       const existingRels = await allCanvasRels();
       const free = nextFreeCanvasName(
@@ -4462,7 +4481,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
           // S1.23b — a name too close to one already here is taken too.
           findCloseName(path.posix.join(group, `${n}.tsx`), existingRels) !== null
       );
-      v = validateCanvasName(free);
+      // the free name may carry a number: the title carries the same one
+      v = readCanvasName(worded + free.slice(base.length));
       if (!v.ok || !v.name || !v.componentName) {
         return { ok: false, status: 400, error: v.error ?? 'invalid name' };
       }
@@ -4499,7 +4519,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       return {
         ok: false,
         status: 409,
-        error: `a canvas named "${v.name}" already exists in ${group}`,
+        error: `A canvas called “${v.title || v.name}” already exists here.`,
       };
     }
 
@@ -4551,7 +4571,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       kind === 'video-comp'
         ? {
             kind: 'video-comp',
-            title: v.name,
+            title: v.title ?? v.name,
             subtitle: 'assembled reel',
             brief: v.name,
             tags: ['video'],
@@ -4564,7 +4584,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
           ? {
               // `canvas`, not a new kind: the index and a v1 peer both know it (V2 S6.1).
               kind: 'canvas',
-              title: v.name,
+              title: v.title ?? v.name,
               subtitle: 'blank canvas',
               brief: '',
               designSystem: dsName,
@@ -4574,7 +4594,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
             }
           : {
               kind: 'brief-board',
-              title: v.name,
+              title: v.title ?? v.name,
               subtitle: 'brief canvas',
               brief: v.name,
               designSystem: dsName,
@@ -4582,7 +4602,10 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
               created: now,
               last_modified: now,
             };
+    // said before and after the bytes, like every edit: the history names it, not "changed outside the app"
+    ctx.bus.emit('source-writing', { rel, content: tsx, base: '', label: CANVAS_CREATED_LABEL });
     await Bun.write(fileAbs, tsx);
+    noteSourceWritten(rel, tsx, CANVAS_CREATED_LABEL);
     await Bun.write(
       path.join(groupAbs, `${v.name}.meta.json`),
       `${JSON.stringify(meta, null, 2)}\n`
@@ -4680,6 +4703,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         const now = new Date().toISOString();
         if (typeof input.title === 'string') meta.title = input.title.slice(0, 120);
         else if (typeof meta.title !== 'string' || meta.title === srcBase) meta.title = name;
+        else if (shownTitle(meta.title, srcBase)) meta.title += name.slice(base.length);
         meta.created = now;
         meta.last_modified = now;
         text = `${JSON.stringify(meta, null, 2)}\n`;
@@ -5234,6 +5258,26 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
   // never wrong about where the canvas lives) and every relocation is logged
   // to `_history/<toSlug>/_move.json` for forensic recovery. See the DDR
   // (Task 14) for the accepted-limitation writeup.
+  /** Write the name a person gave a canvas into its meta `title`; false when that is its title already. */
+  async function retitleCanvas(rel: string, title: string): Promise<boolean> {
+    const file = path.posix.join(paths.designRel, rel);
+    const metaAbs = canvasMetaPath(file);
+    if (!metaAbs) return false;
+    let baseText: string | null = null;
+    let meta: Record<string, unknown> = {};
+    try {
+      baseText = await Bun.file(metaAbs).text();
+      meta = JSON.parse(baseText) as Record<string, unknown>;
+    } catch {
+      if (baseText !== null) return false; // unreadable: not ours to rewrite
+    }
+    const base = path.basename(rel).replace(/\.tsx$/i, '');
+    if ((shownTitle(meta.title, base) ?? base) === title) return false;
+    // A plain name needs no sidecar of its own: the file says it.
+    if (baseText === null && title === base) return false;
+    return writeCanvasMetaText(file, `${JSON.stringify({ ...meta, title }, null, 2)}\n`, baseText);
+  }
+
   async function moveCanvas(input: {
     file?: unknown;
     toDir?: unknown;
@@ -5269,10 +5313,12 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     // A rename is a move in place under a new name (`toName`, same allowlist as
     // a new canvas's name); `toDir` defaults to the canvas's own folder then.
     let newBase: string | null = null;
+    let newTitle: string | null = null;
     if (input?.toName !== undefined && input.toName !== null && input.toName !== '') {
-      const v = validateCanvasName(input.toName);
+      const v = readCanvasName(input.toName);
       if (!v.ok || !v.name) return { ok: false, status: 400, error: v.error ?? 'invalid name' };
       newBase = `${v.name}.tsx`;
+      newTitle = v.title ?? v.name;
     }
     const toDirInput =
       typeof input?.toDir === 'string'
@@ -5356,6 +5402,12 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     const base = newBase ?? path.basename(rel);
     const toRel = path.posix.join(toDir, base);
     if (path.posix.normalize(toRel) === path.posix.normalize(rel)) {
+      // "Uvod" → "Úvod": the same file, another title.
+      if (newTitle && (await retitleCanvas(rel, newTitle))) {
+        const slug = fileSlug(rel);
+        ctx.bus.emit('canvas-list-update', { action: 'retitled', rel, slug });
+        return { ok: true, fromRel: rel, toRel: rel, fromSlug: slug, toSlug: slug, moved: [] };
+      }
       return { ok: false, status: 400, error: 'source and destination are the same' };
     }
     const toAbs = path.join(paths.designRoot, toRel);
@@ -5533,6 +5585,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     } catch {
       /* forensic log only — never block the move on it */
     }
+
+    if (newTitle) await retitleCanvas(toRel, newTitle);
 
     ctx.bus.emit('canvas-list-update', {
       action: 'moved',
@@ -6040,7 +6094,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     errLabel: string,
     describe?: Parameters<typeof describeSourceOp>[2],
     /** S2.25 G2: what the undo history calls this write (one line); absent = the default row */
-    label?: string
+    label?: string,
+    /** an inline-style edit: the panel put it on the live element already */
+    look = false
   ): Promise<EditOpResult> {
     const rel = path.relative(paths.designRoot, abs);
     ctx.bus.emit('activity:suppress', rel);
@@ -6073,8 +6129,11 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       // This API write is complete: accepted sync need not wait for an
       // external editor's quiet window. It is still only a proposal, not an
       // acknowledgement; the normal hub validation/acceptance path owns that.
-      if (after !== before)
+      if (after !== before) {
+        // the open canvas showed this one before it was written: its reload may be spared (hmr-broadcast.ts)
+        if (look) ctx.bus.emit('look-written', { rel, before, after });
         ctx.bus.emit('source-written', { rel, content: after, ...(label ? { label } : {}) });
+      }
       return { ok: true, delta: res.delta, seq, ...previous };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
@@ -6163,6 +6222,29 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       : null;
   }
 
+  /** One gesture writes at most this many more properties, and goes to at most this many more objects. */
+  const MAX_CSS_ALSO = 32;
+  const MAX_CSS_OTHERS = 199;
+
+  /**
+   * The element a style write lands on. With `artboard`, `index` counts the like objects of that artboard and one
+   * instance of a component is written on its own `<Component/>`; without it the old whole-file count stands.
+   */
+  async function writtenAt(
+    abs: string,
+    id: string,
+    artboard: unknown,
+    index: number | undefined
+  ): Promise<{ id: string; occurrence?: number }> {
+    if (typeof artboard !== 'string' || !artboard || artboard.length > 200)
+      return index === undefined ? { id } : { id, occurrence: index };
+    try {
+      return { id: writeIdInArtboard(abs, await Bun.file(abs).text(), id, artboard, index ?? 0) };
+    } catch {
+      return { id }; // a missing or broken canvas is the writer's own refusal
+    }
+  }
+
   async function editCss(input: {
     canvas?: unknown;
     id?: unknown;
@@ -6170,9 +6252,15 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     value?: unknown;
     reset?: unknown;
     idIndex?: unknown;
+    /** the component itself, and no instance keeps its own value of the same properties ("All 3") */
+    every?: unknown;
+    /** the artboard `idIndex` counts in: one instance of a component is then changed on its own */
+    artboard?: unknown;
     expected?: unknown;
     /** S2.25 G2: more properties of the SAME element, written in the same request (a move is left + top) */
     also?: unknown;
+    /** the other selected objects the same edit goes to, in the same write: `[{ id, idIndex?, artboard? }]` */
+    others?: unknown;
     /** S2.25 G2: what the undo history calls this write */
     label?: unknown;
   }): Promise<EditOpResult> {
@@ -6193,7 +6281,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         : undefined;
     // p8-lock-reasons — only the lock op may touch a locked object (S2-edit-ops §3 rule 6): the dispatcher's
     // own lookup, so a style control on a locked object hears the edit-op's 409 `locked`, not a write
-    const locked = await lockedTarget(r.abs, [{ id, occurrence: idIndex }]);
+    const at = await writtenAt(r.abs, id, input.artboard, idIndex);
+    const locked = await lockedTarget(r.abs, [at]);
     if (locked) return locked;
     const property = typeof input.property === 'string' ? input.property.trim() : '';
     // CSS property names are ASCII letters + hyphens only (optionally a leading
@@ -6203,78 +6292,98 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       return { ok: false, status: 400, error: 'invalid css property' };
     }
     // kebab → camelCase JSX style key.
-    const camel = property.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+    const camelOf = (prop: string) => prop.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+    const camel = camelOf(property);
+    // S2.25 G2 — the other properties of the same gesture (a move's top, a padding's other sides), each a value or
+    // `reset: true`, validated like the first; and the other objects of the selection the same edit goes to.
+    const more: StyleEdit[] = [];
+    if (input.also !== undefined) {
+      const list = Array.isArray(input.also) ? input.also : null;
+      if (!list || list.length > MAX_CSS_ALSO)
+        return { ok: false, status: 400, error: 'invalid also' };
+      for (const item of list as Array<{ property?: unknown; value?: unknown; reset?: unknown }>) {
+        const p = typeof item?.property === 'string' ? item.property.trim() : '';
+        const v = typeof item?.value === 'string' ? item.value : '';
+        const reset = item?.reset === true;
+        if (!/^-?[a-z][a-z-]*$/.test(p) || (!reset && !v.trim()) || v.length > 256) {
+          return { ok: false, status: 400, error: 'invalid also' };
+        }
+        more.push({ key: camelOf(p), value: reset ? null : v });
+      }
+    }
+    const others: Array<{ id: string; occurrence?: number }> = [];
+    if (input.others !== undefined) {
+      const list = Array.isArray(input.others) ? input.others : null;
+      if (!list || list.length > MAX_CSS_OTHERS)
+        return { ok: false, status: 400, error: 'invalid others' };
+      for (const item of list as Array<{ id?: unknown; idIndex?: unknown; artboard?: unknown }>) {
+        const oid = typeof item?.id === 'string' ? item.id.trim() : '';
+        if (!CD_ID_RE.test(oid)) return { ok: false, status: 400, error: 'invalid others' };
+        const occ =
+          Number.isInteger(item.idIndex) && (item.idIndex as number) >= 0
+            ? (item.idIndex as number)
+            : undefined;
+        others.push(await writtenAt(r.abs, oid, item.artboard, occ));
+      }
+      const lockedOther = await lockedTarget(r.abs, others);
+      if (lockedOther) return lockedOther;
+    }
+    const value = typeof input.value === 'string' ? input.value : '';
+    const reset = input.reset === true;
+    if (!reset) {
+      if (!value.trim()) return { ok: false, status: 400, error: 'value required' };
+      if (value.length > 256) return { ok: false, status: 413, error: 'value too long' };
+    }
+    // The person did not name it: say which part of the look changed, never "Edit canvas".
+    const label =
+      said ||
+      cssEditLabel(
+        [{ id }, ...others].map((t) => t.id),
+        [camel, ...more.map((m) => m.key)]
+      );
+    const every = input.every === true;
+    if (more.length > 0 || others.length > 0 || every) {
+      // ONE write for the whole gesture: one undo step, one `source-written` (a half-moved element has no row)
+      return suppressedEdit(
+        r.abs,
+        () =>
+          editStyles(
+            r.abs,
+            [at, ...others],
+            [{ key: camel, value: reset ? null : value }, ...more],
+            pre.expected === undefined
+              ? undefined
+              : { expected: pre.expected, next: reset ? null : value },
+            every
+          ),
+        reset ? 'reset failed' : 'edit failed',
+        undefined,
+        label,
+        true
+      );
+    }
     // Phase 12.3 — `reset: true` REMOVES the inline property (back to class /
     // inherited). No value needed; a missing key is a no-op (delta 0).
-    if (input.reset === true) {
+    if (reset) {
       return suppressedEdit(
         r.abs,
         () =>
           removeAttribute(
             r.abs,
-            id,
+            at.id,
             `style.${camel}`,
-            idIndex,
+            at.occurrence,
             pre.expected === undefined ? undefined : { expected: pre.expected, next: null }
           ),
         'reset failed',
         {
           kind: 'remove',
-          id,
+          id: at.id,
           attr: `style.${camel}`,
-          ...(idIndex !== undefined ? { occurrence: idIndex } : {}),
+          ...(at.occurrence !== undefined ? { occurrence: at.occurrence } : {}),
         },
-        said || undefined
-      );
-    }
-    const value = typeof input.value === 'string' ? input.value : '';
-    if (!value.trim()) return { ok: false, status: 400, error: 'value required' };
-    if (value.length > 256) return { ok: false, status: 413, error: 'value too long' };
-    // S2.25 G2 — the other properties of the same move, validated like the first (a name, a short value)
-    const more: Array<{ camel: string; value: string }> = [];
-    if (input.also !== undefined) {
-      const list = Array.isArray(input.also) ? input.also : null;
-      if (!list || list.length > 4) return { ok: false, status: 400, error: 'invalid also' };
-      for (const item of list as Array<{ property?: unknown; value?: unknown }>) {
-        const p = typeof item?.property === 'string' ? item.property.trim() : '';
-        const v = typeof item?.value === 'string' ? item.value : '';
-        if (!/^-?[a-z][a-z-]*$/.test(p) || !v.trim() || v.length > 256) {
-          return { ok: false, status: 400, error: 'invalid also' };
-        }
-        more.push({ camel: p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase()), value: v });
-      }
-    }
-    if (more.length > 0) {
-      // ONE write for the whole move: one undo step, one `source-written` (a half-moved element has no row)
-      return suppressedEdit(
-        r.abs,
-        async () => {
-          const first = await editAttribute(
-            r.abs,
-            id,
-            `style.${camel}`,
-            JSON.stringify(value),
-            idIndex,
-            pre.expected === undefined ? undefined : { expected: pre.expected, next: value }
-          );
-          let delta = first.delta;
-          let changed = first.changed !== false;
-          for (const m of more) {
-            const next = await editAttribute(
-              r.abs,
-              id,
-              `style.${m.camel}`,
-              JSON.stringify(m.value),
-              idIndex
-            );
-            delta += next.delta;
-            if (next.changed !== false) changed = true;
-          }
-          return { delta, changed, previous: first.previous };
-        },
-        'edit failed',
-        undefined,
-        said || undefined
+        label,
+        true
       );
     }
     // The value is always written as a JS STRING literal: JSON.stringify escapes
@@ -6286,21 +6395,22 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       () =>
         editAttribute(
           r.abs,
-          id,
+          at.id,
           `style.${camel}`,
           JSON.stringify(value),
-          idIndex,
+          at.occurrence,
           pre.expected === undefined ? undefined : { expected: pre.expected, next: value }
         ),
       'edit failed',
       {
         kind: 'set',
-        id,
+        id: at.id,
         attr: `style.${camel}`,
         value: JSON.stringify(value),
-        ...(idIndex !== undefined ? { occurrence: idIndex } : {}),
+        ...(at.occurrence !== undefined ? { occurrence: at.occurrence } : {}),
       },
-      said || undefined
+      label,
+      true
     );
   }
 
@@ -6382,7 +6492,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
             pre.expected === undefined ? undefined : { expected: pre.expected, next: null }
           ),
         'reset failed',
-        { kind: 'remove', id, attr }
+        { kind: 'remove', id, attr },
+        attrEditLabel(id, attr)
       );
     }
     const value = typeof input.value === 'string' ? input.value : '';
@@ -6416,7 +6527,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
           pre.expected === undefined ? undefined : { expected: pre.expected, next: value }
         ),
       'edit failed',
-      { kind: 'set', id, attr, value }
+      { kind: 'set', id, attr, value },
+      attrEditLabel(id, attr)
     );
   }
 
@@ -6483,7 +6595,10 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         ...(idIndex !== undefined ? { idIndex } : {}),
         ...(refIndex !== undefined ? { refIndex } : {}),
       });
-      const res = await moveElement(r.abs, id, refId, position as MovePosition, idIndex, refIndex);
+      const label = 'Moved an object in the layers';
+      const res = await sayingWrites(before, label, () =>
+        moveElement(r.abs, id, refId, position as MovePosition, idIndex, refIndex)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         // No-op move (the reparse-clean edit collapsed to the same source) — no
@@ -6509,6 +6624,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         if (oldest === undefined) break;
         reorderLog.delete(oldest);
       }
+      noteSourceWritten(rel, after, label);
       return { ok: true, delta: res.delta, movedId: res.movedId, semanticId: res.semanticId, seq };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel); // move threw, no write — disarm
@@ -6560,15 +6676,17 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     ctx.bus.emit('activity:suppress', rel);
     try {
       const before = await Bun.file(r.abs).text();
-      if (stableId) await retimeSequenceByClip(r.abs, artboardId, stableId, contentHash, patch);
-      else await retimeSequence(r.abs, index, patch);
-      // A trim/move that pushes a clip past the comp end stretches the comp
-      // (the timeline always reaches the last clip — dogfood rule).
-      try {
-        await applyOnDisk(r.abs, (src) => applyFitTotalToContent(r.abs, src, artboardId));
-      } catch {
-        /* fit is best-effort — the retime itself already landed */
-      }
+      await sayingWrites(before, 'Changed a clip’s timing', async () => {
+        if (stableId) await retimeSequenceByClip(r.abs, artboardId, stableId, contentHash, patch);
+        else await retimeSequence(r.abs, index, patch);
+        // A trim/move that pushes a clip past the comp end stretches the comp
+        // (the timeline always reaches the last clip — dogfood rule).
+        try {
+          await applyOnDisk(r.abs, (src) => applyFitTotalToContent(r.abs, src, artboardId));
+        } catch {
+          /* fit is best-effort — the retime itself already landed */
+        }
+      });
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -6579,7 +6697,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Changed a clip’s timing') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -6611,7 +6729,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       // feature-enhanced-video-editing — the iMovie Delete ripples: a series
       // beat's removal shrinks the comp TOTAL (duration − transition overlap);
       // a standalone overlay/audio clip removes without moving the cut.
-      await removeClipRippled(r.abs, artboardId, stableId, contentHash);
+      await sayingWrites(before, 'Removed a clip', () =>
+        removeClipRippled(r.abs, artboardId, stableId, contentHash)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -6622,7 +6742,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Removed a clip') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -6679,17 +6799,19 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     ctx.bus.emit('activity:suppress', rel);
     try {
       const before = await Bun.file(r.abs).text();
-      const res = lane
-        ? await insertClipAt(r.abs, artboardId, {
-            lane,
-            index: laneIndex,
-            from,
-            durationInFrames,
-            mediaTag,
-            src,
-            placeholder,
-          })
-        : await insertClip(r.abs, artboardId, { from, durationInFrames, mediaTag, src });
+      const res = await sayingWrites(before, 'Added a clip', () =>
+        lane
+          ? insertClipAt(r.abs, artboardId, {
+              lane,
+              index: laneIndex,
+              from,
+              durationInFrames,
+              mediaTag,
+              src,
+              placeholder,
+            })
+          : insertClip(r.abs, artboardId, { from, durationInFrames, mediaTag, src })
+      );
       const after = await Bun.file(r.abs).text();
       let seq: number | undefined;
       if (after === before) {
@@ -6700,7 +6822,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         } catch {
           /* snapshot best-effort */
         }
-        seq = logUndo(r.abs, before, after);
+        seq = logEdit(rel, r.abs, before, after, 'Added a clip');
       }
       return { ok: true, stableId: res.stableId, seq };
     } catch (err) {
@@ -7037,17 +7159,20 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         ctx.bus.emit('activity:unsuppress', rel);
         return lockedConv;
       }
-      const res = await convertToAbsolute(
-        r.abs,
-        containersSpec
-          ? { allowShared: input.allowShared === true, containers: containersSpec, dissolve }
-          : {
-              containerId,
-              containerIdIndex,
-              containerSetRelative,
-              allowShared: input.allowShared === true,
-              children,
-            }
+      const label = 'Placed everything freely';
+      const res = await sayingWrites(before, label, () =>
+        convertToAbsolute(
+          r.abs,
+          containersSpec
+            ? { allowShared: input.allowShared === true, containers: containersSpec, dissolve }
+            : {
+                containerId,
+                containerIdIndex,
+                containerSetRelative,
+                allowShared: input.allowShared === true,
+                children,
+              }
+        )
       );
       const after = res.source;
       if (!res.changed || after === before) {
@@ -7059,7 +7184,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, label) };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7079,6 +7204,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     canvas?: unknown;
     id?: unknown;
     idIndex?: unknown;
+    /** the artboard `idIndex` counts in */
+    artboard?: unknown;
   }): Promise<
     | { ok: true; detachedName: string; seq?: number }
     | { ok: false; status: number; error: string; code?: 'locked' }
@@ -7089,7 +7216,19 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     const id = typeof input.id === 'string' ? input.id.trim() : '';
     if (!CD_ID_RE.test(id)) return { ok: false, status: 400, error: 'invalid data-cd-id' };
     const idIndex = Number.isInteger(input.idIndex) ? (input.idIndex as number) : undefined;
-    const lockedDetach = await lockedTarget(r.abs, [{ id, occurrence: idIndex ?? 0 }]);
+    const placed = typeof input.artboard === 'string' && input.artboard !== '';
+    const usage = placed
+      ? writeIdsInArtboard(
+          r.abs,
+          await Bun.file(r.abs)
+            .text()
+            .catch(() => ''),
+          [{ id, artboard: input.artboard as string, index: idIndex ?? 0 }],
+          'whole'
+        )[0]
+      : undefined;
+    const at = usage && usage !== id ? { id: usage } : { id, occurrence: idIndex ?? 0 };
+    const lockedDetach = await lockedTarget(r.abs, [at]);
     if (lockedDetach) return lockedDetach;
     const rel = path.relative(paths.designRoot, r.abs);
     ctx.bus.emit('activity:suppress', rel);
@@ -7099,7 +7238,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         ctx.bus.emit('activity:unsuppress', rel);
         return { ok: false, status: 413, error: 'canvas source too large to grow' };
       }
-      const res = await detachComponent(r.abs, id, idIndex);
+      const res = await sayingWrites(before, 'Detached an instance', () =>
+        detachComponent(r.abs, at.id, at.occurrence)
+      );
       const after = res.source;
       if (!res.changed || after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7110,7 +7251,11 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, detachedName: res.detachedName, seq: logUndo(r.abs, before, after) };
+      return {
+        ok: true,
+        detachedName: res.detachedName,
+        seq: logEdit(rel, r.abs, before, after, 'Detached an instance'),
+      };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7213,7 +7358,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         ctx.bus.emit('activity:unsuppress', rel);
         return { ok: false, status: 413, error: 'canvas source too large to grow' };
       }
-      const res = await duplicateArtboard(r.abs, artboardId, width);
+      const res = await sayingWrites(before, 'Duplicated an artboard', () =>
+        duplicateArtboard(r.abs, artboardId, width)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7224,7 +7371,11 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, artboardId: res.artboardId, seq: logUndo(r.abs, before, after) };
+      return {
+        ok: true,
+        artboardId: res.artboardId,
+        seq: logEdit(rel, r.abs, before, after, 'Duplicated an artboard'),
+      };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7268,7 +7419,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         artboardId,
         args: [width, height],
       });
-      await resizeArtboard(r.abs, artboardId, width, height);
+      await sayingWrites(before, 'Resized an artboard', () =>
+        resizeArtboard(r.abs, artboardId, width, height)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7279,7 +7432,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Resized an artboard') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7323,7 +7476,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         artboardId,
         args: [fixed, freezeHeight],
       });
-      await setArtboardHug(r.abs, artboardId, fixed, freezeHeight);
+      await sayingWrites(before, 'Changed how tall an artboard is', () =>
+        setArtboardHug(r.abs, artboardId, fixed, freezeHeight)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7334,7 +7489,10 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return {
+        ok: true,
+        seq: logEdit(rel, r.abs, before, after, 'Changed how tall an artboard is'),
+      };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7375,7 +7533,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     try {
       const before = await Bun.file(r.abs).text();
       announceOp(r.abs, rel, before, { kind: 'artboard', fn: 'kind', artboardId, args: [kind] });
-      await setArtboardKind(r.abs, artboardId, kind);
+      await sayingWrites(before, 'Changed an artboard’s kind', () =>
+        setArtboardKind(r.abs, artboardId, kind)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7386,7 +7546,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Changed an artboard’s kind') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7489,7 +7649,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         artboardId,
         args: [guides],
       });
-      await setArtboardGuides(r.abs, artboardId, guides);
+      await sayingWrites(before, 'Changed layout guides', () =>
+        setArtboardGuides(r.abs, artboardId, guides)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7500,7 +7662,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Changed layout guides') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7574,7 +7736,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     ctx.bus.emit('activity:suppress', rel);
     try {
       const before = await Bun.file(r.abs).text();
-      await setArtboardPrint(r.abs, artboardId, print);
+      await sayingWrites(before, 'Changed print settings', () =>
+        setArtboardPrint(r.abs, artboardId, print)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7585,7 +7749,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Changed print settings') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7670,7 +7834,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     try {
       const before = await Bun.file(r.abs).text();
       announceOp(r.abs, rel, before, { kind: 'artboard', fn: 'style', artboardId, args: [patch] });
-      await setArtboardStyle(r.abs, artboardId, patch);
+      await sayingWrites(before, 'Changed an artboard’s look', () =>
+        setArtboardStyle(r.abs, artboardId, patch)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7681,7 +7847,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Changed an artboard’s look') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7763,7 +7929,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     ctx.bus.emit('activity:suppress', rel);
     try {
       const before = await Bun.file(r.abs).text();
-      await deleteArtboard(r.abs, artboardId);
+      await sayingWrites(before, 'Deleted an artboard', () => deleteArtboard(r.abs, artboardId));
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
@@ -7774,7 +7940,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       } catch {
         /* snapshot best-effort */
       }
-      return { ok: true, seq: logUndo(r.abs, before, after) };
+      return { ok: true, seq: logEdit(rel, r.abs, before, after, 'Deleted an artboard') };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7869,13 +8035,19 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     ctx.bus.emit('activity:suppress', rel);
     try {
       const before = await Bun.file(r.abs).text();
-      const res = await toggleClipHidden(r.abs, artboardId, stableId, contentHash);
+      const res = await sayingWrites(before, 'Hid or showed a clip', () =>
+        toggleClipHidden(r.abs, artboardId, stableId, contentHash)
+      );
       const after = await Bun.file(r.abs).text();
       if (after === before) {
         ctx.bus.emit('activity:unsuppress', rel);
         return { ok: true, hidden: res.hidden };
       }
-      return { ok: true, hidden: res.hidden, seq: logUndo(r.abs, before, after) };
+      return {
+        ok: true,
+        hidden: res.hidden,
+        seq: logEdit(rel, r.abs, before, after, 'Hid or showed a clip'),
+      };
     } catch (err) {
       ctx.bus.emit('activity:unsuppress', rel);
       return {
@@ -7966,9 +8138,9 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     ctx.bus.emit('activity:suppress', rel);
     try {
       const before = await Bun.file(r.abs).text();
-      const res =
+      const res = await sayingWrites(before, 'Moved a clip', () =>
         input.mode === 'move'
-          ? await seriesMove(
+          ? seriesMove(
               r.abs,
               artboardId,
               stableId,
@@ -7977,7 +8149,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
               refContentHash,
               position
             )
-          : await reorderClip(
+          : reorderClip(
               r.abs,
               artboardId,
               stableId,
@@ -7985,7 +8157,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
               refStableId,
               refContentHash,
               position
-            );
+            )
+      );
       const after = await Bun.file(r.abs).text();
       let seq: number | undefined;
       if (after === before) {
@@ -7996,7 +8169,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
         } catch {
           /* snapshot best-effort */
         }
-        seq = logUndo(r.abs, before, after);
+        seq = logEdit(rel, r.abs, before, after, 'Moved a clip');
       }
       return { ok: true, stableId: res.stableId, seq };
     } catch (err) {
@@ -8243,6 +8416,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
     // `loadCanvasMeta` call the DDR-093 DS-map loop below already makes for
     // non-path-owned (`ui/`) canvases — no extra I/O for the common case.
     const canvasKinds: Record<string, string> = {};
+    // The names people typed that a file name cannot hold ("Úvodní obrazovka" in `Uvodni obrazovka.tsx`).
+    const canvasTitles: Record<string, string> = {};
     // DDR-216 D7 adds `imported-figma`. The badge deliberately reads as
     // THIRD-PARTY CONTENT rather than as provenance-therefore-trustworthy: a
     // clean "imported from Figma" stamp otherwise makes the most
@@ -8374,6 +8549,8 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
           dsName = typeof declared === 'string' && declared.trim() ? declared : defaultDs;
           const kind = meta?.kind;
           if (typeof kind === 'string' && NOTABLE_KINDS.has(kind)) canvasKinds[fp] = kind;
+          const title = shownTitle(meta?.title, path.basename(fp, '.tsx'));
+          if (title) canvasTitles[fp] = title;
         }
         canvasDesignSystems[fp] = dsName;
         if (convertedDs.has(dsName)) {
@@ -8419,6 +8596,7 @@ export function createApi(ctx: Context, hooks: ApiHooks): Api {
       groups,
       canvasDesignSystems,
       canvasKinds,
+      ...(Object.keys(canvasTitles).length ? { canvasTitles } : {}),
       ...(imports.size ? { canvasImportsCanvases } : {}),
       ...(missing.size ? { canvasMissingImports } : {}),
       ...(dsRender

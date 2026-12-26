@@ -1466,9 +1466,15 @@
   /* Phase 12 Task 4 — browsable layers tree rows */
   .sh-layer--row {
     cursor: pointer;
+    user-select: none; /* a drag moves the layer, it does not select its words */
     padding: 3px var(--space-1);
     gap: 4px;
     white-space: nowrap;
+  }
+
+  .sh-layer--row.is-nest-target {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .sh-layer--row:focus-visible {

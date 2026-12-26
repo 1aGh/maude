@@ -26,7 +26,7 @@ import type { EditOpResult, ElementRef } from '../../edit-ops/types.ts';
 import { useSelectionSet } from '../../use-selection-set.tsx';
 import { useToolModeOptional } from '../../use-tool-mode.tsx';
 import { useUndoStackOptional } from '../../use-undo-stack.tsx';
-import { worldScaleOf } from '../arrange.ts';
+import { borderPx, worldScaleOf } from '../arrange.ts';
 import { type EditOpAsk, editOpRecord, runEditOp } from '../edit-op.ts';
 import { refOfElement, selectionOf } from '../object-actions.ts';
 import { isLockedDom } from '../selection.tsx';
@@ -73,8 +73,8 @@ export function svgOrigin(svg: Element): Pt {
   const r = el.getBoundingClientRect();
   const k = worldScaleOf(el);
   return {
-    x: (r.left - pr.left - parent.clientLeft * k) / k,
-    y: (r.top - pr.top - parent.clientTop * k) / k,
+    x: (r.left - pr.left - borderPx(parent, 'left') * k) / k,
+    y: (r.top - pr.top - borderPx(parent, 'top') * k) / k,
   };
 }
 

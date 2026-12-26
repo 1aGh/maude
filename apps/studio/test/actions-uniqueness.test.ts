@@ -48,7 +48,7 @@ describe('tab keys own ⌘1–⌘9, Actual size is ⇧0', () => {
     const keys = ACTIONS.find((a) => a.id === 'view.zoom-actual')?.keys ?? [];
     expect(keys.map((b) => b.chord)).toEqual([k('⇧0')]);
     expect(keys.every((b) => !b.inText)).toBe(true);
-    expect(chordsOf('view.zoom-fit')).toEqual([k('⌘0')]);
+    expect(chordsOf('view.zoom-fit')).toEqual([k('⌘0'), k('⇧1')]);
   });
   test('no other action binds ⌘1–⌘9, ⌃⌘1–⌃⌘9 or ⇧0', () => {
     const owner: Record<string, string> = {

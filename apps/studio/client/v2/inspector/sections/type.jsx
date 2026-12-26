@@ -27,6 +27,13 @@ const WEIGHTS = [
   { value: '600', label: 'Semibold' },
   { value: '700', label: 'Bold' },
 ];
+/** What the text weighs while nothing is written here, as one of the weights we name; null when it is not known. */
+const inheritedWeight = (computed) => {
+  const w = String(computed ?? '')
+    .replace('normal', '400')
+    .replace('bold', '700');
+  return WEIGHTS.find((o) => o.value === w) ?? null;
+};
 const typeLabel = (token) => systemName(token, 'type');
 
 function ColourRow({ colour, colors, vals, themes, ctx, resolved, editable, set }) {
@@ -86,11 +93,13 @@ export function TypeBody({ el, selection, kind, ctx }) {
   const set = (patch) => editable && write(typeToCss(patch));
 
   const w = weight.mixed ? 'mixed' : String(weight.value ?? '');
+  const own = inheritedWeight(kind === 'multi' ? null : el?.computed?.['font-weight']);
   const weightOptions = [
     ...(weight.mixed ? [{ value: 'mixed', label: 'Mixed' }] : []),
-    { value: '', label: 'Inherited' },
+    { value: '', label: own?.label ?? 'Inherited' },
     ...(w && w !== 'mixed' && !WEIGHTS.some((o) => o.value === w) ? [{ value: w, label: w }] : []),
-    ...WEIGHTS,
+    // the weight it has anyway is the first row already
+    ...WEIGHTS.filter((o) => w === o.value || o !== own),
   ];
 
   // S2.12: a text that wears a style says where its size and weight come from, and wears a dot when it
@@ -112,6 +121,11 @@ export function TypeBody({ el, selection, kind, ctx }) {
           noneLabel={size.mixed ? 'Mixed' : 'Inherited'}
           min={1}
           disabled={!editable}
+          effective={
+            size.mixed || kind === 'multi'
+              ? undefined
+              : Number.parseFloat(el?.computed?.['font-size'])
+          }
           onChange={(len) => set({ size: len })}
         />
         <Select

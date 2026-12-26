@@ -255,11 +255,13 @@ describe('registry: the toolbar keys per mode (rule 13)', () => {
   });
 
   test('a key resolves in exactly the modes that answer it (Present answers only L, no pending key)', () => {
+    // two of Edit's More tools have a letter without a slot of their own on the bar
+    const more: Record<string, string[]> = { edit: ['L', 'O'] };
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
     for (const mode of ['edit', 'preview', 'viewing', 'present'] as const)
       for (const l of [...letters, ...letters.map((x) => `⇧${x}`)]) {
         const r = resolveChord(CANVAS, k(l), ctxIn(mode));
-        const want = modeKeys(mode).includes(l);
+        const want = modeKeys(mode).includes(l) || !!more[mode]?.includes(l);
         expect(`${mode} ${l} ${!!r}`).toBe(`${mode} ${l} ${want}`);
       }
   });
@@ -267,11 +269,13 @@ describe('registry: the toolbar keys per mode (rule 13)', () => {
   test('every rule-13 v1 key is unbound in every mode, and listed as moved', () => {
     const dead: [string, string][] = [
       ['B', 'tool.pen'],
-      ['O', 'tool.ellipse'],
       ['⇧S', 'tool.section'],
     ];
     for (const mode of ['edit', 'preview', 'viewing', 'present'] as const)
       for (const [key] of dead) expect(resolveChord(CANVAS, k(key), ctxIn(mode))).toBeNull();
+    // O came back to its old owner, in Edit only: every design tool draws an ellipse with it
+    expect(resolveChord(CANVAS, k('O'), ctxIn('edit'))?.action.id).toBe('tool.ellipse');
+    expect(resolveChord(CANVAS, k('O'), ctxIn('preview'))).toBeNull();
     // I and E kept a key — with a new owner (Image, Stickers), never the old tool
     for (const mode of ['edit', 'preview', 'viewing'] as const) {
       expect(resolveChord(CANVAS, k('I'), ctxIn(mode))?.action.id).toBe('tool.image');

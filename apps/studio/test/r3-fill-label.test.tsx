@@ -8,6 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SLOT_DEFAULTS } from '../edit-ops/slot-defaults.ts';
+import { cssWrites } from './_css-writes.ts';
 
 const realFetch = globalThis.fetch;
 type Post = { url: string; body: Record<string, unknown> };
@@ -216,7 +217,7 @@ async function frame(selected: unknown, cfg: Record<string, unknown> = CFG) {
 }
 const one = (over: Record<string, unknown> = {}, cfg?: Record<string, unknown>) =>
   frame({ ...BOX, ...over }, cfg);
-const edits = () => posts.filter((p) => p.url === '/_api/edit-css');
+const edits = () => cssWrites(posts);
 const written = () =>
   Object.fromEntries(edits().map((p) => [p.body.property, p.body.value ?? null]));
 
@@ -253,14 +254,14 @@ describe('a freshly drawn shape: the Fill row shows its fill', () => {
     });
   }
 
-  test('a token the system has reads as its name; without it the colour is said in words', async () => {
+  test('a token the system has reads as its name; without it the colour is its hex', async () => {
     tokensCss = STUDIO_CSS.replace(':root{', ':root{--bg-3: #d4d4d8;');
     const host = await fresh();
     expect(chipText(host)).toContain('Bg 3');
     document.body.innerHTML = '';
     tokensCss = STUDIO_CSS;
     const bare = await fresh({}, NO_DS);
-    expect(chipText(bare)).toBe('Grey');
+    expect(chipText(bare)).toBe('#D4D4D8');
   });
 
   test('a bare literal reads as written', async () => {
@@ -276,7 +277,7 @@ describe('a freshly drawn shape: the Fill row shows its fill', () => {
     (must(q(host, 'insp-colorin-fill'), 'input') as HTMLInputElement).value = '#008aff';
     await press(q(host, 'insp-colorin-fill'), 'Enter');
     expect(written()).toEqual({ background: '#008aff' });
-    expect(chipText(host).toLowerCase()).toContain('blue');
+    expect(chipText(host).toLowerCase()).toContain('#008aff');
   });
 
   test('None clears it and then reads None (the shorthand does not come back)', async () => {

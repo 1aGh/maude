@@ -192,7 +192,7 @@ describe('the §6 measured cases: carried, not pasted unresolved', () => {
     const h = harness();
     okR(await h.pasteOnB(await h.copy('card'), 'object'));
     expect(h.b()).toContain("import { Card } from '../../../components/Card';");
-    expect(h.b()).toContain('<Card title="Hi"');
+    expect(h.b()).toMatch(/<Card data-cd-id="[a-z0-9-]+" title="Hi"/);
   });
 });
 
@@ -222,14 +222,14 @@ describe('what the target already has', () => {
     const h = harness('function Card() {\n  return null;\n}');
     okR(await h.pasteOnB(await h.copy('card'), 'object'));
     expect(h.b()).toContain("import { Card as Card2 } from '../../../components/Card';");
-    expect(h.b()).toContain('<Card2 title="Hi"');
+    expect(h.b()).toMatch(/<Card2 data-cd-id="[a-z0-9-]+" title="Hi"/);
   });
 
   test('the same module under another local: the items use that local, no new import', async () => {
     const h = harness("import { Card as Tile } from '../../../components/Card';");
     okR(await h.pasteOnB(await h.copy('card'), 'object'));
     expect(count(h.b(), /from '\.\.\/\.\.\/\.\.\/components\/Card'/)).toBe(1);
-    expect(h.b()).toContain('<Tile title="Hi"');
+    expect(h.b()).toMatch(/<Tile data-cd-id="[a-z0-9-]+" title="Hi"/);
   });
 
   test('another name from a module the target imports joins that import', async () => {

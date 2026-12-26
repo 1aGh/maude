@@ -24,6 +24,8 @@ export const REPLAY_KEYS: Readonly<Record<string, KeyboardEventInit>> = Object.f
   // keydown). Without these the row posted a run-action nothing answered.
   'object.duplicate': { key: 'd', code: 'KeyD', metaKey: true },
   'object.remove': { key: 'Backspace', code: 'Backspace' },
+  // ⇧2 from ⌘K and the View menu: the selection is the canvas's, so its own key handler frames it
+  'view.zoom-selection': { key: '@', code: 'Digit2', shiftKey: true },
   'object.select-parent': { key: 'Enter', code: 'Enter', shiftKey: true },
   'view.jump-artboard': { key: '1', code: 'Digit1', metaKey: true, altKey: true },
 });

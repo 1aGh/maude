@@ -23,3 +23,18 @@ export function declaredBackgroundOk(v: unknown): v is string {
     !BG_REFUSED.test(v)
   );
 }
+
+/** The border words a browser cannot take apart (`border: 1px solid var(--line)` has no width, style or colour of its
+ *  own), and the outline an Outside or Centre border is written as. Reported like the background: as written. */
+export const DECLARED_LINES = ['border', 'outline', 'outline-offset'] as const;
+
+/** Is `v` a line as the inspector writes one: short, one declaration, colours and lengths only? */
+export function declaredLineOk(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    v.length > 0 &&
+    v.length <= 256 &&
+    /^[\w\s.,#%()/+-]+$/.test(v) &&
+    !/url\s*\(/i.test(v)
+  );
+}

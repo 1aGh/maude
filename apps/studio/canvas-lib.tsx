@@ -158,7 +158,7 @@ import './print-overlay-content.tsx';
 import './web-overlay-content.tsx';
 import {
   type AutoFit,
-  canvasInsets,
+  cameraInsets,
   canvasModeStore,
   canvasSingleKeys,
   onFirstInsets,
@@ -167,7 +167,7 @@ import {
 } from './bridge/canvas-mode-store.ts';
 import { type Insets, visibleRect, ZERO_INSETS } from './bridge/occlusion.ts';
 import { buildMoveArtboardsRecord, type LayoutRider } from './commands/move-artboards-command.ts';
-import { scopedCdSelector, selectorIndex, shortText } from './dom-selection.ts';
+import { resolveSelectionEl, scopedCdSelector, selectorIndex, shortText } from './dom-selection.ts';
 import {
   type CommitPositionsOptions,
   type CommitRider,
@@ -213,7 +213,7 @@ import {
 } from './use-canvas-activity.tsx';
 import { useChromeVisibility } from './use-chrome-visibility.tsx';
 import { CollabProvider, canvasSlugFromPath } from './use-collab.tsx';
-import { useSelectionSetOptional } from './use-selection-set.tsx';
+import { liveSelection, type Selection, useSelectionSetOptional } from './use-selection-set.tsx';
 import { MaybeToolProvider, useToolModeOptional } from './use-tool-mode.tsx';
 import { UndoStackProvider, useUndoSinks, useUndoStackOptional } from './use-undo-stack.tsx';
 // DDR-148 — video-comp canvas kind. Imported (not just re-exported below) so
@@ -246,6 +246,7 @@ const CANVAS_ZOOM_KEYS = canvasKeyIndex([
   'view.zoom-out',
   'view.zoom-fit',
   'view.zoom-actual',
+  'view.zoom-selection',
 ]);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1139,6 +1140,8 @@ function patchCanvasMeta(
 export interface ViewportControllerOptions {
   /** r4 #1 — a quick Space tap: return true when the canvas took it itself (a selected `<video>` plays / pauses). */
   onSpaceTap?: () => boolean;
+  /** ⇧2 — what is selected, as a world rect; null = nothing (the view then fits everything). */
+  selectionRect?: () => ArtboardRect | null;
   hostRef: RefObject<HTMLDivElement | null>;
   worldRef: RefObject<HTMLDivElement | null>;
   /** Computes a fit-to-screen viewport for the current artboard set. */
@@ -1245,8 +1248,75 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+/** The world box around the selected objects or artboards; null when none of them is on screen. */
+function worldRectOf(selected: readonly Selection[]): ArtboardRect | null {
+  const vp = liveViewport;
+  if (!vp || typeof document === 'undefined') return null;
+  const rects = selected
+    .map((s) =>
+      s.id
+        ? resolveSelectionEl(document, s)
+        : s.artboardId
+          ? document.querySelector(
+              `[data-dc-screen="${CSS.escape(s.artboardId)}"] .dc-artboard-body`
+            )
+          : null
+    )
+    .filter((el): el is Element => !!el)
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0 || r.height > 0);
+  if (rects.length === 0) return null;
+  const host = document.querySelector('.dc-canvas')?.getBoundingClientRect();
+  const left = Math.min(...rects.map((r) => r.left)) - (host?.left ?? 0);
+  const top = Math.min(...rects.map((r) => r.top)) - (host?.top ?? 0);
+  const right = Math.max(...rects.map((r) => r.right)) - (host?.left ?? 0);
+  const bottom = Math.max(...rects.map((r) => r.bottom)) - (host?.top ?? 0);
+  const k = vp.zoom || 1;
+  return {
+    id: 'selection',
+    x: (left - vp.x) / k,
+    y: (top - vp.y) / k,
+    w: (right - left) / k,
+    h: (bottom - top) / k,
+    kind: 'digital',
+  };
+}
+
 export function fitRectIntoHost(rect: ArtboardRect, hostEl: HTMLElement, pad = 24): ViewportState {
-  return computeFit([rect], hostEl, pad, canvasInsets());
+  return computeFit([rect], hostEl, pad, cameraInsets());
+}
+
+/** Bring all of a world rect into the part of the canvas no panel covers: nothing when it is there, the smallest
+ *  pan when it fits at this zoom, else its fit. A new artboard is shown this way. */
+export function showWhole(
+  rect: ArtboardRect,
+  hostEl: HTMLElement,
+  controller: Pick<ViewportControllerHandle, 'animateTo'>,
+  pad = 24
+): void {
+  const target = wholeRectCamera(
+    rect,
+    getLiveViewport() ?? { x: 0, y: 0, zoom: 1 },
+    visibleRect(hostEl.clientWidth, hostEl.clientHeight, cameraInsets()),
+    pad
+  );
+  if (target) controller.animateTo(target === 'fit' ? fitRectIntoHost(rect, hostEl) : target);
+}
+
+/** Where `showWhole` puts the camera: null = stay, 'fit' = the rect is larger than `view` at this zoom. Pure. */
+export function wholeRectCamera(
+  rect: Pick<ArtboardRect, 'x' | 'y' | 'w' | 'h'>,
+  vp: ViewportState,
+  view: { x: number; y: number; w: number; h: number },
+  pad = 24
+): ViewportState | 'fit' | null {
+  const [w, h] = [rect.w * vp.zoom, rect.h * vp.zoom];
+  if (w > view.w - 2 * pad || h > view.h - 2 * pad) return 'fit';
+  const nudge = (at: number, size: number, from: number, span: number) =>
+    Math.max(from + pad - at, 0) || Math.min(from + span - pad - (at + size), 0);
+  const dx = nudge(vp.x + rect.x * vp.zoom, w, view.x, view.w);
+  const dy = nudge(vp.y + rect.y * vp.zoom, h, view.y, view.h);
+  return dx || dy ? { x: vp.x + dx, y: vp.y + dy, zoom: vp.zoom } : null;
 }
 
 // RC3 (rca/issue-canvas-hmr-optimistic-update-consistency) — the LIVE camera,
@@ -1408,7 +1478,10 @@ export function useViewportController(opts: ViewportControllerOptions): Viewport
     wheelPassthrough,
     onMove,
     onSpaceTap,
+    selectionRect,
   } = opts;
+  const selectionRectRef = useRef(selectionRect);
+  selectionRectRef.current = selectionRect;
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
   const onSpaceTapRef = useRef(onSpaceTap);
@@ -2036,6 +2109,13 @@ export function useViewportController(opts: ViewportControllerOptions): Viewport
           e.preventDefault();
           reset();
           return;
+        case 'view.zoom-selection': {
+          e.preventDefault();
+          const rect = selectionRectRef.current?.() ?? null;
+          if (rect) jumpTo(rect);
+          else fit();
+          return;
+        }
         case 'view.zoom-in':
           e.preventDefault();
           zoomIn();
@@ -2370,15 +2450,26 @@ function useExportCaptureBridge() {
         const releaseChrome = applyCaptureChrome(document);
         try {
           const all = Array.from(document.querySelectorAll('[data-dc-screen]'));
-          const targets = wanted?.length
+          const boards = wanted?.length
             ? all.filter((el) => wanted.includes(el.getAttribute('data-dc-screen') ?? ''))
             : all;
+          // the Export sheet asks for its preview by the thing it exports, and that may be one selected object
+          const objects = (wanted ?? [])
+            .filter((id) => !boards.some((el) => el.getAttribute('data-dc-screen') === id))
+            .map((id) =>
+              document.querySelector(`[data-dc-screen] [data-cd-id="${CSS.escape(id)}"]`)
+            )
+            .filter((el): el is Element => !!el);
+          const targets = [...boards, ...objects];
           if (!targets.length) throw new Error('no artboards matched the capture request');
           const api = (await import('dom-to-svg')) as unknown as DomToSvgApi;
           const items: { name: string; type: string; blob: Blob }[] = [];
           for (let i = 0; i < targets.length; i += 1) {
             const el = targets[i] as Element;
-            const abId = el.getAttribute('data-dc-screen') || `artboard-${i + 1}`;
+            const abId =
+              el.getAttribute('data-dc-screen') ||
+              el.getAttribute('data-cd-id') ||
+              `artboard-${i + 1}`;
             const prevPos = pinArtboard(el);
             try {
               const svg = await svgForElement(el, api);
@@ -2430,9 +2521,6 @@ function useExportCaptureBridge() {
 // annotation elements (a separate selection, never reported to the shell).
 // The shell asks right before submitting; we answer with one selector per item.
 function useExportSelectionBridge() {
-  const selSet = useSelectionSetOptional();
-  const selRef = useRef(selSet);
-  selRef.current = selSet;
   useEffect(() => {
     if (typeof window === 'undefined' || window.parent === window) return;
     const onMsg = (e: MessageEvent) => {
@@ -2440,7 +2528,7 @@ function useExportSelectionBridge() {
       const m = e.data as { dgn?: string; id?: unknown } | null;
       if (m?.dgn !== 'export-selection-query' || typeof m.id !== 'string') return;
       const selectors: string[] = [];
-      for (const it of selRef.current?.selected ?? []) {
+      for (const it of liveSelection()) {
         if (it?.selector) selectors.push(it.selector);
       }
       const annotIds = (
@@ -2592,7 +2680,7 @@ function DesignCanvasInner({ children, controls }: DesignCanvasProps) {
   const computeFitForArtboards = useCallback((): ViewportState => {
     const host = hostRef.current;
     if (!host) return { x: 0, y: 0, zoom: 1 };
-    return computeFit(artboardsRef.current, host, 24, canvasInsets());
+    return computeFit(artboardsRef.current, host, 24, cameraInsets());
   }, []);
 
   // 2.0.7 fix #6 — the camera the runtime places by itself: fit-all while it is readable, else the top
@@ -2600,7 +2688,7 @@ function DesignCanvasInner({ children, controls }: DesignCanvasProps) {
   const computeBootForArtboards = useCallback((): ViewportState => {
     const host = hostRef.current;
     if (!host) return { x: 0, y: 0, zoom: 1 };
-    const insets = canvasInsets();
+    const insets = cameraInsets();
     return defaultCamera(artboardsRef.current, (rects) => computeFit(rects, host, 24, insets));
   }, []);
 
@@ -2643,10 +2731,6 @@ function DesignCanvasInner({ children, controls }: DesignCanvasProps) {
     []
   );
 
-  // r4 #1 — what Space plays: the selected <video> element(s), read at the tap (a ref, so the camera hook never re-binds)
-  const tapSel = useSelectionSetOptional();
-  const tapSelRef = useRef(tapSel);
-  tapSelRef.current = tapSel;
   const controller = useViewportController({
     hostRef,
     worldRef,
@@ -2660,7 +2744,9 @@ function DesignCanvasInner({ children, controls }: DesignCanvasProps) {
     // V2-8.9 attacker I3 — a camera someone placed is theirs at once: no later host resize re-fits it,
     // even when it lands back on the boot fit's exact camera (a pan, then ⌘0).
     onMove: dropAutoFit,
-    onSpaceTap: () => playSelectedVideos(document, tapSelRef.current?.selected),
+    // r4 #1 — what Space plays: the selected <video> element(s), read at the tap
+    onSpaceTap: () => playSelectedVideos(document, liveSelection()),
+    selectionRect: () => worldRectOf(liveSelection()),
   });
 
   // Edit ⇄ Preview marks the document (`html[data-maude-preview]`); the camera never moves (TD1d, preview/preview-camera.tsx).
@@ -2723,6 +2809,42 @@ function DesignCanvasInner({ children, controls }: DesignCanvasProps) {
     return () => ro.disconnect();
   }, []);
 
+  // The canvas's own toolbar comes a moment after the boot fit, and a fit made without it put the lowest artboards
+  // under it. Once it is there, the camera nobody has touched is fitted again, above it.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    let tries = 0;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const look = () => {
+      t = null;
+      const auto = autoFitRef.current;
+      const host = hostRef.current;
+      if (!auto || !host) return;
+      if (!document.querySelector('.dc-tool-palette')) {
+        if (++tries < 40) t = setTimeout(look, 75);
+        return;
+      }
+      const now = getLiveViewport();
+      const same =
+        !!now &&
+        now.x === auto.camera.x &&
+        now.y === auto.camera.y &&
+        now.zoom === auto.camera.zoom;
+      const c = controllerRef.current;
+      if (!same || c.isInteracting || !worldPlacedByRuntime(worldRef.current)) return;
+      c.refitBoot();
+      const after = getLiveViewport();
+      if (!after) return;
+      autoFitRef.current = { camera: after, w: host.clientWidth, h: host.clientHeight };
+      // the shell's panels may still be on their way: this is the fit they will judge
+      if (bootFitRef.current) bootFitRef.current = after;
+    };
+    t = setTimeout(look, 75);
+    return () => {
+      if (t) clearTimeout(t);
+    };
+  }, []);
+
   // 2.0.7 fix #6 — a restored camera that shows nothing. The view state is per machine and outlives the
   // layout it was taken on (Michal's StudyFi Design system canvas opened on an empty spot: the camera
   // pointed below rows that had since moved up). Once the layout has been still for a moment (hugging
@@ -2741,8 +2863,11 @@ function DesignCanvasInner({ children, controls }: DesignCanvasProps) {
       const now = getLiveViewport();
       if (!now || c.isInteracting) return;
       if (now.x !== restored.x || now.y !== restored.y || now.zoom !== restored.zoom) return;
-      if (cameraShowsContent(now, host.clientWidth, host.clientHeight, artboardsRef.current))
-        return;
+      // what lies under a panel, or shows a sliver at the edge, is not shown
+      const seen = visibleRect(host.clientWidth, host.clientHeight, cameraInsets());
+      const m = 24;
+      const cam = { x: now.x - seen.x - m, y: now.y - seen.y - m, zoom: now.zoom };
+      if (cameraShowsContent(cam, seen.w - 2 * m, seen.h - 2 * m, artboardsRef.current)) return;
       c.refitBoot();
       const after = getLiveViewport();
       if (after) autoFitRef.current = { camera: after, w: host.clientWidth, h: host.clientHeight };

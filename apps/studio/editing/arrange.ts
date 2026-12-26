@@ -125,6 +125,31 @@ export function worldScaleOf(el: Element): number {
   return k > 0 ? k : 1;
 }
 
+/**
+ * The border of `el` on one side in the design's own px. A browser snaps a border to whole screen pixels, so at 60 %
+ * zoom a 1 px border measures 1.68 (and `clientLeft` says 2): a place counted with that number is a pixel off at 100 %.
+ * What the object says itself comes first; else the smallest width that would be drawn like this at zoom `k`.
+ */
+export function borderPx(el: HTMLElement, side: 'left' | 'top', k = worldScaleOf(el)): number {
+  const seen = side === 'left' ? el.clientLeft : el.clientTop;
+  if (seen <= 0) return 0;
+  const own =
+    el.style.getPropertyValue(`border-${side}-width`) ||
+    el.style.getPropertyValue(`border-${side}`) ||
+    el.style.getPropertyValue('border-width') ||
+    el.style.getPropertyValue('border');
+  const said = /^\s*(\d+(?:\.\d+)?)px\b/.exec(own);
+  if (said) return Number(said[1]);
+  if (k >= 1) return seen;
+  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+  const drawn = Math.round(
+    (Number.parseFloat(getComputedStyle(el).getPropertyValue(`border-${side}-width`)) || seen) *
+      k *
+      dpr
+  );
+  return drawn <= 1 ? 1 : Math.min(seen, Math.ceil(drawn / (k * dpr)));
+}
+
 export interface ObjectTarget {
   ref: ElementRef;
   el: HTMLElement;

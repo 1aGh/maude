@@ -71,6 +71,10 @@ Edits commit on blur and write back to the canvas source, so what you see in the
 
 **Edit text in place.** Double-click any text element to retype its copy directly on the canvas — the new string is written back to the source too. <kbd>Enter</kbd> or <kbd>esc</kbd> ends the edit and keeps what you typed; <kbd>⌘Z</kbd> puts the old words back.
 
+**Components from what you drew.** Select an object and press <kbd>⌥⌘K</kbd> (or right-click › **Create component**). The object becomes a component of that canvas; <kbd>⌘D</kbd>, ⌥-drag and paste make instances of it, and <kbd>⇧I</kbd> lists it under **On this canvas**. A change to an instance stays on that one; pick **All** under its name in the inspector to change every one. Its words are its own; the look of a layer inside is shared. **Detach** makes one instance independent.
+
+**Coming from Figma.** Copy a frame in Figma and paste it on a canvas, or choose a `.fig` file in **File › Import from Figma…** (Figma saves one with **File › Save local copy…**). The frames arrive as artboards on a new canvas, with their layers and auto layout, and nothing is asked of Figma. A link still brings frames in as Figma's exact picture, and needs a token.
+
 **Convert children to absolute position.** When a generated flex or grid layout fights your manual tweaks, right-click the container and choose **Advanced › Convert children to absolute position** (Figma's "Remove auto layout"). Every child's box is frozen where it currently sits — rewritten to `position:absolute` — so you can drag them anywhere. One undo reverts the whole conversion. Works on plain containers; repeated (list) or component children are left alone.
 
 ## Generating media, and what it costs

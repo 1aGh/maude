@@ -385,6 +385,8 @@ export interface DocProjection {
    * version that won and proposed again, instead of becoming a conflict.
    */
   noteSourceOp(op: SourceOp): void;
+  /** The announced write in words ("Moved Card 10 px"): what the project's history and everybody's ⌘Z call it. */
+  noteLabel(label: string): void;
   /** The announced write did not happen (no-op or failure). */
   cancelLocalWrite(): void;
   /**
@@ -832,7 +834,7 @@ export function createDocProjection(opts: DocProjectionOptions): DocProjection {
   /** Legacy mode: file events held while the connection was not writable. */
   const heldWhileReadOnly = new Map<string, string>();
   /** Accepted mode: an API source write announced but not yet seen by the watcher. */
-  let localWrite: { base: string | null; at: number; op?: SourceOp } | null = null;
+  let localWrite: { base: string | null; at: number; op?: SourceOp; label?: string } | null = null;
   let localWriteTimer: ReturnType<typeof setTimeout> | null = null;
   const localWriteActive = (): boolean => {
     if (!localWrite) return false;
@@ -1197,6 +1199,7 @@ export function createDocProjection(opts: DocProjectionOptions): DocProjection {
     const fromUi = localWrite !== null;
     // T24 — the UI operation this write was, when it said.
     const op = lane === 'html' ? localWrite?.op : undefined;
+    const label = lane === 'html' ? localWrite?.label : undefined;
     if (lane === 'html') localWrite = null;
     void submit(
       lane,
@@ -1205,7 +1208,11 @@ export function createDocProjection(opts: DocProjectionOptions): DocProjection {
       str,
       undefined,
       !fromUi,
-      op
+      op,
+      0,
+      undefined,
+      undefined,
+      label
     );
     return true;
   }
@@ -1552,6 +1559,9 @@ export function createDocProjection(opts: DocProjectionOptions): DocProjection {
     },
     noteSourceOp(op) {
       if (localWrite) localWrite.op = op;
+    },
+    noteLabel(label) {
+      if (localWrite) localWrite.label = label;
     },
     noteLocalWrite() {
       if (!acceptedOn() || stopped) return;

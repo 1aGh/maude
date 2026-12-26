@@ -526,7 +526,7 @@ describe('the tool-panel lane opens it', () => {
     const o = opened[0] as { canvas: string; anchor: { width: number; placement: string } };
     expect(o.canvas).toBe('ui/Home.tsx');
     expect(o.anchor.width).toBe(PANEL_SIZE.sizes.w);
-    expect(o.anchor.placement).toBe('above');
+    expect(o.anchor.placement).toBe('side'); // beside the toolbar: the middle is where the frame is drawn
     expect(PANEL_HOSTS.sizes).toBe('popover');
   });
 

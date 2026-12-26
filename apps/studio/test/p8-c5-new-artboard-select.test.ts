@@ -28,9 +28,11 @@ describe('selectNewArtboard', () => {
     const f = fake();
     const sent: object[] = [];
     selectNewArtboard({ artboardId: 's1a2b3', post: (m) => sent.push(m), ...f });
-    expect(f.timers.map((t) => t.ms)).toEqual([...NEW_ARTBOARD_RUNGS]);
+    // … and a look at the whole of it, after the canvas has drawn it and after a video's Timeline is up
+    expect(f.timers.map((t) => t.ms)).toEqual([...NEW_ARTBOARD_RUNGS, 1300, 2400]);
     f.fire();
-    expect(sent).toHaveLength(NEW_ARTBOARD_RUNGS.length);
+    expect(sent).toHaveLength(NEW_ARTBOARD_RUNGS.length + 2);
+    expect(sent[sent.length - 1]).toMatchObject({ dgn: 'reveal-artboard' });
     expect(sent[0]).toEqual({ dgn: 'select-by-id', artboardId: 's1a2b3', index: 0 });
     expect('id' in (sent[0] as object)).toBe(false);
   });

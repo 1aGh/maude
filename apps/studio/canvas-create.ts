@@ -18,6 +18,7 @@ import briefBoardTemplate from '../../plugins/design/templates/brief-board.tsx.t
   type: 'text',
 };
 
+import { stripNameSpoofChars } from './spoof-chars.ts';
 import { COMPONENT } from './sync/canvas-path.ts';
 
 export const BRIEF_BOARD_TEMPLATE: string = briefBoardTemplate;
@@ -160,6 +161,36 @@ export function validateCanvasName(raw: unknown): NameValidation {
   const v = checkCanvasName(raw);
   if (!v.ok || !v.name) return v;
   return { ok: true, name: v.name, componentName: componentNameFrom(v.name) };
+}
+
+/**
+ * What a person typed as a canvas name, read into two names: the FILE name inside the sync path charset
+ * (S1.23c) and, when they differ, the name as typed ("Úvodní obrazovka"), which lives in the canvas's meta
+ * `title` and is what every list shows. Refused only when nothing usable is left for the file.
+ */
+export function readCanvasName(raw: unknown): NameValidation & { title?: string } {
+  const plain = validateCanvasName(raw);
+  if (plain.ok || typeof raw !== 'string') return plain;
+  const typed = cleanTitle(raw);
+  if ([...typed].length > NAME_MAX) return { ok: false, error: NAME_TOO_LONG };
+  const v = validateCanvasName(foldToAllowedName(typed));
+  if (!v.ok) return plain;
+  return { ...v, title: typed };
+}
+
+/** A canvas title fit for a list: composed, one line, without control or spoofing characters. */
+export function cleanTitle(raw: string): string {
+  return stripNameSpoofChars(raw.normalize('NFC'))
+    .replace(/[\p{Cc}\s]+/gu, ' ')
+    .trim();
+}
+
+/** The title to show for the canvas file `base`: only one that still belongs to that file name (a file
+ *  renamed behind the app keeps its old title, which must not hide the new name). */
+export function shownTitle(title: unknown, base: string): string | null {
+  if (typeof title !== 'string' || title === base) return null;
+  const t = cleanTitle(title);
+  return t && t !== base && [...t].length <= NAME_MAX && foldToAllowedName(t) === base ? t : null;
 }
 
 /** A name for the JSX text of a template: `{`, `}` and `&` would otherwise be read as code or an
@@ -357,6 +388,12 @@ function projectFrom(prompt: string, czech: boolean): string {
  * holds the allowed set (A–Z, a–z, numbers, spaces and hyphens — accents folded off), at most 40 characters.
  */
 export function nameFromPrompt(prompt: unknown): { canvas: string; project: string } {
+  const { canvas, project } = namesFromPrompt(prompt);
+  return { canvas: foldToAllowedName(canvas) || UNTITLED_CANVAS, project };
+}
+
+/** The same names with the canvas's accents kept ("Plakát"): the title of the file `nameFromPrompt` names. */
+export function namesFromPrompt(prompt: unknown): { canvas: string; project: string } {
   const text = typeof prompt === 'string' ? prompt.normalize('NFC').slice(0, MAX_PROMPT_CHARS) : '';
   const lower = text.toLocaleLowerCase();
   const czech = CZECH_RE.test(text) && !ENGLISH_RE.test(text);
@@ -377,11 +414,11 @@ export function nameFromPrompt(prompt: unknown): { canvas: string; project: stri
       }
     }
   }
-  // S1.23c: the canvas name an app makes obeys the same allowed set as one a person types, so "Plakát"
-  // becomes "Plakat" and the create endpoint never refuses what the app itself named. The project name
-  // is not a canvas or folder name (no sync path component), so it keeps its accents.
+  // S1.23c: the canvas FILE an app names obeys the same allowed set as one a person types, so "Plakát"
+  // becomes "Plakat.tsx" titled "Plakát". The project name is not a canvas or folder name (no sync path
+  // component), so it keeps its accents.
   return {
-    canvas: foldToAllowedName(canvas) || UNTITLED_CANVAS,
+    canvas: canvas || UNTITLED_CANVAS,
     project: projectFrom(text, czech) || UNTITLED_PROJECT,
   };
 }

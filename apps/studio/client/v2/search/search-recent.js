@@ -9,6 +9,7 @@
 // "Recently opened" order read. The list is "known empty" only when the server ANSWERED with an `opened`
 // object — an offline server or an old build is "don't know", and ⌘K then shows the short list as before.
 
+import { canvasTitleOf } from '../../shell/util.js';
 import { fetchIfServed } from '../shell/served-routes.js';
 
 /** Recent rows on screen. */
@@ -56,7 +57,7 @@ export function recentRows(opened, { designRel = '.design', cap = RECENT_CAP } =
       return {
         group: 'canvases',
         id: `recent:${rel}`,
-        name: rel.slice(slash + 1).replace(/\.tsx$/, ''),
+        name: canvasTitleOf(rel) ?? rel.slice(slash + 1).replace(/\.tsx$/, ''),
         meta: slash > 0 ? rel.slice(0, slash) : '',
         icon: 'file',
         keys: '',

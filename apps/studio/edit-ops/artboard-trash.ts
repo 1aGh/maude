@@ -1,6 +1,6 @@
 // edit-ops/artboard-trash.ts — S2.10b `artboard.trash`: ⌫ / "Move to trash" on an artboard.
 //
-//   params { artboards: string[] }   (1–50 DCArtboard ids; the canvas keeps at least one)
+//   params { artboards: string[] }   (1–50 DCArtboard ids; all of them may go — the emptied canvas offers the Trash)
 //
 // One write: the boards' JSX spans leave the source and — on an op-log home — their
 // `layout.artboards[]` entries leave the layout lane in the SAME action, `kind: 'trash'`,
@@ -53,16 +53,14 @@ export const artboardTrash: EditOp = {
     const labels = artboardLabels(source);
     let out = source;
     try {
-      for (const id of ids) out = applyDeleteArtboard(req.file, out, id).source;
+      for (const id of ids) out = applyDeleteArtboard(req.file, out, id, { last: true }).source;
     } catch (e) {
       if (!(e instanceof CanvasEditError)) throw e;
       // applyDeleteArtboard's own words name the file path; say it the person's way
-      throw new CanvasEditError(
-        /last artboard/.test(e.message)
-          ? 'A canvas keeps at least one artboard.'
-          : 'That artboard is not on this canvas.',
-        { canvas: req.file, id: '' }
-      );
+      throw new CanvasEditError('That artboard is not on this canvas.', {
+        canvas: req.file,
+        id: '',
+      });
     }
     const trashed = ids.map((artboard) => ({
       artboard,

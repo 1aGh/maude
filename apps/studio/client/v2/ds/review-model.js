@@ -7,6 +7,7 @@
 // primary button does ("Update canvases with the new Accent?" → "Update 4 canvases"), the other button is Cancel,
 // a count names the noun for 1 and for many.
 
+import { canvasTitleOf } from '../../shell/util.js';
 import { humanize } from '../../../ds/board/types.ts';
 import { colourWords } from './colour-words.js';
 
@@ -95,6 +96,7 @@ export function fineInBoth(change) {
 // ── rows ────────────────────────────────────────────────────────────────────────────────────────
 
 const nameFrom = (p) =>
+  canvasTitleOf(p) ??
   String(p)
     .replace(/^.*\//, '')
     .replace(/\.tsx$/i, '');

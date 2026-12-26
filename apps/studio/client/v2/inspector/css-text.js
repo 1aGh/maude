@@ -6,6 +6,7 @@
 
 import { trackRecordableWrite } from '../../inspector/css-knobs.jsx';
 import { cssTextOf } from './model.js';
+import { placeOf } from './instance-scope.js';
 
 const PROP_RE = /^(?:--[\w-]+|[a-z][a-z0-9-]*)$/i;
 
@@ -125,8 +126,8 @@ export function applyCssPatch(el, patch, { onOptimistic, onRecordEdit } = {}) {
       });
       const payload =
         value === null
-          ? { canvas: el.file, id: el.id, property: prop, reset: true }
-          : { canvas: el.file, id: el.id, property: prop, value };
+          ? { canvas: el.file, id: el.id, ...placeOf(el), property: prop, reset: true }
+          : { canvas: el.file, id: el.id, ...placeOf(el), property: prop, value };
       chain = trackRecordableWrite(
         chain.then(async () => {
           const j = await post('/_api/edit-css', payload);

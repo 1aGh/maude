@@ -79,9 +79,9 @@ describe('the brief that goes to AI', () => {
     expect(brief).toContain('Mostly for: Websites.');
     expect(brief).toContain('Nothing else to learn from.');
     expect(brief).toContain('/design:setup-ds studio-site --app');
-    expect(brief).toContain('maude design ds draft studio-site --direction a|b|c');
-    // the person runs `done`, not the agent
-    expect(brief).toContain('Do not run `ds done`');
+    expect(brief).toContain('three directions');
+    // the person reads it as their own message: the verbs live in the command's app mode, not here
+    expect(brief).not.toMatch(/`|maude design|ds done|working files/);
     // no option ladder, no vibe references
     expect(brief).not.toMatch(/like (Stripe|Notion|Linear|Apple)|inspired by/i);
   });
@@ -480,7 +480,7 @@ describe('the host (13 · 13 → 17)', async () => {
     expect(asked).toHaveLength(1);
     expect(asked[0].opts).toEqual({ send: true, origin: 'ds-make' });
     expect(asked[0].text).toContain(`"""${SENTENCE}"""`);
-    expect(asked[0].text).toContain('maude design ds draft studio-site');
+    expect(asked[0].text).toContain('/design:setup-ds studio-site --app');
     expect(toasts[0]).toBe(MAKE_WORDS.started('Studio site'));
     expect(q(host, 'ds-make')).toBeNull();
     // the studio learns of the system a moment later; the canvas opens then, once
@@ -493,6 +493,20 @@ describe('the host (13 · 13 → 17)', async () => {
             ...CFG.designSystems,
             { name: 'studio-site', label: 'Studio site', path: 'system/studio-site' },
           ],
+        })
+      )
+    );
+    // its name alone is not its canvas: opening now would show the old specimen view, saying it is empty
+    expect(opened).toEqual([]);
+    await act(async () =>
+      (host as unknown as { __root: Root }).__root.render(
+        mounted({
+          ...CFG,
+          designSystems: [
+            ...CFG.designSystems,
+            { name: 'studio-site', label: 'Studio site', path: 'system/studio-site' },
+          ],
+          dsConverted: { 'studio-site': true },
         })
       )
     );
@@ -606,7 +620,7 @@ describe('the host (13 · 13 → 17)', async () => {
     // it became the default: the existing canvases are offered one review, quietly
     expect(asked).toEqual([{ kind: 'switch', to: 'studio-site', scope: 'all', quiet: true }]);
     expect(toasts[0]).toBe(
-      'Studio site is now the style for new canvases. Still missing: the logo or the icons are missing, the components are not all drawn.'
+      'Studio site is now this project’s style. Canvases without a style of their own follow it. Still missing: the logo or the icons are missing, the components are not all drawn.'
     );
     // made: no card any more
     expect(q(host, 'ds-make-ready')).toBeNull();

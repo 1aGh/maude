@@ -29,7 +29,6 @@ export const CELL_UNSERVED = Object.freeze([
   '/_api/thumbs/want', // cells render no pictures (V2-1.17 R7)
   '/_api/pins', // one member's pins would become everyone's
   '/_api/sync/trash', // the per-Mac quarantine list; a cell's checkout is the operator's
-  '/_api/project/undo-stack', // personal undo is this Mac's
   '/_api/asset-state', // the per-Mac asset ledger
   '/_api/votes', // board votes are the hub's (S9.13)
   '/_api/agents', // which AI agents this Mac has (universal ACP B6); a cell runs no local AI

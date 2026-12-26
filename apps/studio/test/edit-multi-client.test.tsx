@@ -70,14 +70,24 @@ describe('which bar a selection gets', () => {
   });
 });
 
+const ALIGN_KEYS: Record<string, string> = {
+  'align.left': '⌥A',
+  'align.hcentre': '⌥H',
+  'align.right': '⌥D',
+  'align.top': '⌥W',
+  'align.vmiddle': '⌥V',
+  'align.bottom': '⌥S',
+};
+
 describe('the registry rows', () => {
-  test('every arrange action and object.rotate is a canvas action for Can edit, with no chord', () => {
+  test('every arrange action and object.rotate is a canvas action for Can edit; the six aligns have Figma’s ⌥ chords', () => {
     for (const id of [...ARRANGE_ACTIONS, 'object.rotate']) {
       const def = ACTIONS_BY_ID.get(id as never);
       expect(def, id).toBeTruthy();
       expect(def?.exec).toBe('canvas');
       expect(def?.enabled?.minRole).toBe('edit');
-      expect(def?.keys ?? []).toEqual([]);
+      const chords = (def?.keys ?? []).map((k) => k.chord);
+      expect(chords, id).toEqual(ALIGN_KEYS[id] ? [ALIGN_KEYS[id]] : []);
     }
     expect(isArrangeAction('align.left')).toBe(true);
     expect(isArrangeAction('object.lock')).toBe(false);

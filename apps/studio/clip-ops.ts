@@ -582,7 +582,7 @@ export function applyInsertClipAt(
   const titleText =
     opts.mediaTag === 'Title'
       ? `\n${indent}  <AbsoluteFill style={{ display: 'grid', placeItems: 'center', pointerEvents: 'none' }}>` +
-        `\n${indent}    <div style={{ color: 'white', fontSize: 64, fontWeight: 700, textShadow: '0 2px 24px rgba(0,0,0,0.55)', pointerEvents: 'auto' }}>{${JSON.stringify(String(opts.src || 'Title'))}}</div>` +
+        `\n${indent}    <div style={{ color: 'white', fontFamily: 'var(--font-display, var(--font-body, system-ui, -apple-system, sans-serif))', fontSize: 64, fontWeight: 700, textShadow: '0 2px 24px rgba(0,0,0,0.55)', pointerEvents: 'auto' }}>{${JSON.stringify(String(opts.src || 'Title'))}}</div>` +
         `\n${indent}  </AbsoluteFill>\n${indent}`
       : null;
   const mediaText = opts.placeholder

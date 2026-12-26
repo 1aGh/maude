@@ -280,6 +280,7 @@ function reattach(c: CommentRecord, p: Omit<AddPayload, 'file' | 'text'>): void 
   Object.assign(c, elementAnchorFields(p));
   if (keep.world) c.world = keep.world;
   if (keep.artboard) c.artboard = keep.artboard;
+  if (keep.spot) c.spot = keep.spot;
 }
 
 /**

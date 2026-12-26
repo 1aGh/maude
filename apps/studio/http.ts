@@ -2471,6 +2471,7 @@ export function createHttp(
       }),
     },
     projectUndo: {
+      ownOnly: isWorkspaceMode,
       control: () => ctx.syncControl?.current?.() ?? null,
       designRel: ctx.paths.designRel,
       emit: (e, p) => ctx.bus.emit(e, p),

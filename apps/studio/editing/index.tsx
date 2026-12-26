@@ -39,10 +39,13 @@ import {
   editChromeShown,
   useDropSelectionOnLeaveEdit,
 } from './edit-chrome-gate.tsx';
+import { ElementMarquee } from './element-marquee.tsx';
 import { EmptyArtboardReporter } from './empty-reporter.tsx';
 import { FinderDrop } from './finder-drop.tsx';
 import { goInside, KeyboardLayer, useKeyboardModality } from './focus-model.tsx';
+import { FreeDrag } from './free-drag.tsx';
 import { GapBands } from './gap-bands.tsx';
+import { GoneSelection } from './gone-selection.tsx';
 import { HoldRings } from './hold-rings.tsx';
 import { ImageDrop } from './image-drop.tsx';
 import {
@@ -58,9 +61,11 @@ import {
   isConstrainAction,
   isLayoutAction,
   LAYOUT_ACTIONS,
+  REORDER_ACTION,
   reorderKeyAction,
   runConstrainAction,
   runLayoutAction,
+  runReorderAction,
 } from './layout-actions.ts';
 import { LockBadge } from './lock-badge.tsx';
 import { MinimapContext } from './minimap-context.tsx';
@@ -76,6 +81,7 @@ import { PlaceImage } from './place-image.tsx';
 import { layoutOpsDeps, ReorderSlot } from './reorder-slot.tsx';
 import { RotateHandle } from './rotate-handle.tsx';
 import { EditingSelection, stampedParent, stepOut } from './selection.tsx';
+import { SelectionKeys } from './selection-keys.tsx';
 import { INSERT_PRESET_ACTION, SizeGhost } from './size-ghost.tsx';
 import { StickyName } from './sticky-name.tsx';
 import { OrderBadges } from './tab-order.tsx';
@@ -104,6 +110,8 @@ export const EDITING_ACTIONS = [
   ...LAYOUT_ACTIONS,
   // S2.11b — the Position row's pins: one object.constrain with the measured box
   CONSTRAIN_ACTION,
+  // a row dropped in Layers: before, after or inside another object
+  REORDER_ACTION,
   // S2.12 — text: language, case, style (use / reset / detach); `text.set` is the caret's commit
   ...TEXT_ACTIONS,
   // S2.17 — an instance: swap its variant / component, Reset, Detach (the inspector's blocks, ⌘K)
@@ -209,6 +217,8 @@ export function EditingLayer() {
           const { refs, params } = instanceParams(m.params);
           void runInstanceAction(m.id, selRef.current, refs, params, instanceOpDeps.current);
         }
+      } else if (m.id === REORDER_ACTION) {
+        if (!isReadOnlyCanvas()) void runReorderAction(m.params);
       } else if (isConstrainAction(m.id)) {
         if (!isReadOnlyCanvas()) void runConstrainAction(m.params, selRef.current);
       } else if (m.id === 'object.step-out') {
@@ -342,6 +352,12 @@ export function EditingLayer() {
         {/* S2.11 — the gap / padding bands of an auto layout, the token ruler a gap drag shows, the
             slot a reordered card opens, and the pin guides of a freely placed object */}
         <GapBands readOnly={ro} />
+        {/* objects placed freely: the drag (guides, ⇧, ⌥, into another frame), and the box that selects them */}
+        <FreeDrag readOnly={ro} />
+        <ElementMarquee readOnly={ro} />
+        {/* ⌫ ⌘D arrows on several objects at once; a number sets the opacity */}
+        <GoneSelection />
+        {editChrome ? <SelectionKeys readOnly={ro} /> : null}
         <TokenRuler />
         <ReorderSlot />
         <PinGuides readOnly={ro} />

@@ -29,7 +29,11 @@ beforeAll(() => {
   GlobalRegistrator.register();
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
-    if (init?.body) posts.push(JSON.parse(init.body));
+    // one request carries the whole gesture: its other properties are in `also`
+    if (init?.body) {
+      const { also = [], ...first } = JSON.parse(init.body);
+      posts.push(first, ...also);
+    }
     return new Response(JSON.stringify({ ok: true, previous: null }), { status: 200 });
   }) as never;
 });

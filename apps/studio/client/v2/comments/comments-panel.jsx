@@ -14,7 +14,7 @@ import { StIcon } from '../../shell/icons.jsx';
 import { Spark } from '../ai/icons.jsx';
 import { Person } from '../share/person.jsx';
 import { authorFace } from '../../../comments/author-face.ts';
-import { basename, displayName } from '../../shell/util.js';
+import { canvasName } from '../../shell/util.js';
 import { rovingTabKey } from '../shell/modal-focus.js';
 import { Confetti, copy, Empty } from '../empty/index.js';
 import { fetchMentionPeople } from './comment-client.js';
@@ -32,7 +32,7 @@ import {
 
 /** Test-id slug of a canvas path (`.design/ui/a b.tsx` → `a-b`). */
 export const groupSlug = (file) =>
-  displayName(basename(file))
+  canvasName(file)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'canvas';
@@ -257,7 +257,7 @@ export function CommentsPanel({
   const active = asFilter(filter);
   const counts = countsOf(commentsByFile, me);
   const groups = groupThreads(commentsByFile, active, { me, activePath, now });
-  const canvasLabel = (file) => displayName(basename(file));
+  const canvasLabel = (file) => canvasName(file);
   const kind = emptyKind(active, counts);
   const others = useOthers(viewer && groups.length === 0 && kind === 'none', me);
 

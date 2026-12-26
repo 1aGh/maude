@@ -31,7 +31,7 @@ const ALLOW: readonly { file: string; rule: string; text: RegExp; why: string }[
   {
     file: 'ds/make-model.js',
     rule: 'i',
-    text: /The brief, as I wrote it|say what you read and what you/,
+    text: /The brief, as I wrote it|[Ss]ay what you read and what you/,
     why: 'S10.16b: the brief the person hands the AI chat is written in their voice ("I pick one"), a prompt for the agent, never chrome',
   },
   {

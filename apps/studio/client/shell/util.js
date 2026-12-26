@@ -168,6 +168,27 @@ export function displayName(name) {
   return base === DS_CANVAS_SLUG ? 'Design system' : base;
 }
 
+// The names people typed that a file name cannot hold ("Úvodní obrazovka" in `Uvodni obrazovka.tsx`), by
+// repo-relative path. Replaced with every tree load (use-project-data.jsx), which also redraws the shell.
+let canvasTitles = {};
+export function setCanvasTitles(map) {
+  // some lists name a canvas from the design root ("ui/A.tsx"), without the root itself
+  canvasTitles = {};
+  for (const [p, title] of Object.entries(map ?? {})) {
+    canvasTitles[p] = title;
+    canvasTitles[p.slice(p.indexOf('/') + 1)] = title;
+  }
+}
+
+/** The title of a canvas whose file name says less than the person typed, else null. */
+export const canvasTitleOf = (path) => canvasTitles[path] ?? null;
+
+/** A canvas's name as people see it, from its path. */
+export function canvasName(path) {
+  if (!path) return '';
+  return canvasTitles[path] ?? displayName(path.slice(path.lastIndexOf('/') + 1));
+}
+
 // Primary base = name with the canvas extension stripped. `Canvas Viewport.tsx`
 // → `Canvas Viewport`. A sidecar belongs to that primary when its name starts
 // with `<base>.` — so `Canvas Viewport.meta.json` and `Canvas Viewport.css`

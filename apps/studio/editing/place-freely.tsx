@@ -21,7 +21,7 @@ import type { PinH, PinV } from '../edit-ops/words-css.ts';
 import { frameCaf, frameRaf } from '../frame-clock.ts';
 import type { CommandRecord } from '../undo-stack.ts';
 import { useSelectionSet } from '../use-selection-set.tsx';
-import { type RectLike, worldScaleOf } from './arrange.ts';
+import { borderPx, type RectLike, worldScaleOf } from './arrange.ts';
 import { type EditOpAsk, editOpRecord, runEditOp } from './edit-op.ts';
 import { refOfElement } from './object-actions.ts';
 import { stampedParent } from './selection.tsx';
@@ -95,7 +95,7 @@ export function measurePlacement(
   const box = placeBox({
     child: at ?? el.getBoundingClientRect(),
     frame: frame.getBoundingClientRect(),
-    frameBorder: { left: frame.clientLeft, top: frame.clientTop },
+    frameBorder: { left: borderPx(frame, 'left'), top: borderPx(frame, 'top') },
     margin: { left: px(cs.marginLeft), top: px(cs.marginTop) },
     scale: k,
     boxSizing: cs.boxSizing,
@@ -303,6 +303,17 @@ function ensureStyles(): void {
   document.head.appendChild(s);
 }
 
+/** Where `left: 0; top: 0` is in a frame: inside its border, which X and Y do not count. */
+function paddingBox(frame: HTMLElement, scale: number): RectLike {
+  const r = frame.getBoundingClientRect();
+  return {
+    left: r.left + borderPx(frame, 'left') * scale,
+    top: r.top + borderPx(frame, 'top') * scale,
+    width: frame.clientWidth * scale || r.width,
+    height: frame.clientHeight * scale || r.height,
+  };
+}
+
 /** The guides for the one selected object that is placed freely and pinned; [] otherwise. */
 export function guidesFor(el: HTMLElement, win: Window = window): PinGuide[] {
   if (!isPlacedFreely(win.getComputedStyle(el).position)) return [];
@@ -310,12 +321,8 @@ export function guidesFor(el: HTMLElement, win: Window = window): PinGuide[] {
   if (!pins.top && !pins.right && !pins.bottom && !pins.left) return [];
   const frame = (stampedParent(el) ?? el.closest('.dc-artboard-body')) as HTMLElement | null;
   if (!frame) return [];
-  return pinGuides(
-    el.getBoundingClientRect(),
-    frame.getBoundingClientRect(),
-    pins,
-    worldScaleOf(el)
-  );
+  const scale = worldScaleOf(el);
+  return pinGuides(el.getBoundingClientRect(), paddingBox(frame, scale), pins, scale);
 }
 
 export function PinGuides({ readOnly }: { readOnly?: boolean }) {

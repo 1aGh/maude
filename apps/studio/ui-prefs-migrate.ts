@@ -105,6 +105,10 @@ export const KEY_CLASS: Readonly<Record<string, KeyRule>> = {
   },
   'mdcc-usage-tour-seen': { class: 'rekeyed', note: 'Re-keyed: v2 `seen` starts empty (D20).' },
   'mdcc-collab-tour-seen': { class: 'rekeyed', note: 'Re-keyed: v2 `seen` starts empty (D20).' },
+  'maude-left-tab': {
+    class: 'v2-new',
+    note: 'layers|assets|empty: the left tab beside Canvases that was open last, so a reload brings the panel back.',
+  },
   'maude-mode-hint-seen': { class: 'rekeyed', note: 'Re-keyed: v2 `seen` starts empty (D20).' },
   'mdcc-whatsnew-seen': {
     class: 'kept',

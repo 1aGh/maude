@@ -221,6 +221,36 @@ export function axisFromCss(
   return { mode: 'fixed', px: n ? Number.parseFloat(n[1]) : null };
 }
 
+/** How an object with NO size of its own on `axis` is sized, from how it is laid out. `null` = it cannot be told (a
+ *  class may size it): the inspector then says the number it has. */
+export function autoAxisMode(
+  axis: SizeAxis,
+  o: {
+    css: Record<string, string>;
+    display?: string;
+    position?: string;
+    tag?: string;
+    hasClasses?: boolean;
+    parent?: ParentLayout;
+    parentAlign?: string;
+  }
+): 'hug' | 'fill' | null {
+  if (o.hasClasses) return null;
+  if (/^(img|svg|video|canvas|picture|input|button|select|textarea)$/.test(o.tag ?? ''))
+    return 'hug';
+  if (/^(absolute|fixed)$/.test(o.position ?? '')) {
+    const [a, b] = axis === 'width' ? ['left', 'right'] : ['top', 'bottom'];
+    return o.css[a] && o.css[b] ? 'fill' : 'hug';
+  }
+  if (isFlexParent(o.parent)) {
+    if (isMainAxis(axis, o.parent)) return 'hug';
+    const align = (o.css['align-self'] || o.parentAlign || 'normal').trim();
+    return align === 'stretch' || align === 'normal' || align === 'auto' ? 'fill' : 'hug';
+  }
+  if (axis === 'height') return 'hug';
+  return /^inline/.test(o.display ?? '') ? 'hug' : 'fill';
+}
+
 export function sizeToCss(s: SizeWords, parent?: ParentLayout): CssPatch {
   return {
     ...axisToCss('width', s.width, parent),

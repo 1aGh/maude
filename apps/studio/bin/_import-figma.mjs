@@ -84,7 +84,7 @@ import {
 import { CodegenError, CodegenSession } from '../figma/codegen-client.ts';
 import { commentsToPins } from '../figma/comments-to-pins.ts';
 import { commentStrokeId, commentsToStrokes, indexNodes } from '../figma/comments-to-strokes.ts';
-import { decodeFigArchive, FigDecodeError } from '../figma/fig-decode.ts';
+import { decodeFigArchive, decodeFigClipboard, FigDecodeError } from '../figma/fig-decode.ts';
 import { artToSvg } from '../figma/fig-vector.ts';
 import { readFigZip } from '../figma/fig-zip.ts';
 import { strokesIntoOps } from '../figma/into-board.ts';
@@ -653,13 +653,22 @@ export function decodeLocalFig(path, fileKeyOverride = null) {
   } catch (err) {
     throw new ImportFigmaError(4, `cannot read ${path}: ${err.code ?? err.message}`);
   }
+  return decodeFigBytes(bytes, fileKeyOverride);
+}
+
+/** A `.fig` / `.jam` archive, or the bare container Figma's ⌘C puts on the clipboard, as the normalized document. */
+export function decodeFigBytes(bytes, fileKeyOverride = null) {
   if (fileKeyOverride !== null && !/^[A-Za-z0-9]{10,64}$/.test(fileKeyOverride)) {
     throw new ImportFigmaError(2, 'invalid --file-key (want [A-Za-z0-9]{10,64})');
   }
   const fileKey =
     fileKeyOverride ?? `fig${createHash('sha256').update(bytes).digest('hex').slice(0, 29)}`;
+  const raw = new Uint8Array(bytes);
+  const archived = raw[0] === 0x50 && raw[1] === 0x4b; // "PK"
   try {
-    const { document, report, vectors } = decodeFigArchive(new Uint8Array(bytes), { fileKey });
+    const { document, report, vectors } = archived
+      ? decodeFigArchive(raw, { fileKey })
+      : decodeFigClipboard(raw, { fileKey });
     // The archive stays open: image fills resolve out of `images/<imageRef>`
     // rather than over `/v1/images` (DDR-221 D6 — no expiry, no rate limit, no
     // SSRF surface, because there is no request).
@@ -671,12 +680,45 @@ export function decodeLocalFig(path, fileKeyOverride = null) {
       vectors,
       fileKey,
       surface: document.surface,
-      zip: readFigZip(new Uint8Array(bytes)),
+      // a clipboard copy carries no pictures: every lookup misses and is reported
+      zip: archived ? readFigZip(raw) : { get: () => undefined },
     };
   } catch (err) {
     if (err instanceof FigDecodeError) throw new ImportFigmaError(4, err.message);
     throw err;
   }
+}
+
+/**
+ * The studio's offline door: the bytes of a `.fig` the person chose (or of a Figma ⌘C) → ONE new canvas, each frame an
+ * artboard made of layers. No network, no token. A board file has no frames; it goes the FigJam way, from its link.
+ */
+export async function importFigFile({
+  bytes,
+  root,
+  designRootRel = '.design',
+  folder = '',
+  name = /** @type {string | null} */ (null),
+}) {
+  const local = decodeFigBytes(bytes);
+  if (local.surface === 'board') throw new ImportFigmaError(3, 'a FigJam file has no frames');
+  const r = await importFrames({
+    root,
+    designRootRel,
+    local,
+    oneCanvas: true,
+    folder,
+    name: name ?? 'From Figma',
+  });
+  const designRoot = join(root, designRootRel);
+  const dispositions = r.reports.flatMap((rep) => rep.entries);
+  return {
+    canvas: relative(designRoot, r.written[0].path).split(sep).join('/'),
+    canvases: r.canvasCount,
+    artboards: r.frameCount,
+    assets: { resolved: r.resolvedAssets, pending: r.pendingExports },
+    dispositions,
+  };
 }
 
 /**

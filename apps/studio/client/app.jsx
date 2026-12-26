@@ -203,9 +203,8 @@ import {
   isModuleCanvasPath,
 } from './shell/constants.js';
 import {
-  basename,
   buildTree,
-  displayName,
+  canvasName,
   filterTree,
   groupBySidecar,
   layersTreeSig,
@@ -1758,7 +1757,7 @@ function ShellProjectPill() {
     activePath,
     // S9.21 — Ask to edit names the open canvas designRoot-relative (the hub keys a grant that way)
     designRel: cfg?.designRel,
-    canvasName: displayName(basename(activePath || '')),
+    canvasName: canvasName(activePath),
     toast: (m, ok, action, extra) => shellToast(m, ok, action, extra),
     postToActiveCanvas,
     openPanelExclusive,
@@ -1975,7 +1974,8 @@ function ShellProjectPill() {
   // serves one project (no dashboard to go back to — the v1 link was absent there too).
   const unseenNews = whatsNew.unseen.length;
   const timelineKept = useTimelineKept(); // S7.7 — ⇧⌘T's check mark is "kept open", not "the island is up"
-  const noDashboard = isCloudTab && !cfg.cloud.dashboardUrl;
+  // nor in a plain browser tab on this Mac: Home is the desktop app's, and the row did nothing
+  const noDashboard = isCloudTab ? !cfg.cloud.dashboardUrl : !isNativeApp();
   // …and who you are, with the way to stop being them: the account row carries the account's email.
   const cloudUser = isCloudTab ? cfg.cloud.user || null : null;
   const state = useMemo(
@@ -2054,7 +2054,7 @@ function ShellProjectPill() {
       <ProjectPill
         pillRef={pillRef}
         project={project || cfg?.cloud?.projectName || ''}
-        canvas={canvasOpen ? displayName(basename(activePath)) : ''}
+        canvas={canvasOpen ? canvasName(activePath) : ''}
         ctx={ctx}
         state={state}
         run={(id) => menuRunner.run(id)}
@@ -3587,7 +3587,7 @@ function ShellTree() {
         <OrderNotesMount
           key={activePath}
           path={activePath}
-          canvasName={displayName(basename(activePath))}
+          canvasName={canvasName(activePath)}
           onClose={() => setOrderNotesOpen(false)}
         />
       ) : null}

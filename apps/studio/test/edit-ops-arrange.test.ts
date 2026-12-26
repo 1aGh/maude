@@ -225,7 +225,7 @@ describe('align / distribute refusals', () => {
     const r = bad(await h.run('align.left', T3, { items: POST_ITEMS }));
     expect(r.code).toBe('locked');
   });
-  test('a style the file computes cannot be written', async () => {
+  test('a shared style is kept; the object gets its own place after it', async () => {
     const h = harness(
       POST.replace(
         'style={{ position: "absolute", left: "70px", top: "200px", width: 600, height: 40 }}',
@@ -233,8 +233,8 @@ describe('align / distribute refusals', () => {
       ),
       'post'
     );
-    const r = bad(await h.run('align.left', T3, { items: POST_ITEMS }));
-    expect(r.code).toBe('invalid');
+    good(await h.run('align.left', T3, { items: POST_ITEMS }));
+    expect(h.src()).toContain('style={{ ...dynamic, left:');
   });
 });
 

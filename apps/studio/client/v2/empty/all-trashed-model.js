@@ -13,6 +13,7 @@
 // told what to draw (`trashed-artboards`), it never says what is in the Trash.
 // Words follow CONTRACT §3 (artboard, "moved to the trash") and §4 (counts read for 1 and for many; "You").
 
+import { canvasTitleOf } from '../../shell/util.js';
 import { trashRestoreRequest } from '../../../history/surface-requests.ts';
 
 /** The app shell relays the bus's `trash:changed { seq }` as this window event (S1.8's `use-trash.js`). */
@@ -66,9 +67,8 @@ export function whoWord(item) {
   return 'Someone';
 }
 
-/** "four" for the sentence ("moved all four"); one artboard reads "of it", past ten the digits. */
+/** "four" for the sentence ("moved all four"); past ten the digits. */
 export function countWord(n) {
-  if (n === 1) return 'of it';
   return n >= 2 && n < COUNT_WORDS.length ? COUNT_WORDS[n] : String(n);
 }
 
@@ -93,10 +93,12 @@ export function canvasTrashedItems(items, canvasPath) {
 /** The canvas's name for the card: no folder, no extension. */
 export function canvasNameOf(path) {
   return (
+    canvasTitleOf(path) ||
     String(path || '')
       .split('/')
       .pop()
-      .replace(/\.(tsx|jsx|html)$/i, '') || 'This canvas'
+      .replace(/\.(tsx|jsx|html)$/i, '') ||
+    'This canvas'
   );
 }
 
@@ -116,7 +118,8 @@ export function allTrashedModel(items, canvasPath, now = Date.now()) {
     vars: {
       canvas: canvasNameOf(canvasPath),
       who: whoWord(newest),
-      countWord: countWord(mine.length),
+      what: mine.length === 1 ? 'its last artboard' : `all ${countWord(mine.length)}`,
+      back: mine.length === 1 ? 'it back where it was' : 'them back where they were',
       ago: agoWord(newest.at, now),
       count: mine.length,
     },

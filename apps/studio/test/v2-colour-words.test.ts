@@ -1,11 +1,7 @@
 // V2-8.5 C2 (04 modes R7 · 14 R4) — a colour the file wrote as a literal is said in words: the design system's own
 // token when one has that colour ("Page", "Ink"), else a plain word. Never `rgb(255, 255, 255)`.
 import { describe, expect, test } from 'bun:test';
-import {
-  colourWords,
-  plainColourWord,
-  rgbOf,
-} from '../client/v2/inspector/sections/colour-words.js';
+import { colourWords, rgbOf } from '../client/v2/inspector/sections/colour-words.js';
 
 const COLORS = ['--page', '--ink', '--accent'];
 const VALS: Record<string, string> = {
@@ -28,12 +24,11 @@ describe('colourWords', () => {
     expect(colourWords(`rgb(${rgb.join(', ')})`, COLORS, VALS)).toBe('Ink');
   });
 
-  test('with no token it is a plain colour word', () => {
+  test('with no token it is White, Black or its hex', () => {
     expect(colourWords('#ffffff', [], {})).toBe('White');
-    expect(colourWords('rgb(20, 24, 31)', [], {})).toBe('Black');
-    expect(colourWords('#808080', [], {})).toBe('Grey');
-    expect(colourWords('rgb(220, 40, 40)', [], {})).toBe('Red');
-    expect(colourWords('rgb(20, 90, 40)', [], {})).toBe('Dark green');
+    expect(colourWords('rgb(0, 0, 0)', [], {})).toBe('Black');
+    expect(colourWords('rgb(111, 78, 55)', [], {})).toBe('#6F4E37');
+    expect(colourWords('#f4f4f5', [], {})).toBe('#F4F4F5');
   });
 
   test('transparent is None; what is not a colour this reads is left to the caller', () => {
@@ -41,16 +36,5 @@ describe('colourWords', () => {
     expect(colourWords('rgba(0, 0, 0, 0)', COLORS, VALS)).toBe('None');
     expect(colourWords('currentColor', COLORS, VALS)).toBeNull();
     expect(colourWords('linear-gradient(red, blue)', COLORS, VALS)).toBeNull();
-  });
-
-  test('plainColourWord never names a code word', () => {
-    for (const rgb of [
-      [0, 0, 0],
-      [255, 255, 255],
-      [255, 0, 0],
-      [0, 0, 255],
-      [255, 200, 0],
-    ] as [number, number, number][])
-      expect(plainColourWord(rgb)).not.toMatch(/rgb|#|\(/);
   });
 });

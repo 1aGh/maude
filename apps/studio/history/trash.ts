@@ -136,6 +136,8 @@ const sameDay = (a: number, b: number) => {
  * "Jonas Novak"). Machines and the operator name no person: null.
  */
 export function displayNameOf(actor: string | null | undefined): string | null {
+  // a browser studio's one credential: an edit from before it said which member made it
+  if (actor === 'cell-loopback-sync') return 'Someone in the browser';
   if (!actor || /^local:/.test(actor) || actor === 'operator' || actor === 'anon') return null;
   const at = actor.indexOf('@');
   if (at < 0) return actor.slice(0, 80);

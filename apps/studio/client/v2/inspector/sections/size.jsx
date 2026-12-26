@@ -2,7 +2,7 @@
 // "Hug wraps the content, Fill takes the room the frame gives, Fixed is a number." Width and Height each pick
 // a word; Clip content is overflow. Writes go through the words → CSS writer and the existing /_api/edit-css.
 
-import { axisToCss, toWords } from '../../../../edit-ops/words-css.ts';
+import { autoAxisMode, axisToCss, toWords } from '../../../../edit-ops/words-css.ts';
 import { NumberField, Select, Toggle } from '../../../inspector-controls.jsx';
 import { useCssWrite } from '../css-write.js';
 import { registerSlot } from '../slots.js';
@@ -54,6 +54,20 @@ function Axis({ axis, words, world, parent, write, live, editable }) {
 export function SizeBody({ el, ctx }) {
   const { css, editable, parent, write, live } = useCssWrite(el, ctx);
   const words = toWords(css, { parent }).size;
+  // An object with no width of its own is not "Fixed": the layout sizes it, and the row says how.
+  for (const axis of ['width', 'height']) {
+    if (words[axis].mode !== 'fixed' || words[axis].px !== null) continue;
+    const mode = autoAxisMode(axis, {
+      css,
+      display: el?.computed?.display,
+      position: el?.computed?.position,
+      tag: el?.tag,
+      hasClasses: !!String(el?.classes ?? '').trim(),
+      parent,
+      parentAlign: el?.parentAlign,
+    });
+    if (mode) words[axis] = { mode };
+  }
   const world = worldSize(el);
   return (
     <>

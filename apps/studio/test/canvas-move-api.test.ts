@@ -662,7 +662,7 @@ describe('canvas rename and duplicate', () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ file: created.rel, toName }),
         });
-      const bad = await rename('../escape');
+      const bad = await rename('../');
       expect(bad.status).toBe(400);
       const r = await rename('After name');
       expect(r.status).toBe(200);

@@ -530,7 +530,10 @@ export const VIEW_ACTIONS: ActionDef[] = [
     label: 'Zoom to fit',
     kind: 'command',
     exec: 'canvas',
-    keys: [kb('⌘0', 'global', { inText: true, when: IN_CANVAS_ANY })],
+    keys: [
+      kb('⌘0', 'global', { inText: true, when: IN_CANVAS_ANY }),
+      kb('⇧1', 'global', { inText: false, alias: true, when: IN_CANVAS_ANY }), // Figma's
+    ],
     legacy: { menu: 'Fit to Screen', sheet: 'Fit · actual size' },
   },
   {
@@ -541,6 +544,15 @@ export const VIEW_ACTIONS: ActionDef[] = [
     // ⇧0, Figma's "Zoom to 100%" (V2-3.11: ⌘1…⌘9 pick a tab). Never in a text field: ⇧0 types ")".
     keys: [kb('⇧0', 'global', { inText: false, when: IN_CANVAS_ANY })],
     legacy: { menu: 'Actual Size · 100 %', sheet: 'Fit · actual size' },
+  },
+  {
+    // Figma's ⇧2: the selection fills the view. With nothing selected it is Zoom to fit.
+    id: 'view.zoom-selection',
+    label: 'Zoom to selection',
+    kind: 'command',
+    exec: 'canvas',
+    keys: [kb('⇧2', 'global', { inText: false, when: IN_CANVAS_ANY })],
+    search: { keywords: ['zoom', 'focus', 'selected', 'fit'] },
   },
   {
     // No key: the embed view frames one artboard on load (DDR-247, `&artboard=<id>`) over the

@@ -393,6 +393,14 @@ export function seedOf(e: IdElement): IdSeed {
   return { tag: e.tag, dcElement: e.dcElement, text: e.text, className: e.className };
 }
 
+/** The seed of a COPY of `e`: an element whose source says nothing but its tag (a drawn shape) keeps the word of
+ *  its original's id — a copied `rectangle` is `rectangle-2`, not `div`. */
+export function copySeedOf(e: IdElement): IdSeed {
+  const seed = seedOf(e);
+  if (!e.id || seed.dcElement || seed.text || seed.className) return seed;
+  return { ...seed, dcElement: e.id.replace(/-\d+$/, '') };
+}
+
 // ── source helpers for writers ────────────────────────────────────────────────────────────
 
 /**

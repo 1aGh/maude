@@ -47,6 +47,7 @@ test('the replayed chords are exactly the canvas actions with only a key handler
     'select.all',
     'ui.step-back', // S3.14 — esc with the shell focused: the canvas climbs its own ladder first
     'view.jump-artboard',
+    'view.zoom-selection', // ⇧2 with the shell focused: only the canvas knows the box
   ]);
   expect(replayActionKey('object.enter')).toBe(false);
   expect(replayActionKey(undefined)).toBe(false);

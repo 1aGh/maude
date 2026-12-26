@@ -320,7 +320,7 @@ describe('/_api/canvas — POST round-trip', () => {
     }
   });
 
-  test('rejects a traversal name with 400 and writes nothing', async () => {
+  test('a traversal name stays inside the project', async () => {
     const { root, designRoot } = makeSandbox();
     const port = nextPort();
     const proc = await bootServer(root, port);
@@ -330,8 +330,9 @@ describe('/_api/canvas — POST round-trip', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: '../../escape' }),
       });
-      expect(r.status).toBe(400);
-      // No file landed anywhere near the design root's parent.
+      // dots and slashes are not part of a file name; the words left over are
+      expect(r.status).toBe(201);
+      expect((await r.json()).file).toMatch(/ui\/escape\.tsx$/);
       expect(existsSync(join(designRoot, '..', 'escape.tsx'))).toBe(false);
     } finally {
       await killProc(proc);

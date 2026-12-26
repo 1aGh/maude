@@ -94,7 +94,10 @@ export function siblingNames(tree, dir, selfPath) {
   for (const c of folder?.canvases || []) {
     if (c.path === selfPath) continue;
     out.add(fold(c.name));
-    const key = closeKey(c.name);
+    // a titled canvas ("Úvod" in `Uvod.tsx`) holds the name of its file too
+    const file = c.file ? c.file.replace(/\.(tsx|html?)$/i, '') : c.name;
+    out.add(fold(file));
+    const key = closeKey(file);
     if (!out.closeKeys.has(key)) out.closeKeys.set(key, c.name);
   }
   return out;
@@ -108,10 +111,20 @@ export function siblingNames(tree, dir, selfPath) {
  *                                when it is non-empty and does not collide with a sibling
  *  { kind: 'rename', name }      send `name`
  * `siblings` is a Set of folded names (see `siblingNames`).
+ * `titled` — the name of a canvas, not of a folder: letters the file name cannot hold are kept as the
+ * canvas's title (server `readCanvasName`), so only a name with nothing left for the file is refused.
  */
-export function checkRename({ draft, current, siblings = new Set() }) {
+export function checkRename({ draft, current, siblings = new Set(), titled = false }) {
   const name = norm(draft);
   if (!name || name === norm(current)) return { kind: 'keep' };
+  if (titled && !ALLOWED_NAME_RE.test(name)) {
+    if ([...name].length > RENAME_MAX) return { kind: 'error', error: RENAME_WORDS.long };
+    const file = suggestName(name);
+    if (file && !file.startsWith('_')) {
+      const v = checkRename({ draft: file, current: '', siblings });
+      return v.kind === 'rename' ? { kind: 'rename', name } : v;
+    }
+  }
   if (!ALLOWED_NAME_RE.test(name)) {
     const folded = suggestName(name);
     const collides =

@@ -33,6 +33,13 @@ export default function NameDialog({
     inputRef.current?.select?.();
   }, []);
 
+  // a refused name is there to be changed
+  useEffect(() => {
+    if (!error) return;
+    inputRef.current?.focus?.();
+    inputRef.current?.select?.();
+  }, [error]);
+
   const submit = (e) => {
     e?.preventDefault?.();
     if (busy || !name) return;
@@ -62,7 +69,8 @@ export default function NameDialog({
             className="input"
             value={value}
             maxLength={60}
-            disabled={busy}
+            // not `disabled`: a disabled field drops the caret, and after a refusal neither ↵ nor esc was heard
+            readOnly={busy}
             data-testid="name-dialog-input"
             onChange={(e) => setValue(e.target.value)}
           />

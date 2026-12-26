@@ -51,7 +51,6 @@ const isObj = (v) => !!v && typeof v === 'object';
 const str = (v) => (typeof v === 'string' ? v : null);
 
 async function defaultRequest(method, url, body) {
-  // #204 R — a workspace cell has no personal undo: its stack is not asked
   const r = await fetchIfServed(url, {
     method,
     ...(body !== undefined

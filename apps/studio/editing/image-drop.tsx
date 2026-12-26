@@ -24,6 +24,7 @@ import { type Selection, useSelectionSet } from '../use-selection-set.tsx';
 import type { AssetDrag } from './asset-drag.ts';
 import { containerAt } from './draw-tools.tsx';
 import { type EditOpAsk, editOpRecord, runEditOp } from './edit-op.ts';
+import { placesFreely } from './free-drag.tsx';
 import { refOfElement, selectWhenRendered } from './object-actions.ts';
 import { isLockedDom } from './selection.tsx';
 
@@ -65,9 +66,27 @@ export function askForDrop(drag: AssetDrag, target: DropTarget): EditOpAsk {
 }
 
 /** What the canvas tells the shell a drop at (x, y) lands on — kind and ref only; null when nothing may take it. */
-export function dropTargetMessage(t: DropTarget | null): AssetDropTarget | null {
+export function dropTargetMessage(
+  t: DropTarget | null,
+  at?: { x: number; y: number }
+): AssetDropTarget | null {
   if (!t || isLockedDom(t.el)) return null;
-  if (t.kind === 'artboard') return { kind: 'artboard', artboard: t.artboard };
+  if (t.kind === 'artboard') {
+    const r = t.el.getBoundingClientRect();
+    if (!at || !(t.el.offsetWidth > 0) || !(r.width > 0) || !placesFreely(t.el))
+      return { kind: 'artboard', artboard: t.artboard };
+    const k = r.width / t.el.offsetWidth;
+    return {
+      kind: 'artboard',
+      artboard: t.artboard,
+      point: {
+        x: Math.round((at.x - r.left) / k),
+        y: Math.round((at.y - r.top) / k),
+        w: t.el.offsetWidth,
+        h: t.el.offsetHeight,
+      },
+    };
+  }
   if (!t.ref) return null;
   return {
     kind: t.kind,
@@ -167,7 +186,11 @@ export function ImageDrop({ readOnly }: { readOnly?: boolean }) {
         const t = isReadOnlyCanvas() ? null : dropTargetAt(document, m.x, m.y);
         if (t && isLockedDom(t.el)) showCanvasToast(LOCKED_LINE, 'info');
         window.parent.postMessage(
-          { dgn: 'asset-drop-target', requestId: m.requestId, target: dropTargetMessage(t) },
+          {
+            dgn: 'asset-drop-target',
+            requestId: m.requestId,
+            target: dropTargetMessage(t, { x: m.x, y: m.y }),
+          },
           '*'
         );
       } else if (m.dgn === 'asset-drop-done') {

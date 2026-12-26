@@ -9,6 +9,7 @@
 // A person whose only input is in the shell must not grey out after 3 minutes (Q9 idle is about the
 // person, not the iframe) — the activity ping is throttled and carries no content.
 
+import { canvasTitleOf } from '../../shell/util.js';
 import { useEffect, useMemo, useRef } from 'react';
 
 /** At most one "the person is active" ping per this long. */
@@ -16,6 +17,8 @@ export const ACTIVITY_PING_MS = 10_000;
 
 /** `/designs/Combine-kampan.tsx` → "Combine-kampan". */
 export function canvasLabelOf(activePath) {
+  const title = canvasTitleOf(activePath);
+  if (title) return title;
   const file = String(activePath ?? '')
     .split('/')
     .pop();

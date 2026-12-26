@@ -166,6 +166,8 @@ export function withPendingEvents(
 }
 
 export interface ProjectUndoDeps {
+  /** True where several people share this studio (a cell): an undo must name the asker's own steps. */
+  ownOnly?: () => boolean;
   /** `ctx.syncControl.current()` — null while no home answers. */
   control: () => ProjectUndoRuntime | null | undefined;
   /** `.design` — `canvas=<repoRel>` → the design-root-relative path history rows carry. */
@@ -447,6 +449,18 @@ export function createProjectUndoRoutes(deps: ProjectUndoDeps): RouteSpec[] {
         if (refused) return refused;
         const runtime = deps.control();
         const multi0 = !('actionId' in parsed.target);
+        // A browser studio undoes under one credential, so the hub cannot tell whose step this is; this child
+        // can: only the member's own steps (the ones their stack lists), never a teammate's.
+        if (deps.ownOnly?.()) {
+          const t = parsed.target;
+          const ids = 'actionId' in t ? [t.actionId] : 'actionIds' in t ? t.actionIds : null;
+          const mine = ids
+            ? await runtime?.acceptedHistory?.({ limit: 200, mine: true }).catch(() => null)
+            : null;
+          const own = new Set((mine as AcceptedHistoryRow[] | null)?.map((r) => r.actionId));
+          if (!ids?.every((id) => own.has(id)))
+            return json(403, { ok: false, reason: 'not-yours', code: 'forbidden' });
+        }
         if (multi0 && runtime?.chatUndoReady?.() === false) {
           // U22 — the probe already says this team server cannot: refused before the kernel.
           return json(409, { ok: false, reason: 'needs-hub-update', line: NEEDS_HUB_UPDATE });

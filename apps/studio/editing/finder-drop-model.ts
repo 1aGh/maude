@@ -103,11 +103,17 @@ export interface Landing {
 export function askForFinderDrop(
   assets: string[],
   target: { ref: { artboard: string; element: string } | null; artboard: string },
-  natural: { w: number; h: number } | null
+  natural: { w: number; h: number } | null,
+  /** an artboard whose objects are placed freely takes ONE photo where it was dropped (artboard px, its top left) */
+  at: { x: number; y: number } | null = null
 ): EditOpAsk {
   const params: Record<string, unknown> = { assets, mode: 'auto' };
   if (!target.ref) params.artboard = target.artboard;
   if (assets.length === 1 && natural) params.natural = natural;
+  if (at && !target.ref && assets.length === 1) {
+    params.mode = 'loose';
+    params.at = at;
+  }
   return { op: FINDER_PLACE_ACTION, targets: target.ref ? [target.ref] : [], params };
 }
 

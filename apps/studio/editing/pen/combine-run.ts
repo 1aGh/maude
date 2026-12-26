@@ -11,7 +11,7 @@ import { COMBINE_KINDS, type CombineKind } from '../../edit-ops/path-model.ts';
 import type { EditOpResult, ElementRef } from '../../edit-ops/types.ts';
 import type { CommandRecord } from '../../undo-stack.ts';
 import type { Selection } from '../../use-selection-set.tsx';
-import { type ObjectTarget, objectTargets } from '../arrange.ts';
+import { borderPx, type ObjectTarget, objectTargets } from '../arrange.ts';
 import { type EditOpAsk, editOpRecord, runEditOp } from '../edit-op.ts';
 
 export const COMBINE_ACTIONS = COMBINE_KINDS.map((k) => `shape.combine.${k}`);
@@ -48,8 +48,8 @@ export function measureOperand(el: HTMLElement, parent: HTMLElement): Operand {
   const h = r.height / s;
   const cs = getComputedStyle(el);
   return {
-    x: (r.left - pr.left - parent.clientLeft * s) / s,
-    y: (r.top - pr.top - parent.clientTop * s) / s,
+    x: (r.left - pr.left - borderPx(parent, 'left') * s) / s,
+    y: (r.top - pr.top - borderPx(parent, 'top') * s) / s,
     w,
     h,
     radii: [

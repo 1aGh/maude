@@ -3,6 +3,9 @@
 //   POST /_api/figma/frames         { url }                                → 200 { ok, surface, fileName, page, frames[], more }
 //   POST /_api/figma/import-frames  { url, frames[], folder?, name?, comments?, styles? }
 //                                                                          → 200 { ok, canvas, artboards, frames[], comments, tokens, assets, dispositions }
+//   POST /_api/figma/import-file?folder=&name=   the bytes of a .fig (or of a Figma ⌘C), as they are
+//                                                                          → 200 { ok, canvas, canvases, artboards, assets, dispositions }
+//                                   offline: no token, no request to Figma; the frames arrive as layers (DDR-221)
 //   400 { ok:false, reason: bad-request | bad-url | not-connected | …}   403 { ok:false, reason:'forbidden' }
 //   A FigJam link lists as { surface: 'board', frames: [] } — it lands through POST /_api/annotations/figjam (S4.16)
 //   502 { ok:false, reason: <FigmaApiError kind> }                       Figma did not answer
@@ -23,6 +26,8 @@ import type { Access } from '../access/scope.ts';
 import type { RouteSpec } from './table.ts';
 
 const MAX_BODY = 16 * 1024;
+/** A `.fig` larger than this is not a design a canvas could hold (the decoder has its own, tighter caps inside). */
+const MAX_FILE = 100 * 1024 * 1024;
 const MAX_FRAMES = 60;
 const FRAME_ID_RE = /^-?[0-9]{1,10}:[0-9]{1,10}(?:;[0-9:;-]{1,64})?$/;
 
@@ -85,6 +90,24 @@ type PicturesFn = (
   req: PicturesRequest & VerbArgs & { importer?: string }
 ) => Promise<Record<string, unknown>>;
 
+type FileFn = (
+  req: VerbArgs & { bytes: Uint8Array; folder: string; name: string | null }
+) => Promise<Record<string, unknown>>;
+
+/** "Úvod – v2.fig" → "Uvod v2": a name a canvas file can have, or null. */
+export function nameFromFile(raw: string | null): string | null {
+  const s = String(raw ?? '')
+    .replace(/\.(?:fig|jam)$/i, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9 _-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .trim()
+    .slice(0, 60);
+  return s || null;
+}
+
 export interface FigmaRouteDeps {
   /** the repo root and the design root relative to it — where the verb writes */
   root: string;
@@ -94,6 +117,7 @@ export interface FigmaRouteDeps {
   /** test seams; default = the verb (`bin/_import-figma.mjs`) */
   list?: ListFn;
   importPictures?: PicturesFn;
+  importFile?: FileFn;
   /** A canvas landed (the studio's change announcement), so the Canvases list shows it at once. */
   announce?: (canvasRel: string) => void;
   /**
@@ -141,6 +165,7 @@ export function createFigmaRoutes(deps: FigmaRouteDeps): RouteSpec[] {
   const list: ListFn = deps.list ?? (async (r) => (await verb()).listFigmaFrames(r));
   const pictures: PicturesFn =
     deps.importPictures ?? (async (r) => (await verb()).importFramePictures(r));
+  const fromFile: FileFn = deps.importFile ?? (async (r) => (await verb()).importFigFile(r));
   const refused = (req: Request): Response | null => {
     const access = deps.access(req);
     return access.canvasOnly || !access.can('edit', null)
@@ -192,6 +217,41 @@ export function createFigmaRoutes(deps: FigmaRouteDeps): RouteSpec[] {
           if (typeof r.canvas === 'string') deps.announce?.(r.canvas);
           return json(200, { ok: true, ...r });
         } catch (err) {
+          return figmaFailure(err);
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/_api/figma/import-file',
+      origin: 'main',
+      readOnly: 'refused',
+      handle: async (req) => {
+        const no = refused(req);
+        if (no) return no;
+        if (Number(req.headers.get('content-length')) > MAX_FILE)
+          return json(413, { ok: false, reason: 'too-large' });
+        const bytes = new Uint8Array(await req.arrayBuffer());
+        if (bytes.length > MAX_FILE) return json(413, { ok: false, reason: 'too-large' });
+        if (bytes.length < 16) return json(400, { ok: false, reason: 'not-a-fig' });
+        const q = new URL(req.url).searchParams;
+        const folder = q.get('folder') ?? '';
+        if (folder.length > 256) return json(400, { ok: false, reason: 'bad-request' });
+        try {
+          const r = await fromFile({
+            bytes,
+            folder,
+            name: nameFromFile(q.get('name')),
+            root: deps.root,
+            designRootRel: deps.designRel,
+          });
+          if (typeof r.canvas === 'string') deps.announce?.(r.canvas);
+          return json(200, { ok: true, ...r });
+        } catch (err) {
+          // 3 = nothing in it is a frame, 4 = not a file this reads: both are about the file, not about Figma
+          const code = (err as { code?: unknown } | null)?.code;
+          if (code === 3) return json(422, { ok: false, reason: 'no-frames' });
+          if (code === 4) return json(422, { ok: false, reason: 'not-a-fig' });
           return figmaFailure(err);
         }
       },

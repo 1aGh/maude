@@ -177,11 +177,15 @@ function u32le(b: Uint8Array, o: number): number {
   return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 }
 
-function decompress(chunk: Uint8Array, kind: 'schema' | 'data', max: number): Uint8Array {
+function decompress(
+  chunk: Uint8Array,
+  kind: 'schema' | 'data' | 'deflated data',
+  max: number
+): Uint8Array {
   try {
     // maxOutputLength is enforced BY the codec, so a bomb never allocates
     // (DDR-221 D4, measured: a 28 533:1 zstd bomb throws instead of expanding).
-    return kind === 'schema'
+    return kind !== 'data'
       ? inflateRawSync(chunk, { maxOutputLength: max })
       : zstdDecompressSync(chunk, { maxOutputLength: max });
   } catch (err) {
@@ -189,8 +193,8 @@ function decompress(chunk: Uint8Array, kind: 'schema' | 'data', max: number): Ui
       throw new FigDecodeError(`the ${kind} chunk decompresses past the ${max}-byte limit`);
     }
     throw new FigDecodeError(
-      kind === 'schema'
-        ? 'the schema chunk is not raw-deflate data'
+      kind !== 'data'
+        ? `the ${kind} chunk is not raw-deflate data`
         : 'the data chunk is not zstd data'
     );
   }
@@ -200,7 +204,11 @@ function decompress(chunk: Uint8Array, kind: 'schema' | 'data', max: number): Ui
  * Read `canvas.fig`'s framing. Every failure here refuses the file and names
  * the observed value, so diagnosis is one line rather than an afternoon.
  */
-export function readFigContainer(bytes: Uint8Array): FigContainer {
+export function readFigContainer(
+  bytes: Uint8Array,
+  /** the clipboard's copy of the same container may deflate its data chunk too */
+  opts: { deflatedData?: boolean } = {}
+): FigContainer {
   if (bytes.length > MAX_CANVAS_FIG_BYTES) {
     throw new FigDecodeError(
       `canvas.fig is ${bytes.length} bytes, over the ${MAX_CANVAS_FIG_BYTES}-byte limit`
@@ -248,7 +256,8 @@ export function readFigContainer(bytes: Uint8Array): FigContainer {
   // The zstd magic is checked up front so a swapped chunk order refuses with a
   // clear message instead of a confusing inflate failure.
   const d = chunks[1];
-  if (!(d.length >= 4 && d[0] === 0x28 && d[1] === 0xb5 && d[2] === 0x2f && d[3] === 0xfd)) {
+  const zstd = d.length >= 4 && d[0] === 0x28 && d[1] === 0xb5 && d[2] === 0x2f && d[3] === 0xfd;
+  if (!zstd && !opts.deflatedData) {
     throw new FigDecodeError('the data chunk is missing its zstd magic');
   }
 
@@ -257,7 +266,7 @@ export function readFigContainer(bytes: Uint8Array): FigContainer {
     prelude,
     version,
     schema: decompress(chunks[0], 'schema', MAX_SCHEMA_BYTES),
-    data: decompress(chunks[1], 'data', MAX_DATA_BYTES),
+    data: decompress(chunks[1], zstd ? 'data' : 'deflated data', MAX_DATA_BYTES),
     schemaSha256: createHash('sha256').update(chunks[0]).digest('hex'),
   };
 }
@@ -1113,9 +1122,26 @@ export function decodeFigArchive(archive: Uint8Array, opts: DecodeFigOptions): F
   }
 
   if (!canvas) throw new FigDecodeError(`archive has no ${CANVAS_ENTRY} entry`);
+  return decodeContainer(
+    readFigContainer(canvas),
+    opts,
+    readExportedAt(safeEntry(zip, META_ENTRY))
+  );
+}
 
-  const container = readFigContainer(canvas);
+/**
+ * Decode what ⌘C puts on the clipboard in Figma: the same container a `.fig` holds as `canvas.fig`, on its own — no
+ * archive around it, so no pictures (an image fill names a file only Figma has).
+ */
+export function decodeFigClipboard(bytes: Uint8Array, opts: DecodeFigOptions): FigDecodeResult {
+  return decodeContainer(readFigContainer(bytes, { deflatedData: true }), opts, undefined);
+}
 
+function decodeContainer(
+  container: FigContainer,
+  opts: DecodeFigOptions,
+  exportedAt: ReturnType<typeof readExportedAt> | undefined
+): FigDecodeResult {
   let schema: KiwiSchema;
   let message: Record<string, unknown> | undefined;
   try {
@@ -1157,7 +1183,7 @@ export function decodeFigArchive(archive: Uint8Array, opts: DecodeFigOptions): F
       containerVersion: container.version,
       containerVersionKnown: OBSERVED_CONTAINER_VERSIONS.has(container.version),
       schemaSha256: container.schemaSha256,
-      exportedAt: readExportedAt(safeEntry(zip, META_ENTRY)),
+      exportedAt,
       nodeCount,
       unmappedTypes: [...unmapped.entries()]
         .map(([type, count]) => ({ type, count }))

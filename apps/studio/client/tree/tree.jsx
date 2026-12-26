@@ -2,7 +2,7 @@
 
 import { setUpgradeOffers } from '../v2/ds/upgrade-offers.js';
 import {
-  displayName,
+  canvasName,
   filterTree,
   groupBySidecar,
   openCount,
@@ -228,7 +228,7 @@ export function FileRow({
   // are display-only — clicking them doesn't open anything; we leave the
   // click as no-op + cursor hint via `aria-disabled`.
   const inert = !isCanvas && !pKind;
-  const label = isCanvas ? displayName(file.name) : file.name;
+  const label = isCanvas ? canvasName(file.path) : file.name;
   // Delete only real canvases in a deletable group (onDelete is undefined for the
   // DS group + runtime files); the server enforces the rest.
   const canDelete = isCanvas && typeof onDelete === 'function' && kind !== 'runtime';
@@ -482,7 +482,7 @@ export function CanvasRow({
       >
         <StIcon name="chevron-right" className={'cv-chev' + (open ? ' is-open' : '')} size={13} />
       </span>
-      <span className="sh-row-name">{displayName(primary.name)}</span>
+      <span className="sh-row-name">{canvasName(primary.path)}</span>
       {experimentalKind === 'reconstructed-experimental' && (
         <span
           className="sh-row-exp-badge"
@@ -517,7 +517,7 @@ export function CanvasRow({
   );
   return (
     <FileTreeItem
-      label={displayName(primary.name)}
+      label={canvasName(primary.path)}
       row={row}
       selected={isSel}
       expanded={open}
@@ -529,8 +529,8 @@ export function CanvasRow({
             type="button"
             className="sh-row-menu-btn"
             data-testid={`tree-row-menu-${pathTestIdSlug(primary.path)}`}
-            title={`Actions for ${displayName(primary.name)}`}
-            aria-label={`Actions for ${displayName(primary.name)}`}
+            title={`Actions for ${canvasName(primary.path)}`}
+            aria-label={`Actions for ${canvasName(primary.path)}`}
             aria-haspopup="menu"
             onClick={(e) =>
               menu.openAt(e, { kind: 'file', path: primary.path, dir: primaryDir, canMove })
@@ -1033,7 +1033,7 @@ export function Sidebar({
                     setTreeAsk({
                       kind: 'rename-canvas',
                       path: menuExtra.path,
-                      name: displayName(menuExtra.path.split('/').pop()),
+                      name: canvasName(menuExtra.path),
                     });
                   },
                 },

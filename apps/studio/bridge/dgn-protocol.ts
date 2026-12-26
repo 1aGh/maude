@@ -248,6 +248,8 @@ export interface CanvasToShell {
     idIndex?: number;
   };
   'replace-media-request': { id: Id; before?: string };
+  /** ⌘V of a Figma copy without a picture: Figma's own scene, base64 (editing/figma-paste.ts) */
+  'figma-layers': { scene: string; name?: string | null };
   'convert-to-absolute-request': ConvertToAbsoluteRequest;
   'delete-artboard-request': { artboardId: Id };
   'duplicate-artboard-request': { artboardId: Id; width?: number };
@@ -556,6 +558,8 @@ export interface ShellToCanvas {
     id: Id;
     artboardId?: Id | null;
     index?: number;
+    /** every node with this id: a change to a layer all instances of a component share */
+    every?: boolean;
     prop: string;
     value: string | null;
   };
@@ -655,7 +659,8 @@ export interface ShellToCanvas {
   // S1.3: the Canvases panel's artboard jump list — ease (glide) or cut the camera to an artboard and
   // optionally flash its outline. The shell decides glide (reduced motion = cut); a repeat to the same
   // artboard while gliding is a no-op. canvas-lib's handler lands with the L1 slice that owns it.
-  'reveal-artboard': { artboardId: Id; glide: boolean; flash: boolean };
+  // `clipped`: only when part of it is out of view (a new artboard, which keeps the zoom when it fits there).
+  'reveal-artboard': { artboardId: Id; glide: boolean; flash: boolean; clipped?: boolean };
   // V2-8.5 c7 (08 ak-convert-after): right after "Make A6 print" the canvas draws two transient marks — "✓ Unchanged" under
   // the post (`from`) and "+13 % height · Ink fill" on the copy (`to`, `extraPct` of its height is background in `fill`).
   // Words only: the canvas builds the strings from these three facts, nothing is shown as markup.
@@ -824,6 +829,8 @@ export type AssetDropTarget = {
   artboard: string;
   element?: string;
   occurrence?: number;
+  /** an artboard that places its objects freely: the pointer in its own px, and its size — the picture lands there */
+  point?: { x: number; y: number; w: number; h: number };
 };
 export type DgnMessage<M> = { [K in keyof M]: { dgn: K } & M[K] }[keyof M];
 export type CanvasToShellMessage = DgnMessage<CanvasToShell>;
@@ -864,6 +871,9 @@ const unit: V = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 &&
 const bool: V = (v) => (typeof v === 'boolean' ? v : BAD);
 /** r4 #16 — a small raster image as a data URL (the one string allowed past MAX_STR; never svg or html). */
 const imageDataUrl: V = (v) => (isImageDataUrl(v) ? v : BAD);
+/** A Figma copy's scene: base64 and nothing else, bounded (the other string allowed past MAX_STR). */
+const figmaSceneV: V = (v) =>
+  typeof v === 'string' && v.length <= 24_000_000 && /^[A-Za-z0-9+/=_-]+$/.test(v) ? v : BAD;
 /** S3.3 — a time in seconds: finite, 0..86400 (a day), else the whole message is junk. */
 const seconds: V = (v) =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 86400 ? v : BAD;
@@ -1348,6 +1358,7 @@ const assetDropTarget = shape({
   artboard: shortStr(200),
   element: opt(shortStr(200)),
   occurrence: opt(intIn(1, MAX_ARR)),
+  point: opt(shape({ x: num, y: num, w: num, h: num })),
 });
 /** An array no longer than `max` (refused whole past it, never trimmed). */
 const capped =
@@ -1647,6 +1658,12 @@ const c2s: C2S = {
     status: 'live',
     owner: BR,
     parse: p({ id: str, patch: strMap, before: opt(strMap), idIndex: opt(num) }),
+  },
+  'figma-layers': {
+    gate: 'active',
+    status: 'new',
+    owner: BR,
+    parse: p({ scene: figmaSceneV, name: opt(nul(str)) }),
   },
   'replace-media-request': {
     gate: 'active',
@@ -2270,6 +2287,7 @@ const s2c: S2C = {
       id: str,
       artboardId: opt(nul(str)),
       index: opt(num),
+      every: opt(bool),
       prop: str,
       value: nul(str),
     }),
@@ -2351,7 +2369,7 @@ const s2c: S2C = {
     status: 'live',
     // S1.3 sends it from the jump list once REVEAL_ARTBOARD_LIVE flips; the handler is canvas-shell's (A6c)
     owner: 'canvas-lib',
-    parse: p({ artboardId: str, glide: bool, flash: bool }),
+    parse: p({ artboardId: str, glide: bool, flash: bool, clipped: opt(bool) }),
   },
   'convert-marks': {
     gate: 'parent',

@@ -54,11 +54,12 @@ function routes(role: Role, opts: { canvasOnly?: boolean; fail?: unknown } = {})
 }
 
 describe('the table rows', () => {
-  test('both are main-origin POSTs a read-only session may not call', () => {
+  test('all are main-origin POSTs a read-only session may not call', () => {
     const { specs } = routes('edit');
     expect(specs.map((s) => [s.method, s.path, s.origin, s.readOnly])).toEqual([
       ['POST', '/_api/figma/frames', 'main', 'refused'],
       ['POST', '/_api/figma/import-frames', 'main', 'refused'],
+      ['POST', '/_api/figma/import-file', 'main', 'refused'],
     ]);
   });
 });

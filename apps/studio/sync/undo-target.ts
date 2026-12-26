@@ -59,6 +59,7 @@ export function originFields(origin: unknown): {
   chatId?: string;
   madeAt?: number;
   partial?: true;
+  member?: string;
 } {
   if (!origin || typeof origin !== 'object') return {};
   const o = origin as Record<string, unknown>;
@@ -70,6 +71,9 @@ export function originFields(origin: unknown): {
     ...(chatId ? { chatId } : {}),
     ...(Number.isSafeInteger(o.madeAt) ? { madeAt: o.madeAt as number } : {}),
     ...(o.partial === true ? { partial: true as const } : {}),
+    ...(typeof o.member === 'string' && /^[^\s\p{Cc}]{1,320}$/u.test(o.member)
+      ? { member: o.member }
+      : {}),
   };
 }
 

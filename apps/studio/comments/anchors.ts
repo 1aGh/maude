@@ -14,6 +14,8 @@
 //   t             seconds into that artboard's video (co-comment-video)      — Maude 2
 //   mm            { x, y } millimetres from the artboard's trim corner,
 //                 top-left, for a print artboard (co-comment-print)          — Maude 2
+//   spot          { x, y } 0…1 — where on the element / annotation / artboard the person clicked,
+//                 as a fraction of its box, so the pin stays there when the box moves or grows
 //
 // Every anchor is peer-supplied text (DDR-054): an anchor that fails its shape is DROPPED, never
 // guessed at — the thread then renders detached, from `bounds`, and is never deleted. The /design:edit
@@ -49,6 +51,7 @@ export interface CommentAnchors {
   artboard?: string;
   t?: number;
   mm?: PrintPoint;
+  spot?: PrintPoint;
 }
 
 /** The anchor keys this module owns. Every other top-level key is the record's, kept as is. */
@@ -59,6 +62,7 @@ export const ANCHOR_KEYS = Object.freeze([
   'artboard',
   't',
   'mm',
+  'spot',
 ] as const);
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -98,6 +102,15 @@ export function sanitizePrintPoint(raw: unknown): PrintPoint | undefined {
   return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
 }
 
+/** A place inside a box as a fraction of its sides (0…1), to a ten-thousandth. */
+export function sanitizeSpot(raw: unknown): PrintPoint | undefined {
+  if (!isObject(raw)) return undefined;
+  const { x, y } = raw;
+  const ok = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 1;
+  if (!ok(x) || !ok(y)) return undefined;
+  return { x: Math.round(x * 1e4) / 1e4, y: Math.round(y * 1e4) / 1e4 };
+}
+
 /** The valid anchors of a raw record (or a create payload). Invalid ones are simply absent. */
 export function readAnchors(raw: unknown): CommentAnchors {
   const r = isObject(raw) ? raw : {};
@@ -112,6 +125,8 @@ export function readAnchors(raw: unknown): CommentAnchors {
   if (t !== undefined && out.artboard) out.t = t;
   const mm = sanitizePrintPoint(r.mm);
   if (mm && out.artboard) out.mm = mm;
+  const spot = sanitizeSpot(r.spot);
+  if (spot) out.spot = spot;
   return out;
 }
 

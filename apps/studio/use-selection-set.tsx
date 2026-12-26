@@ -74,6 +74,10 @@ export interface Selection {
   geometry?: { x: number; y: number; w: number; h: number; parentW: number; parentH: number };
   /** P8 c10 (14 ed-lay-auto) — an auto-layout frame's children: how many, of what kind, how wide ("3 frames, each Fills the width."). */
   kids?: import('./editing/kids-summary.ts').KidsSummary;
+  /** How many children of a frame are placed freely (absent = none): what decides that Direction adds an auto layout. */
+  freeKids?: number;
+  /** The element holds objects (stamped children): Free then has places to write down. */
+  holdsObjects?: true;
   /** S2.12 — the style a text object wears, what that style computes to, what the object overrides. */
   textInfo?: import('./edit-ops/text-style.ts').TextInfo;
   html?: string;
@@ -100,6 +104,8 @@ export interface Selection {
    *  block child. Absent for a detached node / no parent. */
   parentDisplay?: string;
   parentFlexDirection?: string;
+  /** the flex parent's `align-items` (dom-selection.ts) */
+  parentAlign?: string;
   /** feature-photo-editor (Task 14) — set at selection resolution when the hit is
    *  a content-addressed photo. `artboard-img` = an `<img src="assets/<sha8>.<ext>">`
    *  authored in artboard TSX; `annotation-image` is threaded separately (the
@@ -148,6 +154,13 @@ interface SelectionSetValue {
 }
 
 const SelectionSetContext = createContext<SelectionSetValue | null>(null);
+
+let livePeek: (() => Selection[]) | null = null;
+/** What is selected on this canvas right now, for code that runs ABOVE the provider: the camera is DesignCanvas's own
+ *  hook, and the provider is mounted inside it, so its context read there is always empty. */
+export function liveSelection(): Selection[] {
+  return livePeek?.() ?? [];
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Identity. Prefer `id` (data-cd-id stable anchor); fall back to selector.
@@ -332,6 +345,12 @@ export function SelectionSetProvider({
   );
 
   const peek = useCallback(() => currentRef.current, []);
+  useEffect(() => {
+    livePeek = peek;
+    return () => {
+      if (livePeek === peek) livePeek = null;
+    };
+  }, [peek]);
 
   const drop = useCallback(
     (keep: (s: Selection) => boolean) => {

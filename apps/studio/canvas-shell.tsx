@@ -41,7 +41,7 @@ import { ArtboardRingsLayer } from './artboard-activity-overlay.tsx';
 import { AiCopyLinks } from './artboard-ai-copies.tsx';
 import { setConvertMarks } from './artboard-convert-marks.tsx';
 import { ArtboardMarqueeOverlay } from './artboard-marquee.tsx';
-import { canvasInsets, canvasModeStore } from './bridge/canvas-mode-store.ts';
+import { cameraInsets, canvasModeStore } from './bridge/canvas-mode-store.ts';
 import { canvasMayHandle } from './bridge/dgn-protocol.ts';
 import { escClearsSelection, runEscRung } from './bridge/esc-ladder.ts';
 import { modeShows } from './bridge/mode-shows.ts';
@@ -54,6 +54,7 @@ import {
   getLiveViewport,
   PhotoPreviewBridge,
   SnapGuideOverlay,
+  showWhole,
   useArtboardsContext,
   useDragStateContext,
   useViewportControllerContext,
@@ -95,9 +96,11 @@ import {
   cssPath,
   deriveFile,
   hoverTargetToSelection,
+  likeElements,
   openCommentComposer,
   realClasses,
   resolveSelectionEl,
+  scopedCdSelector,
 } from './dom-selection.ts';
 import { setElementDragActive } from './drag-state.ts';
 import { useBoardModel } from './ds/board/state.ts';
@@ -106,6 +109,7 @@ import { type ArtboardMenuDeps, artboardMenuSections } from './editing/artboard-
 import { useClipboard } from './editing/clipboard-actions.ts';
 import { clippedGrab } from './editing/clipped-grab.ts';
 import { drawToolOfAction } from './editing/draw-geometry.ts';
+import { freeDragTakes, pressedObject } from './editing/free-drag.tsx';
 import { EditingLayer } from './editing/index.tsx';
 import { selectWhenRendered, useObjectOps } from './editing/object-actions.ts';
 import { type ObjectMenuDeps, objectMenuSections } from './editing/object-menu.tsx';
@@ -487,6 +491,7 @@ interface LayerNode {
 }
 
 function kebabToTitle(s: string): string {
+  if (!/^[a-z0-9-]+$/.test(s)) return s; // a name a person typed is shown as typed
   return s
     .split('-')
     .filter(Boolean)
@@ -529,6 +534,8 @@ function layerType(el: Element): string {
   if (tag === 'nav') return 'nav';
   if (tag === 'form') return 'form';
   if (tag === 'p' || tag === 'span' || tag === 'label') return 'text';
+  // a drawn rectangle, ellipse or line is a shape, not a frame: nothing is dropped into it in Layers
+  if (el.hasAttribute('data-shape') && el.childElementCount === 0) return 'shape';
   return 'box';
 }
 
@@ -2527,7 +2534,7 @@ export function revealElementViaCamera(
   controller: ViewportControllerHandle,
   // V2-2.10 (V2-1.2 §5.6) — the view a reveal targets is the host minus the shell's occluded
   // insets; zero insets keep the whole host, exactly as before.
-  insets: Readonly<Insets> = canvasInsets()
+  insets: Readonly<Insets> = cameraInsets()
 ): void {
   const hostRect = revealViewBox(host.getBoundingClientRect(), insets);
   const r = target.getBoundingClientRect();
@@ -2784,7 +2791,7 @@ function CanvasRouter({
         const pos = d.locate();
         if (!host || !pos) return;
         const next = commentRevealTarget(
-          revealViewBox(host.getBoundingClientRect(), canvasInsets()),
+          revealViewBox(host.getBoundingClientRect(), cameraInsets()),
           pos,
           getLiveViewport() ?? zoomController.viewport
         );
@@ -3188,7 +3195,12 @@ function CanvasRouter({
       }
       if (m.dgn === 'reveal-artboard') {
         if (e.source !== window.parent) return;
-        const mm = m as { artboardId?: unknown; glide?: unknown; flash?: unknown };
+        const mm = m as {
+          artboardId?: unknown;
+          glide?: unknown;
+          flash?: unknown;
+          clipped?: unknown;
+        };
         if (typeof mm.artboardId !== 'string' || !mm.artboardId) return;
         const aid = mm.artboardId;
         const board = document.querySelector<HTMLElement>(`[data-dc-screen="${CSS.escape(aid)}"]`);
@@ -3198,6 +3210,8 @@ function CanvasRouter({
         // 2.0.7 polish — in Pages the reveal turns to that artboard's page (its camera), never to a hidden one
         if (turnToPage(aid)) {
           /* the page's own camera */
+        } else if (mm.clipped === true) {
+          if (rect && zoomController && host) showWhole(rect, host, zoomController);
         } else if (rect && zoomController) {
           if (mm.glide === true || !host) zoomController.jumpTo(rect);
           else zoomController.animateTo(fitRectIntoHost(rect, host), 0);
@@ -3240,16 +3254,20 @@ function CanvasRouter({
           id?: string;
           artboardId?: string | null;
           index?: number;
+          every?: boolean;
           prop?: string;
           value?: string | null;
         };
         if (mm.id && mm.prop) {
-          const target = resolveSelectionEl(document, {
-            id: mm.id,
-            artboardId: mm.artboardId,
-            index: mm.index,
-          });
-          if (target) {
+          const one = mm.every
+            ? null
+            : resolveSelectionEl(document, {
+                id: mm.id,
+                artboardId: mm.artboardId,
+                index: mm.index,
+              });
+          const targets = mm.every ? likeElements(document, mm.id) : one ? [one] : [];
+          for (const target of targets) {
             const style = (target as HTMLElement).style;
             try {
               // Live-DOM preview only; the reload renders the authoritative value.
@@ -4417,11 +4435,24 @@ function ReorderDrag() {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
       if (toolRef.current !== 'move') return;
       const sel = selRef.current;
+      // objects placed freely (one, several, not selected yet) are editing/free-drag.tsx's
+      if (freeDragTakes(document, e, sel)) return;
       const one = sel && sel.length === 1 ? sel[0] : null;
-      const cdId = one && typeof one.id === 'string' ? one.id : null;
-      if (!cdId || !one) return;
-      const el = resolveSelectionEl(document, one) as HTMLElement | null;
-      if (!el) return;
+      let el = one?.id ? (resolveSelectionEl(document, one) as HTMLElement | null) : null;
+      let cdId = one && typeof one.id === 'string' ? one.id : null;
+      // a press on an object that is not selected yet takes hold of it: the router selects it with this same press
+      const other = pressedObject(document, e);
+      if (
+        other &&
+        other !== el &&
+        !(e.target instanceof Node && el?.contains(e.target)) &&
+        sel.length <= 1 &&
+        !clippedGrab(document, e.clientX, e.clientY, e.target, sel)
+      ) {
+        el = other;
+        cdId = other.getAttribute('data-cd-id');
+      }
+      if (!cdId || !el) return;
       // feature-4 T7b — a locked layer never drags (it can be selected from
       // the Layers panel, but the canvas won't move it).
       if (isLockedElement(el, cdId)) return;
@@ -4502,7 +4533,9 @@ function ReorderDrag() {
         d.el.style.zIndex = '9990';
         d.el.style.pointerEvents = 'none'; // so elementFromPoint sees what's beneath
         d.el.style.cursor = 'grabbing';
-        liftCard(d.el); // 14 ed-lay-reorder: tilted, accent-ringed, deep shadow, opaque
+        // 14 ed-lay-reorder: tilted, accent-ringed, deep shadow, opaque. A placed object keeps its exact look: the
+        // person is lining it up, and a turned, larger picture of it cannot be lined up with anything.
+        if (!d.outOfFlow) liftCard(d.el);
         d.el.style.willChange = 'transform';
         d.el.style.transition = 'none';
       }

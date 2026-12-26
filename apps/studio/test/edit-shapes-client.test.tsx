@@ -523,7 +523,8 @@ describe('the toolbar and the registry', () => {
       expect(ACTIONS_BY_ID.has(id), id).toBe(true);
     // R in Edit is the design Shape; Preview keeps its own R (Shape) — one binding per (key, mode)
     expect(ACTIONS_BY_ID.get('tool.el-shape')?.keys.length).toBeGreaterThan(0);
-    expect(ACTIONS_BY_ID.get('tool.line')?.keys.length).toBe(0);
+    // Figma's L; in Present the same letter is the pointer
+    expect(ACTIONS_BY_ID.get('tool.line')?.keys.map((k) => k.chord)).toEqual(['L']);
   });
 
   test('the editing layer lists no tool action (a tool is armed, not run)', () => {

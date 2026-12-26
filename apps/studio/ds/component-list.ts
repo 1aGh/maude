@@ -35,6 +35,8 @@ export interface PickerItem {
 export interface PickerList {
   ok: true;
   system: { name: string; converted: boolean } | null;
+  /** the canvas's own components (made with ⌥⌘K, or written by AI) */
+  canvas: PickerItem[];
   brand: PickerItem[];
   components: PickerItem[];
   /** S10 serves patterns; none before that */
@@ -97,7 +99,11 @@ function variantsOf(name: string, manifest: Record<string, unknown> | null): Pic
     .map((key) => ({ key, label: variantLabel(key) }));
 }
 
-export function listPickerComponents(designRoot: string, sys: SystemConfig | null): PickerList {
+export function listPickerComponents(
+  designRoot: string,
+  sys: SystemConfig | null,
+  own: readonly string[] = []
+): PickerList {
   const doc = sys ? readJson(path.join(designRoot, sys.path, 'components.json')) : null;
   const table = doc && isObj(doc.components) ? doc.components : null;
   const entry = (name: string): Record<string, unknown> | null => {
@@ -110,6 +116,7 @@ export function listPickerComponents(designRoot: string, sys: SystemConfig | nul
   const wanted = table ? Object.keys(table) : Object.keys(RECIPES);
   for (const name of wanted) {
     if (!Object.hasOwn(RECIPES, name) || (BRAND as readonly string[]).includes(name)) continue;
+    if (own.includes(name)) continue; // the canvas's own one is the row
     const e = entry(name);
     components.push({
       name,
@@ -144,6 +151,7 @@ export function listPickerComponents(designRoot: string, sys: SystemConfig | nul
           converted: readHead(path.join(designRoot, sys.path)).state === 'ok',
         }
       : null,
+    canvas: own.map((name) => ({ name, label: name, variants: [] })),
     brand,
     components,
     patterns: [],

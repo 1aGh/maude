@@ -221,7 +221,7 @@ describe('canvas document', () => {
       ['E', inCanvas, 'tool.stickers'],
       ['S', inCanvas, 'tool.section'],
       ['B', inCanvas, null],
-      ['O', inCanvas, null],
+      ['O', inCanvas, 'tool.ellipse'], // back with its v1 owner, in Edit
       ['⇧S', inCanvas, null],
       ['H', inPreview, 'tool.hand'], // rc.1 #17: Preview's Hand pans
       ['R', inPreview, 'tool.shape'],

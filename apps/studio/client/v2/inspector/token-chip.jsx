@@ -102,6 +102,7 @@ export function LengthControl({
   min = 0,
   step = 1,
   live, // { onInput(px), onCancel() } — the canvas follows a scrub of the px field (css-write `live`)
+  effective, // px the browser uses while nothing is written here: shown as a quiet number to type over, never a word
 }) {
   const [open, setOpen] = useState(false);
   const [numeric, setNumeric] = useState(false);
@@ -110,8 +111,9 @@ export function LengthControl({
   useDismiss(open, close, ref);
   const stops = tokens?.space || [];
   const isToken = value && 'token' in value;
-  const isPx = !!value && !('token' in value) && 'px' in value;
-  const px = lengthPx(value);
+  const quiet = value == null && Number.isFinite(effective);
+  const isPx = quiet || (!!value && !('token' in value) && 'px' in value);
+  const px = quiet ? Math.round(effective * 100) / 100 : lengthPx(value);
 
   // Scrub: a px length is a number, so its row label (or the corner's arrow) drags it like a NumberField.
   const inputRef = useRef(null);
@@ -149,9 +151,11 @@ export function LengthControl({
     onChange({ token: stop.name, px: stop.px });
   };
   const commitNumber = (raw) => {
-    const n = Number.parseFloat(String(raw).trim());
+    const n = Number.parseFloat(String(raw).trim().replace(',', '.'));
     setNumeric(false);
     if (Number.isNaN(n)) return;
+    // leaving a quiet number as it is writes nothing: the value stays the page's own
+    if (quiet && Math.max(min, n) === px) return;
     onChange({ px: Math.max(min, n) });
   };
 
@@ -177,12 +181,12 @@ export function LengthControl({
     );
   }
 
-  const nearest = isPx ? nearestSpace(value.px, tokens) : null;
+  const nearest = isPx && !quiet ? nearestSpace(value.px, tokens) : null;
 
   return (
     <span className="insp-len" ref={ref} data-testid={`insp-ctl-${name}`}>
       {isPx || numeric ? (
-        <span className="insp-num">
+        <span className="insp-num" data-quiet={quiet ? 'true' : undefined}>
           <input
             ref={inputRef}
             className="insp-num-in"
@@ -209,7 +213,7 @@ export function LengthControl({
               }
             }}
           />
-          {isPx && nearest && value.px !== 0 ? (
+          {nearest && value.px !== 0 ? (
             <button
               type="button"
               className="insp-bind"
@@ -300,7 +304,7 @@ export function LengthControl({
             <button
               type="button"
               role="menuitemradio"
-              aria-checked={(value == null || (isPx && value.px === 0)) && !numeric}
+              aria-checked={(value == null || (isPx && px === 0)) && !numeric}
               className="insp-menu-i"
               data-testid={`insp-none-${name}`}
               onClick={() => {

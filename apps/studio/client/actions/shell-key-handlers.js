@@ -313,8 +313,9 @@ export const SHELL_KEY_HANDLERS = {
     e.preventDefault();
     if (!d.activePath || d.activePath === SYSTEM_TAB) return;
     const sel = d.selected;
-    const one = Array.isArray(sel) ? (sel.length === 1 ? sel[0] : null) : sel;
-    if (one?.artboardId && !one.id) d.deleteArtboardShell(one.artboardId);
+    const all = [sel].flat().filter(Boolean);
+    if (all.length > 0 && all.every((one) => one.artboardId && !one.id))
+      for (const one of all) d.deleteArtboardShell(one.artboardId);
   },
   // ── timeline transport ── (S7.6: ⌘Z / ⇧⌘Z here are `edit.undo` / `edit.redo`, the one stack)
   // Task 16 — ⌘B splits the selection at the playhead; with nothing selected, the clip under the

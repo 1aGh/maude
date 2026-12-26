@@ -212,7 +212,9 @@ describe('the way back out exists only where there is somewhere to go', () => {
     expect(open).toContain('cfg?.cloud?.dashboardUrl');
     expect(open).toContain('window.location.assign(url)');
     // A hub that serves one project has no dashboard: the row is left out, not dead.
-    expect(src).toContain('const noDashboard = isCloudTab && !cfg.cloud.dashboardUrl;');
+    expect(src).toContain(
+      'const noDashboard = isCloudTab ? !cfg.cloud.dashboardUrl : !isNativeApp();'
+    );
     expect(src).toContain("...(noDashboard ? ['nav.home'] : []),");
   });
 

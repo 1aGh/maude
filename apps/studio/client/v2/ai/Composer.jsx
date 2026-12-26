@@ -1,6 +1,7 @@
 // v2/ai/Composer.jsx — the AI chat's composer: slash menu, highlighted input, send, foot info, the
 // rate-limit banner (moved from ChatPanel.jsx, S5.8; behaviour unchanged except where marked S5.8).
 
+import { canvasTitleOf } from '../../shell/util.js';
 import {
   ComposerPrimitive,
   ThreadPrimitive,
@@ -37,7 +38,7 @@ import { useAskSelection } from './use-ask-selection.js';
 export function prettyCanvas(path) {
   if (!path) return null;
   const file = path.split('/').pop() || path;
-  return file.replace(/\.(tsx|html)$/i, '');
+  return canvasTitleOf(path) ?? file.replace(/\.(tsx|html)$/i, '');
 }
 
 // Composer footer note (Task B3) — tells the user whether the CURRENT mode

@@ -6,7 +6,7 @@
 // Words (CONTRACT §3–§4): "Made by AI" once and plainly; a count is a number with a noun that reads for 1 and many; times are
 // relative first, then "6 Oct, 14:05"; mono lives only under Advanced.
 
-import { displayName } from '../../shell/util.js';
+import { canvasName } from '../../shell/util.js';
 import { commentTime } from '../comments/comments-model.js';
 import { ARRIVAL_LINES } from './import-lines.js';
 
@@ -137,7 +137,7 @@ export function usedTitle(asset, d) {
 export function useRows(d) {
   const rows = [];
   for (const u of d?.uses ?? []) {
-    const name = displayName(String(u.canvas).split('/').pop() || u.canvas);
+    const name = canvasName(String(u.canvas));
     if (!u.boards?.length)
       rows.push({ key: u.canvas, canvas: u.canvas, name, board: null, boardId: null });
     for (const b of u.boards ?? [])

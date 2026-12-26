@@ -20,12 +20,13 @@ export const PANEL_HOSTS = Object.freeze({
   templates: 'popover',
 });
 
-/** A panel's preferred width (shell px); absent = `placePanel`'s default. Stickers is 440, Templates 640 (canvas 15), the Component picker 300 (canvas 14), the size picker 456 (canvas 08). */
+/** A panel's preferred width (shell px); absent = `placePanel`'s default. Stickers is 440, Templates 640 (canvas 15), the Component picker 300 (canvas 14), the size picker 320, at the side. */
 export const PANEL_SIZE = Object.freeze({
   stickers: { w: 440 },
   templates: { w: 640 },
   components: { w: 300 },
-  sizes: { w: 456 },
+  // beside the work, never over it: F is held to DRAW, and a panel in the middle of the canvas took the very drag
+  sizes: { w: 320, side: true },
 });
 
 export const PANEL_GAP = 10;
@@ -113,6 +114,28 @@ export function toShellRect(frame, rect) {
   };
 }
 
+/** The space the shell keeps free around its floating panels (px). */
+const SIDE_GAP = 16;
+
+/**
+ * A panel that stands at the right edge, where the Inspector does, from under the title row down to the toolbar's
+ * level. The canvas stays free for the tool that opened it.
+ */
+export function placeAside(viewport, size) {
+  const vw = num(viewport?.w);
+  const vh = num(viewport?.h);
+  if (vw <= 0 || vh <= 0) return null;
+  const width = Math.max(240, Math.min(size.w, vw - 2 * PANEL_MARGIN));
+  const top = TOP_CHROME_BAND + 4;
+  return {
+    left: Math.max(PANEL_MARGIN, vw - width - SIDE_GAP),
+    width,
+    top,
+    maxHeight: Math.max(160, vh - top - SIDE_GAP),
+    placement: 'side',
+  };
+}
+
 /**
  * Where the panel goes.
  * @param toolbar the toolbar island in shell px (vertical anchor) or null
@@ -128,6 +151,7 @@ export function placePanel({ toolbar, anchor }, viewport, size = { w: 640 }) {
   const vw = num(viewport?.w);
   const vh = num(viewport?.h);
   if (vw <= 0 || vh <= 0) return null;
+  if (size.side) return placeAside(viewport, size);
   const width = Math.max(240, Math.min(size.w, vw - 2 * PANEL_MARGIN));
   const cx = (anchor ?? box).x + (anchor ?? box).w / 2;
   const left = Math.round(

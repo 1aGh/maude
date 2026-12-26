@@ -37,7 +37,7 @@ import { settingsTarget } from '../v2/settings/settings-cards.js';
 import { isNativeApp, onMenuAction } from '../github.js';
 import { DOCK_PANELS, PANEL_SIDES_DEFAULTS } from '../shell/dock.jsx';
 import { EMPTY_GROUPS, SYSTEM_TAB } from '../shell/constants.js';
-import { basename, displayName, openCount, shellToast } from '../shell/util.js';
+import { canvasName, openCount, shellToast } from '../shell/util.js';
 import { planJump, JUMP_LADDER_MS, JUMP_NOW_MS } from '../v2/canvases/jump-model.js';
 import { openBriefBoardComposer, openNewCanvasDialog } from '../v2/create/new-canvas.js';
 import { CANVAS_OP_EVENT } from '../v2/left-panel/left-panel-bus.js';
@@ -273,7 +273,7 @@ export function usePaletteAndPanels({
       shellToast(
         openedFromWords({
           who: typeof c?.author === 'string' && c.author.trim() ? c.author.trim() : null,
-          canvas: displayName(basename(file)),
+          canvas: canvasName(file),
           artboard: plan.artboard,
         }),
         true
@@ -313,7 +313,7 @@ export function usePaletteAndPanels({
       sendToAskAI(label ?? '');
     } else if (op === 'open') openTab(path);
     else if (op === 'copy-link') copyCanvasLink(path);
-    else if (op === 'trash') deleteBoard(path, label || displayName(basename(path)));
+    else if (op === 'trash') deleteBoard(path, label || canvasName(path));
   };
   useEffect(() => {
     const on = (e) => canvasOpRef.current?.(e.detail || {});
@@ -731,7 +731,7 @@ export function usePaletteAndPanels({
       return (
         <VersionHistoryHost
           path={activeCanvasFile}
-          canvasLabel={activeCanvasFile ? displayName(basename(activeCanvasFile)) : ''}
+          canvasLabel={activeCanvasFile ? canvasName(activeCanvasFile) : ''}
           canEdit={!viewerMode}
           role={viewerMode ? 'view' : 'edit'}
           refreshKey={`${syncStatus?.appliedRevision ?? 0}:${projectHistoryRefresh}`}
@@ -827,13 +827,13 @@ export function usePaletteAndPanels({
             activeCanvasFile ? (
               <LayersKindFilter
                 boards={boardLabels.get(activePath)}
-                canvasName={displayName(basename(activeCanvasFile))}
+                canvasName={canvasName(activeCanvasFile)}
               />
             ) : null
           }
           // gate-b-polish3 — Layers by artboard: the open canvas's artboards, its name, a row selects one
           layersBoards={id === 'layers' && activeCanvasFile ? boardLabels.get(activePath) : null}
-          layersCanvasName={activeCanvasFile ? displayName(basename(activeCanvasFile)) : ''}
+          layersCanvasName={activeCanvasFile ? canvasName(activeCanvasFile) : ''}
           // 2.0.7 fix — the artboard you are on (the page in Pages, else the selection's): Layers marks it
           layersArtboard={layersOnArtboard}
           onSelectArtboard={(artboardId) => postToActiveCanvas({ dgn: 'select-by-id', artboardId })}

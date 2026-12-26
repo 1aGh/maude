@@ -90,7 +90,9 @@ export function elementName(sel) {
     .trim();
   if (words && !ELEMENT_KINDS[String(sel?.tag ?? '').toLowerCase()])
     return words.length > 40 ? `${words.slice(0, 39)}…` : words;
-  return ELEMENT_KINDS[String(sel?.tag ?? '').toLowerCase()] ?? 'Object';
+  // a layer's own name ("Karta nabídky"), or what a drawn shape is ("Rectangle"): the last rung of the breadcrumb
+  const crumb = Array.isArray(sel?.crumbs) ? sel.crumbs.at(-1)?.label : null;
+  return ELEMENT_KINDS[String(sel?.tag ?? '').toLowerCase()] ?? (crumb || 'Object');
 }
 
 /**

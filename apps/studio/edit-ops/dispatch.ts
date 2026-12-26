@@ -10,12 +10,13 @@
 
 import { createHash } from 'node:crypto';
 
-import { CanvasEditError, ensureStamped } from '../canvas-edit.ts';
+import { CanvasEditError, ensureStamped, writeIdsInArtboard } from '../canvas-edit.ts';
 import { type IdElement, walkIdElements } from '../element-ids.ts';
 import { moduleRefusal } from '../imported-module-ids.ts';
 import { alignOps } from './align.ts';
 import { artboardResize } from './artboard-resize.ts';
 import { artboardTrash } from './artboard-trash.ts';
+import { objectAutoLayout, objectFreeLayout } from './auto-layout.ts';
 import { CLEAR_LINK_OP } from './clear-link.ts';
 import { CLIP_OPS } from './clip/index.ts';
 import { CLIPBOARD_OPS } from './clipboard.ts';
@@ -38,6 +39,8 @@ import { artboardInsertPreset } from './insert-preset.ts';
 import { artboardDraw, objectInsertShape } from './insert-shape.ts';
 import { hasLayoutChange } from './layout-patch.ts';
 import { objectLock } from './lock.ts';
+import { makeComponent } from './make-component.ts';
+import { objectMove } from './move.ts';
 import { opLabel } from './op-label.ts';
 import { objectInsertPath, pathEdit } from './path.ts';
 import { photoEveryUse } from './photo-every-use.ts';
@@ -46,6 +49,7 @@ import { objectPlaceFreely } from './place-freely.ts';
 import { artboardSetPrint, artboardSetPrintGuides } from './print.ts';
 import type { ReferenceLanes } from './references.ts';
 import { assetRelink } from './relink.ts';
+import { objectOpacity, objectRemove } from './remove.ts';
 import { reorderOps } from './reorder.ts';
 import { componentReset } from './reset-overrides.ts';
 import { revertSource, WRITE_ID_RE, type WriteLog } from './revert.ts';
@@ -115,6 +119,13 @@ export const EDIT_OPS: readonly EditOp[] = [
   // S2.11 — Place freely, constraints, reorder (earlier / later / to a slot)
   objectPlaceFreely,
   objectConstrain,
+  // a drag of objects placed freely (into another frame too), and the way in and out of an auto layout
+  objectMove,
+  objectRemove,
+  objectOpacity,
+  objectAutoLayout,
+  objectFreeLayout,
+  makeComponent,
   ...reorderOps,
   // S2.11c — ⌥ "every gap at once": one gap value over several auto layouts, one write
   layoutSetGap,
@@ -208,6 +219,18 @@ export interface DispatchDeps {
    */
   moduleOf?(rel: string, id: string): string | null;
 }
+
+/** Ops about a frame AND what is in it: for a component both are in its definition. */
+const IN_MAIN = new Set([
+  'object.auto-layout',
+  'object.free-layout',
+  'object.unframe',
+  'text.set',
+  'object.insert-shape',
+  'component.insert',
+]);
+/** Ops that move, copy, wrap or remove the object itself. */
+const STRUCTURAL = /^object\.(?:frame|auto-layout|remove|move|reorder|bring|send|make-component)/;
 
 /** What `land` is asked to make one action of. */
 export interface LandPlan {
@@ -310,11 +333,37 @@ export async function dispatchEditOp(raw: unknown, deps: DispatchDeps): Promise<
   const refs: ElementRef[] = [];
   let asked = '';
   try {
-    for (const t of req.targets) {
+    // an instance of a component: the `<Card/>` drawn at that place of that artboard, stamped like any object
+    const places =
+      IN_MAIN.has(req.op) && req.params?.wrap !== true
+        ? req.targets.map((t) => t.element)
+        : writeIdsInArtboard(
+            rel,
+            source,
+            req.targets.map((t) => ({
+              id: t.element,
+              artboard: t.artboard,
+              index: t.occurrence ?? 0,
+            })),
+            req.op === 'object.reorder-to',
+            STRUCTURAL.test(req.op)
+          );
+    const stamped = new Map<string, string>();
+    for (const [i, t] of req.targets.entries()) {
       asked = t.element;
-      const st = ensureStamped(rel, source, t.element, t.occurrence);
+      const at = places[i] ?? t.element;
+      // the same object named twice (a copy of itself, next to itself) was stamped the first time
+      const key = `${at}#${at === t.element ? (t.occurrence ?? 0) : 0}`;
+      const st = stamped.has(key)
+        ? { source, id: stamped.get(key) as string }
+        : ensureStamped(rel, source, at, at === t.element ? t.occurrence : undefined);
+      stamped.set(key, st.id);
       source = st.source;
-      refs.push(t.occurrence ? { ...t, element: st.id } : { artboard: t.artboard, element: st.id });
+      refs.push(
+        t.occurrence && at === t.element
+          ? { ...t, element: st.id }
+          : { artboard: t.artboard, element: st.id }
+      );
     }
   } catch (e) {
     if (e instanceof CanvasEditError) {

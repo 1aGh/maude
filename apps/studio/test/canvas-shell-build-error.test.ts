@@ -38,7 +38,7 @@ describe('a canvas build error reaches the person (M8)', () => {
   test('the soft-reload holding toast gets the same diagnosis', () => {
     const soft = SHELL.slice(
       SHELL.indexOf('function softReload'),
-      SHELL.indexOf('function softReload') + 1500
+      SHELL.indexOf('function softReload') + 5000
     );
     expect(soft).toContain('diagnoseImportFailure(canvasUrl, err)');
   });

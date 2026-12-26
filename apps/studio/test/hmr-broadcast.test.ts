@@ -314,6 +314,19 @@ describe('hmr-broadcast / the Design system board follows its system (p8-c3-dsbo
       ctx.bus.emit('fs:any', 'system/club/colors_and_type.css');
       await awaitNextFlush();
       expect(seen()).toContain('module:system/club/design-system.tsx');
+      // #235: a cell announces one write more than once — the board is drawn again for new bytes only
+      const css = join(root, 'system', 'club', 'colors_and_type.css');
+      writeFileSync(css, ':root{--a:1}');
+      ctx.bus.emit('fs:any', 'system/club/colors_and_type.css');
+      await awaitNextFlush();
+      got.length = 0;
+      ctx.bus.emit('fs:any', 'system/club/colors_and_type.css');
+      await awaitNextFlush();
+      expect(seen()).not.toContain('module:system/club/design-system.tsx');
+      writeFileSync(css, ':root{--a:2}');
+      ctx.bus.emit('fs:any', 'system/club/colors_and_type.css');
+      await awaitNextFlush();
+      expect(seen()).toContain('module:system/club/design-system.tsx');
       // a system with no board canvas, or an unrelated json, adds nothing
       got.length = 0;
       ctx.bus.emit('fs:any', 'system/other/revisions/head.json');

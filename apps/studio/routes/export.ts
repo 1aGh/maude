@@ -40,6 +40,7 @@ import {
 } from '../exporters/scope.ts';
 import type { GroupPlan } from '../exporters/spec-run.ts';
 import { type ExportSpecV2, PROJECT_CLASS_SCOPES, validateSpecV2 } from '../exporters/spec-v2.ts';
+import { nameUnits } from '../exporters/unit-names.ts';
 import {
   defaultVideoFacts,
   enforceVideoCap,
@@ -161,7 +162,7 @@ export function gateSpecV2(raw: unknown, deps: ExportRouteDeps, req?: Request): 
   return {
     ok: true,
     spec,
-    units: res.units,
+    units: deps.preflight ? nameUnits(res.units, deps.preflight.designRoot) : res.units,
     skipped: res.skipped,
     canvases: res.canvases,
     visible,

@@ -102,6 +102,13 @@ export function noteFramePasteIntent(now: number = Date.now()): void {
   pasteIntentFromShell = false;
 }
 
+/** Was there a paste a moment ago? One answer per paste: what follows a ⌘V may be done once. */
+export function takePasteIntent(now: number = Date.now()): boolean {
+  const fresh = now - pasteIntentAt >= 0 && now - pasteIntentAt <= PASTE_INTENT_MS;
+  pasteIntentAt = Number.NEGATIVE_INFINITY;
+  return fresh;
+}
+
 /** Tests only. */
 export function _resetPasteIntent(): void {
   pasteIntentAt = Number.NEGATIVE_INFINITY;

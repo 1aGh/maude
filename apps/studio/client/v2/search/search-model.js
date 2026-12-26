@@ -13,6 +13,7 @@
 // Nothing here names a label or a key: labels, keys and visibility come from the registry at call time
 // (V2-4.5b re-binds tool keys while this lands), settings labels from the Settings model.
 
+import { canvasTitleOf } from '../../shell/util.js';
 import { ACTIONS, ACTIONS_BY_ID } from '../../../actions/index.ts';
 import { menuPaths } from '../../../actions/menu.ts';
 import { holds, isVisible } from '../../../actions/resolve.ts';
@@ -348,20 +349,23 @@ export function remoteRows(result, { designRel = '.design', query = '', project 
     // a system's own board (and its artboards) is the "Design system" row above, not a canvas to list twice
     if (/^system\/[^/]+\/design-system\.tsx$/.test(rel)) continue;
     const board = r.group === 'artboards' ? r.key.split('#')[1] : null;
-    const canvas = rel.replace(/^.*\//, '').replace(/\.tsx$/, '');
+    const title = canvasTitleOf(rel);
+    const canvas = title ?? rel.replace(/^.*\//, '').replace(/\.tsx$/, '');
     // "artboard in LetakA6 · print" / "Alligators brand · 2026/combine · 12 artboards"
     const meta = board
       ? `artboard in ${canvas}${r.kind === 'print' ? ' · print' : ''}`
       : canvasRowMeta(rel, r.meta, { project, boards: r.boards });
     // Re-score the strings the row SHOWS (the index matched on more: the folder, the kind).
-    const shown = qWords.length ? scoreRow({ key: r.key, name: r.name, meta }, qWords) : null;
+    const shown = qWords.length
+      ? scoreRow({ key: r.key, name: board ? r.name : (title ?? r.name), meta }, qWords)
+      : null;
     out.push({
       group: board ? 'artboards' : 'canvases',
       // the index's own score: canvases and artboards share one list now, ranked by it (a tie: the canvas first)
       score: Number.isFinite(r.score) ? r.score : 0,
       id: `${board ? 'artboard' : 'canvas'}:${r.key}`,
       // the system's own canvas is "Design system" to people, never its file slug (CONTRACT §7)
-      name: r.name === 'design-system' ? 'Design system' : r.name,
+      name: r.name === 'design-system' ? 'Design system' : board ? r.name : (title ?? r.name),
       marks: shown ? mergeMarks(shown.marks, shown.closeMarks) : (r.marks ?? []),
       metaMarks: shown?.metaMarks ?? [],
       close: shown ? shown.close : !!r.close,

@@ -311,8 +311,38 @@ describe('auto-layout → flex; everything else → absolute', () => {
         { id: '1:4', name: 'Chip Two', type: 'RECTANGLE', absoluteBoundingBox: box(96, 0, 80, 40) },
       ],
     });
-    expect(result.tsx).not.toContain('position');
+    expect(result.tsx).not.toContain('absolute');
     expect(result.metrics.absoluteLeaves).toBe(0);
+    // the frame's gap, padding and alignment stand on a container of its own: the artboard knows a direction only
+    expect(result.tsx).toContain('data-dc-element="Layout"');
+    expect(result.tsx).toContain('gap: "16px"');
+  });
+
+  test('what is inside a card is placed from the card, so it moves with it', () => {
+    const result = build({
+      id: '1:2',
+      name: 'Screen',
+      type: 'FRAME',
+      absoluteBoundingBox: box(1000, 500, 400, 300),
+      children: [
+        {
+          id: '1:3',
+          name: 'Card',
+          type: 'FRAME',
+          absoluteBoundingBox: box(1100, 540, 200, 120),
+          children: [
+            {
+              id: '1:4',
+              name: 'Dot',
+              type: 'RECTANGLE',
+              absoluteBoundingBox: box(1110, 555, 10, 10),
+            },
+          ],
+        },
+      ],
+    });
+    expect(result.tsx).toContain('left: "100px", top: "40px"');
+    expect(result.tsx).toContain('left: "10px", top: "15px"');
   });
 
   test('children WITHOUT auto-layout fall back to absolute offsets (fixture 1:15)', () => {

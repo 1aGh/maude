@@ -28,7 +28,7 @@ import type { CommandRecord } from '../undo-stack.ts';
 import { type Selection, useSelectionSet } from '../use-selection-set.tsx';
 import { useToolModeOptional } from '../use-tool-mode.tsx';
 import { useUndoStackOptional } from '../use-undo-stack.tsx';
-import { worldScaleOf } from './arrange.ts';
+import { borderPx, worldScaleOf } from './arrange.ts';
 import { selectWhenRendered as selectArtboardsWhenRendered } from './artboard-actions.ts';
 import {
   type Box,
@@ -96,6 +96,8 @@ export function containerAt(doc: Document, x: number, y: number): Container | nu
       if (
         at.hasAttribute('data-cd-id') &&
         CONTAINER_TAGS.has(at.tagName.toLowerCase()) &&
+        // an instance of a component holds what its component says; the object lies beside it instead
+        !at.hasAttribute('data-cd-comp') &&
         !isLockedDom(at)
       )
         return { el: at as HTMLElement, artboard, frame: true };
@@ -109,7 +111,10 @@ export function containerAt(doc: Document, x: number, y: number): Container | nu
 export function localFrame(c: Container): { origin: Pt; k: number } {
   const r = c.el.getBoundingClientRect();
   const k = worldScaleOf(c.el);
-  return { origin: { x: r.left + c.el.clientLeft * k, y: r.top + c.el.clientTop * k }, k };
+  return {
+    origin: { x: r.left + borderPx(c.el, 'left') * k, y: r.top + borderPx(c.el, 'top') * k },
+    k,
+  };
 }
 
 // ── the S7.20 hook ──────────────────────────────────────────────────────────────────────────

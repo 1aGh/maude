@@ -68,6 +68,7 @@ import {
   reattachOpFor,
   requestReattach,
 } from './comment-reattach.ts';
+import { sanitizeSpot } from './comments/anchors.ts';
 import { authorFace } from './comments/author-face.ts';
 import { fromHeadline, fromWho } from './comments/from-line.ts';
 import {
@@ -80,8 +81,9 @@ import { mineIdsOf, restampMine, viewerFor } from './comments/mine-stamp.ts';
 import { committerRows, type MentionRow } from './comments/people.ts';
 import { COMMENT_REVEAL_EVENT, type CommentRevealDetail } from './comments/reveal.ts';
 import { mmAtArtboardPx, trimOfPrint, videoPinVisible, whereOf } from './comments/where.ts';
-import { resolveByDomPath } from './dom-selection.ts';
+import { hoverTargetToSelection, resolveByDomPath } from './dom-selection.ts';
 import { frameCaf, frameRaf } from './frame-clock.ts';
+import type { HoverTarget } from './input-router.tsx';
 import { toneColor } from './presence/tones.ts';
 import {
   COMMENTS_PAUSED_REASON,
@@ -134,7 +136,12 @@ interface ComposerState {
   clientX: number;
   clientY: number;
   /** Where on the artboard it was placed — the video's moment, the point on paper (S9.22). */
-  anchors?: { artboard?: string; t?: number; mm?: { x: number; y: number } };
+  anchors?: {
+    artboard?: string;
+    t?: number;
+    mm?: { x: number; y: number };
+    spot?: { x: number; y: number };
+  };
 }
 
 interface OverlayReply {
@@ -187,6 +194,8 @@ export interface OverlayComment {
   artboard?: string;
   t?: number;
   mm?: { x: number; y: number };
+  /** where in its target's box the comment was put, 0…1 of the width and height */
+  spot?: { x: number; y: number };
   authorKind?: 'ai';
   /** Round 11 (10 co-sync-offline) — the comment waits on this Mac: the thread card says "Queued". */
   queued?: boolean;
@@ -421,6 +430,21 @@ export function anchorsAt(
     if (mm) out.mm = mm;
   }
   return out;
+}
+
+/** Where in the target's box a click landed (0…1), for the pin to stay there. Nothing for a floating comment. */
+export function spotIn(
+  target: TargetRef,
+  clientX: number,
+  clientY: number
+): { spot?: { x: number; y: number } } {
+  const box = target.selector || target.annotationId ? screenRectFor(target) : null;
+  if (!box || !(box.w > 0) || !(box.h > 0)) return {};
+  const spot = sanitizeSpot({
+    x: Math.min(1, Math.max(0, (clientX - box.x) / box.w)),
+    y: Math.min(1, Math.max(0, (clientY - box.y) / box.h)),
+  });
+  return spot ? { spot } : {};
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -668,30 +692,28 @@ export function CommentsOverlay(): React.ReactNode {
         selSet.clear();
         return;
       }
-      const cdMatch = comment.selector.match(/data-cd-id="([^"]+)"/);
-      const cdId = cdMatch ? cdMatch[1] : undefined;
-      let tag: string | undefined;
-      let classes: string | undefined;
+      let el: HTMLElement | null = null;
       try {
-        const el = document.querySelector(comment.selector) as HTMLElement | null;
-        if (el) {
-          tag = el.tagName.toLowerCase();
-          classes = (el.getAttribute('class') ?? '')
-            .split(/\s+/)
-            .filter((cls) => cls && !cls.startsWith('dgn-') && !cls.startsWith('dc-cv-'))
-            .join(' ');
-        }
+        el = document.querySelector<HTMLElement>(comment.selector);
       } catch {
-        /* unresolvable selector — fall through with no fresh metadata */
+        /* an unresolvable selector points at nothing */
       }
-      selSet.replace({
-        file: file ?? undefined,
-        id: cdId,
-        selector: comment.selector,
-        tag,
-        classes,
-        bounds: comment.bounds ?? undefined,
-      });
+      if (!el) {
+        selSet.clear();
+        return;
+      }
+      // The whole description a click makes: a hand-made one had no artboard and the comment's screen box for a size,
+      // so the Inspector offered a 1280 px artboard as "764 wide" and would have written it.
+      selSet.replace(
+        hoverTargetToSelection(
+          {
+            el,
+            cdId: el.getAttribute('data-cd-id'),
+            artboardId: el.closest('[data-dc-screen]')?.getAttribute('data-dc-screen') ?? null,
+          } as HoverTarget,
+          file ?? undefined
+        )
+      );
     },
     [selSet, file]
   );
@@ -803,7 +825,10 @@ export function CommentsOverlay(): React.ReactNode {
         selection: detail.selection,
         clientX,
         clientY,
-        anchors: anchorsAt(detail.selection.artboardId, clientX, clientY),
+        anchors: {
+          ...anchorsAt(detail.selection.artboardId, clientX, clientY),
+          ...spotIn(detail.selection, clientX, clientY),
+        },
       });
     };
     document.addEventListener('cm:open-composer', onOpen);
@@ -1018,7 +1043,10 @@ export function CommentsOverlay(): React.ReactNode {
   const handleReattachPick = useCallback(
     (pick: ReattachPick) => {
       setReattaching(null);
-      const anchors = anchorsAt(pick.selection.artboardId, pick.clientX, pick.clientY);
+      const anchors = {
+        ...anchorsAt(pick.selection.artboardId, pick.clientX, pick.clientY),
+        ...spotIn(pick.selection, pick.clientX, pick.clientY),
+      };
       void shellCommentOp(reattachOpFor(pick.id, pick.selection, anchors)).then((r) => {
         if (r === null) return setNotice('Re-attaching needs the Maude window.');
         if (!r.ok) return setNotice(r.error ?? 'That did not go through.');
@@ -1451,7 +1479,8 @@ function pointBox(p: { x: number; y: number }): OverlayBounds {
 /**
  * Where a comment's pin goes this frame, and whether its target is missing.
  *
- *   - anchored (element selector or annotation id) and resolved → on the target;
+ *   - anchored (element selector or annotation id) and resolved → on the target, where the person clicked in it
+ *     (`spot`); a comment from before `spot` sits at the target's top-right corner;
  *   - anchored but unresolved → last known place (world point, else the
  *     create-time screen bounds), `missing: true`;
  *   - floating (no anchor) → its world point, else legacy screen bounds.
@@ -1463,7 +1492,14 @@ export function locateComment(comment: OverlayComment): {
   const anchored = !!comment.selector || isAnnotationId(comment.annotationId);
   if (anchored) {
     const live = screenRectFor(comment);
-    if (live) return { pos: live, missing: false };
+    if (live) {
+      const s = sanitizeSpot(comment.spot);
+      if (!s) return { pos: live, missing: false };
+      return {
+        pos: { x: live.x + s.x * live.w, y: live.y + s.y * live.h, w: 0, h: 0 },
+        missing: false,
+      };
+    }
   }
   const at = isWorldPoint(comment.world) ? worldToClient(comment.world) : null;
   const pos = at ? pointBox(at) : (comment.bounds ?? null);
@@ -1774,8 +1810,27 @@ export function placeWords(o: { artboard?: string | null; selector?: string | nu
   return 'On the canvas';
 }
 
+/** Is `file` what `typed` becomes when its accents are taken off (canvas-create.ts `foldToAllowedName`)? */
+const saysTheSame = (typed: string, file: string): boolean =>
+  typed !== file &&
+  typed
+    .normalize('NFD')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/[^A-Za-z0-9 _-]+/g, '')
+    .replace(/ +/g, ' ')
+    .trim() === file;
+
 /** The canvas' own name in words ("Pricing", "Combine kampan"): its file's name, no folders, no extension. */
 export function canvasTitle(file: string | null = deriveFile()): string {
+  const typed = (window as unknown as { __canvas_meta__?: { title?: unknown } }).__canvas_meta__
+    ?.title;
+  const stem =
+    (file ?? '')
+      .split('/')
+      .pop()
+      ?.replace(/\.tsx$/i, '') ?? '';
+  // "Úvodní obrazovka" in `Uvodni obrazovka.tsx`: the file cannot hold the name, its meta does
+  if (typeof typed === 'string' && file === deriveFile() && saysTheSame(typed, stem)) return typed;
   const base = (file ?? '').split('/').pop() ?? '';
   if (!/\.[a-z0-9]+$/i.test(base)) return ''; // not a canvas file (a bare page path): no name to give
   return base
@@ -1914,6 +1969,20 @@ export function CommentThread({
   useEffect(() => {
     if (focusReply > 0) replyRef.current?.focus();
   }, [focusReply, comment.id]);
+
+  // The dialog holds the focus (above), so a person who opens a thread and starts to write is writing a reply: the
+  // first letter goes to the field. It used to arm a drawing tool behind the card. Space stays the dialog's.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.length !== 1 || e.key === ' ' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.activeElement !== dialogRef.current) return;
+      e.stopImmediatePropagation(); // never a tool's letter while a thread is open under the focus
+      replyRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
   // Esc-to-close while focus is anywhere inside the popover.
   useEffect(() => {

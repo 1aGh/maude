@@ -3389,3 +3389,11 @@ These selectors appear in consumers but target content that is not studio UI, so
 | `settings-claude-apikey-confirm` | testid | B7: the billing confirm card (billed per token to the API account, this profile only). | `client/v2/settings/agents-card.jsx` · `ClaudeApiKeyOptIn` | test:acp-agents-keys-ui | new in v2 (universal ACP B7) |
 | `settings-claude-apikey-confirm-yes` | testid | B7: "Bill my API account" — reveals the key input. | `client/v2/settings/agents-card.jsx` · `ClaudeApiKeyOptIn` | test:acp-agents-keys-ui | new in v2 (universal ACP B7) |
 | `settings-claude-apikey-cancel` | testid | B7: Cancel on the billing card; the opt-in stays off. | `client/v2/settings/agents-card.jsx` · `ClaudeApiKeyOptIn` | test:acp-agents-keys-ui | new in v2 (universal ACP B7) |
+| `figma-file-line` | testid | Import from Figma: how to get a .fig without a link or a token. | `client/v2/import/figma-sheet.jsx` · `FigmaSheet` | — | new in v2 (Figma QA) |
+| `figma-file-choose` | testid | Import from Figma: Choose a .fig file… (offline, frames arrive as layers). | `client/v2/import/figma-sheet.jsx` · `FigmaSheet` | — | new in v2 (Figma QA) |
+| `figma-file-input` | testid | Import from Figma: the hidden file field behind it. | `client/v2/import/figma-sheet.jsx` · `FigmaSheet` | — | new in v2 (Figma QA) |
+| `insp-instance` | testid | Inspector: an object a component draws — what a change here reaches ("Instance of Card", This one / All 3). | `client/v2/inspector/instance-strip.jsx` · `InstanceStrip` | — | new in v2 (Figma QA) |
+| `edit-element-marquee` | testid | Canvas: the box of a marquee drawn over the objects of an artboard. | `editing/element-marquee.tsx` · `ElementMarquee` | — | new in v2 (Figma QA) |
+| `edit-move-guide` | testid | Canvas: an alignment guide while objects are dragged. | `editing/free-drag.tsx` · `FreeDrag` | — | new in v2 (Figma QA) |
+| `edit-move-into` | testid | Canvas: the frame a dragged object would go into. | `editing/free-drag.tsx` · `FreeDrag` | — | new in v2 (Figma QA) |
+| `edit-move-tag` | testid | Canvas: the place of a dragged object ("120, 64"). | `editing/free-drag.tsx` · `FreeDrag` | — | new in v2 (Figma QA) |

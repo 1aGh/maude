@@ -13,6 +13,8 @@
 // the review list (review-sheet / the island beside the frames) is the whole list and the view is a preview of it.
 // Ring ids are capped at RING_CAP in all (the dgn table caps one request at the same number).
 
+import { canvasTitleOf } from '../../shell/util.js';
+
 export const RING_CAP = 500;
 export const FRAMES_SHOWN = 4;
 
@@ -25,6 +27,7 @@ export const patternsWords = (n) => plural(n, 'pattern', 'patterns');
 export const reachTag = (patterns, places) => `${patternsWords(patterns)} · ${placesWords(places)}`;
 
 const nameOf = (rel) =>
+  canvasTitleOf(rel) ??
   String(rel)
     .replace(/^.*\//, '')
     .replace(/\.tsx$/i, '');

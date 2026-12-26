@@ -20,6 +20,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 export const GROUPS = Object.freeze([
+  { key: 'canvas', label: 'On this canvas' },
   { key: 'brand', label: 'Brand' },
   { key: 'components', label: 'Components' },
   { key: 'patterns', label: 'Patterns' },

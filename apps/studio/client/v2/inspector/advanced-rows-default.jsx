@@ -674,7 +674,7 @@ registerAdvancedRow('used-in', {
               className="btn btn--sm insp-btn"
               data-testid="adv-detach"
               title="Clone this component for this instance only. Edits stop reaching the other places."
-              onClick={() => ctx.onDetachInstance(el.id, el.index)}
+              onClick={() => ctx.onDetachInstance(el.id, el.index, el.artboardId)}
             >
               Detach
             </button>

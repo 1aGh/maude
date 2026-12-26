@@ -558,6 +558,8 @@ export interface SpecUnit {
   options: Record<string, unknown>;
   /** designRoot-relative canvas, null for a project-wide zip */
   canvas: string | null;
+  /** the canvas's name as typed, when its file name cannot say it (unit-names.ts) */
+  canvasTitle?: string;
   /** the artboards this unit's files are, in order ([] = one file not tied to an artboard) */
   artboards: readonly SpecArtboard[];
   kind: string | null;

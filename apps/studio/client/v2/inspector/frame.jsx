@@ -22,6 +22,7 @@ import { bindInspectorActions } from './inspector-actions.js';
 import { writeLink } from './link-write.js';
 import { kindChipOf, resolveKind } from './kinds/index.js';
 import { isArranging, sitsInLayout } from './kinds/frame.jsx';
+import { InstanceStrip } from './instance-strip.jsx';
 import { useInstanceSelection } from './kinds/instance.jsx';
 // S10.7 — a token of the Design system canvas is a kind of its own (client/v2/ds/kinds/token.jsx)
 import '../ds/kinds/token.jsx';
@@ -287,6 +288,13 @@ export function InspectorFrame({
           <UsesLink ds={ds} cfg={cfg} onShellAction={onShellAction} />
         </div>
       ) : null}
+      {ds && usesOnTop && el.instanceInfo ? null : (
+        <InstanceStrip
+          el={Array.isArray(selected) ? null : el}
+          editable={ctx.editable}
+          onDetach={onDetachInstance}
+        />
+      )}
       {/* S8.19c — a picture that is Waiting for someone's Mac or Missing says so, and offers Relink… */}
       <AssetAbsentBox el={el1} canvas={canvasFile} onReplace={onReplaceMedia} />
       <HoldLine line={line} />

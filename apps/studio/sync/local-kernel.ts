@@ -1376,6 +1376,15 @@ export function openLocalHome(opts: LocalHomeOptions): LocalHome {
         return null;
       }
       const lanes = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== ''));
+      // The studio said it made this canvas (api.ts createCanvas): the row says so. The kind stays `outside`, which
+      // ⌘Z skips: undoing the last edit of a new canvas never deletes the canvas itself.
+      const made = action.kind === OUTSIDE_KIND ? takeNote(rel, 'html', values.html)?.label : null;
+      if (made)
+        return submit(
+          [{ op: 'doc.create', doc: canvasSlugFromRel(rel, designRel), path: rel, lanes }],
+          { ...action, label: made },
+          as
+        );
       return submit(
         [{ op: 'doc.create', doc: canvasSlugFromRel(rel, designRel), path: rel, lanes }],
         { ...action, label: action.label ?? NAME(rel) },

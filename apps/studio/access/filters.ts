@@ -708,6 +708,7 @@ interface IndexDataShape {
   groups: IndexGroupShape[];
   canvasDesignSystems: Record<string, string>;
   canvasKinds: Record<string, string>;
+  canvasTitles?: Record<string, string>;
   // S10.4 — present once a system is converted (api.ts buildIndexData)
   canvasDsRevs?: Record<string, string>;
   canvasDsKept?: Record<string, string>;
@@ -771,6 +772,7 @@ export function filterIndexData<T extends IndexDataShape>(
     groups,
     canvasDesignSystems: pick(data.canvasDesignSystems),
     canvasKinds: pick(data.canvasKinds),
+    ...(data.canvasTitles ? { canvasTitles: pick(data.canvasTitles) } : {}),
   };
   // gate-b-c4j — a canvas this reader sees that imports another canvas, naming only the canvases it
   // sees. gate-b-c4k — an entry whose every name is hidden is dropped: it would tell the reader that

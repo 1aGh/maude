@@ -557,10 +557,37 @@ capture() {
   local out="$2"
   mkdir -p "$(dirname "$out")"
   if [ "$ENGINE" = "agent-browser" ]; then
+    ab_lay_out "$css"
     ab_screenshot "$css" "$out"
   else
     pw_screenshot "$css" "$out"
   fi
+}
+
+# ---------- lay the canvas out for the shot (_capture-layout.js) ----------
+# The thing being captured at the window's corner, at its own size, in a window that fits it, without the studio's
+# toolbar over it. Best effort: a page that is no canvas (or a layout that fails) is shot as it stands. --frame sizes
+# its own window before the seek (`seek_frame`), and --shell is a picture of the studio itself.
+ab_lay_out() {
+  [ "$MODE" = "shell" ] && return 0
+  [ $FRAME_SET -eq 1 ] && return 0
+  local file arg size w h
+  file="$(dirname "$0")/_capture-layout.js"
+  [ -f "$file" ] || return 0
+  arg="null"
+  [ -n "$1" ] && arg=$(js_string "$1")
+  size=$("$AB" eval "($(cat "$file"))($arg)" 2>/dev/null | tr -d '[:space:]"')
+  case "$size" in
+    [0-9]*x[0-9]*) ;;
+    *) return 0 ;;
+  esac
+  w="${size%x*}"
+  h="${size#*x}"
+  "$AB" set viewport "$w" "$h" >/dev/null 2>&1 || return 0
+  # two frames at the new size: the shot is never the surface before it
+  "$AB" eval "new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){r('painted')})})})" >/dev/null 2>&1
+  sleep 0.3
+  echo "→ laid out for the shot: ${w}x${h}" >&2
 }
 
 # ---------- port-bounce recovery (P2.1 / DDR-094) ----------

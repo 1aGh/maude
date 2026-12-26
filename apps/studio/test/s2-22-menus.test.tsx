@@ -107,7 +107,7 @@ describe('G7 — the object menu opens with Ask AI and hints Select matching', (
   test('the object’s own words name the row', () => {
     document.body.innerHTML = FIXTURE;
     expect(objectNameOf([q('[data-cd-id="cta"]')])).toBe('Book a call');
-    expect(objectNameOf([q('[data-cd-id="plain"]')])).toBe('div');
+    expect(objectNameOf([q('[data-cd-id="plain"]')])).toBe('Plain'); // the word Layers has, never the tag
     expect(objectNameOf([q('[data-cd-id="cta"]'), q('[data-cd-id="plain"]')])).toBe('2 objects');
     expect(objectNameOf([])).toBeNull();
     expect(askAboutWords('Book a call')).toBe('Ask AI about “Book a call”');

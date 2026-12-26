@@ -22,6 +22,8 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
+import { currentWriteOrigin } from '../access/frame.ts';
+
 export const PROTOCOL = 1;
 
 export type LaneName = 'html' | 'css' | 'meta' | 'annotations' | 'comments';
@@ -77,6 +79,8 @@ interface OutboxAction {
     partial?: true;
     /** S2.10b — an artboard-trash action's removed boards (S1-trash.md §2; kind `trash` only) */
     trashed?: Array<{ artboard: string; label?: string }>;
+    /** Which member of a browser studio made it (a cell proposes everyone's edits under one credential). */
+    member?: string;
   };
   /** V2-1.15 §5.2 — the leases the publish holds; the kernel checks them in its commit. */
   fence?: { runId: string; leases: Array<{ entry: string; artboard: string; token: number }> };
@@ -655,7 +659,16 @@ export function createTransactionClient(opts: TransactionClientOptions) {
     });
   }
 
-  function makeEntry(action: OutboxAction, transactionId: string, at?: Reservation): OutboxEntry {
+  /** The person whose request this is, as the proxy vouched them — known only while their request runs. */
+  function named(action: OutboxAction): OutboxAction {
+    const member = action.origin?.member ?? currentWriteOrigin()?.subject;
+    return member && !member.includes('\0')
+      ? { ...action, origin: { ...action.origin, member } }
+      : action;
+  }
+
+  function makeEntry(raw: OutboxAction, transactionId: string, at?: Reservation): OutboxEntry {
+    const action = named(raw);
     // A reservation keeps its place and its link; its project is the one it
     // was claimed for, or — same link, learnt since — the one known now.
     const bound = at ? (at.projectId ?? (at.link === linkId ? projectId : null)) : projectId;

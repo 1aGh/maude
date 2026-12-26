@@ -16,7 +16,7 @@ import { modeCell } from '../../../bridge/mode-shows.ts';
 import { notifyCanvasTriggered } from '../../../notifications.tsx';
 import { normalizeOpenPath } from '../../share-link.js';
 import { SYSTEM_TAB } from '../../shell/constants.js';
-import { basename, displayName } from '../../shell/util.js';
+import { canvasName } from '../../shell/util.js';
 import { useShellStore } from '../../stores/shell-store.jsx';
 import { capsFor } from '../shell/canvas-mode.js';
 import { shellMode } from '../shell/use-canvas-mode-lane.js';
@@ -161,7 +161,7 @@ function useLinkFollow({ live, previewing, cfg }) {
       // S3.10b: a website goes to the shell's own confirmation; it opens from a human click only.
       external: (url) => externalLinks.request(url),
       history: previewHistory,
-      nameOf: (path) => displayName(basename(path)),
+      nameOf: (path) => canvasName(path),
     });
     const onMessage = (e) => {
       if (e.data?.dgn !== 'link-follow') return;
@@ -231,7 +231,7 @@ export function ShellPreviewChrome() {
       <PreviewChrome
         mode="preview"
         caps={caps}
-        name={displayName(basename(activePath))}
+        name={canvasName(activePath)}
         zoom={zoom}
         back={link.backName}
         onBack={link.onBack}

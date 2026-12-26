@@ -62,6 +62,13 @@ export interface HmrMessage {
    * performs confirms them. Absent whenever anything else changed.
    */
   patches?: TextPatch[];
+  /**
+   * `module` only: since the source this canvas shows, nothing changed but inline styles the shell's own inspector (a
+   * drag, a nudge) wrote and showed on the live element first. Only such a change may be left out of the canvas as an
+   * echo of what it already draws. Without it the canvas used to go by the clock alone — 1.5 s after any style edit it
+   * dropped EVERY update of the file, so a ⌘Z, a ⌘D or an AI edit made right after a colour was never drawn.
+   */
+  look?: true;
 }
 
 /** How long after a sync write its file's change still counts as remote. */
@@ -125,6 +132,36 @@ export function createHmrBroadcaster(
     }
   }
 
+  // What each canvas is known to show, moved along by the style edits it showed itself: `look-written` continues the
+  // chain only when it was made on exactly those bytes.
+  const shown = new Map<string, string>();
+  const shownSource = (rel: string): string | undefined => {
+    const root = ctx.paths?.designRoot;
+    return shown.get(rel) ?? (root ? recallCanvasBuild(path.join(root, rel))?.source : undefined);
+  };
+  const offLook = ctx.bus.on('look-written', (raw: unknown) => {
+    const m = raw as { rel?: unknown; before?: unknown; after?: unknown } | null;
+    if (typeof m?.rel !== 'string' || typeof m.before !== 'string' || typeof m.after !== 'string')
+      return;
+    const rel = m.rel.replace(/\\/g, '/');
+    if (shownSource(rel) === m.before) shown.set(rel, m.after);
+    if (shown.size > 256) shown.delete(shown.keys().next().value as string);
+  });
+
+  /** Mark a change that is nothing but style edits the canvas shows already; else remember what it will show now. */
+  function withLook(msg: HmrMessage): HmrMessage {
+    const root = ctx.paths?.designRoot;
+    if (msg.mode !== 'module' || !msg.file?.endsWith('.tsx') || !root) return msg;
+    try {
+      const now = readFileSync(path.join(root, msg.file), 'utf8');
+      if (shown.get(msg.file) === now) return { ...msg, look: true };
+      shown.set(msg.file, now);
+    } catch {
+      shown.delete(msg.file); // gone, or unreadable: nothing to vouch for
+    }
+    return msg;
+  }
+
   function flush() {
     // A pending `hard` supersedes the per-file queue — every open canvas does a
     // full reload anyway, so the softer messages would be redundant churn.
@@ -132,7 +169,7 @@ export function createHmrBroadcaster(
     if (hard?.mode === 'hard') {
       broadcast(hard);
     } else {
-      for (const msg of pendingByKey.values()) broadcast(withTextPatches(msg));
+      for (const msg of pendingByKey.values()) broadcast(withLook(withTextPatches(msg)));
     }
     pendingByKey.clear();
     pending = null;
@@ -186,6 +223,7 @@ export function createHmrBroadcaster(
   // `dsPending` (the waiting changes the board's bar counts) sits in the board's own meta beside its layout: a meta
   // write remounts the board only when that part moved, so dragging an artboard stays a light `meta` echo.
   const pendingSeen = new Map<string, string>();
+  const depSeen = new Map<string, string>();
   function queueBoard(normalized: string) {
     let board = boardCanvasOf(normalized);
     const meta = BOARD_META_RE.exec(normalized);
@@ -201,6 +239,20 @@ export function createHmrBroadcaster(
       pendingSeen.set(normalized, key);
       if (pendingSeen.size > 64) pendingSeen.delete(pendingSeen.keys().next().value as string);
       board = `${meta[1]}/design-system.tsx`;
+    }
+    // #235 — in a cell one write is announced more than once (the container's write bridge, the journal putting a file
+    // right), and each announcement drew the whole board again: a system opened in the browser blinked. The board
+    // comes again for new BYTES only.
+    if (board && !meta && ctx.paths?.designRoot) {
+      let key = 'gone';
+      try {
+        key = Bun.hash(readFileSync(path.join(ctx.paths.designRoot, normalized))).toString(36);
+      } catch {
+        // deleted: a state of its own, announced once
+      }
+      if (depSeen.get(normalized) === key) return;
+      depSeen.set(normalized, key);
+      if (depSeen.size > 256) depSeen.delete(depSeen.keys().next().value as string);
     }
     if (board && ctx.paths?.designRoot && existsSync(path.join(ctx.paths.designRoot, board)))
       enqueue({
@@ -242,6 +294,7 @@ export function createHmrBroadcaster(
     stop() {
       offAny();
       offProjected();
+      offLook();
       if (pending) clearTimeout(pending);
       pending = null;
       pendingByKey.clear();

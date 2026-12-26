@@ -61,7 +61,7 @@ describe('S2.25 G2 — the edit-css write names itself', () => {
     expect(r.written.map((w) => w.label)).toEqual(['Moved See pricing 10 px']);
   });
 
-  test('no label, or a non-string one, leaves the event as it was', async () => {
+  test('no label, or a non-string one, gets the words of what it changed', async () => {
     const r = await rig();
     await r.api.editCss({ canvas: 'ui/Knob', id: r.id, property: 'left', value: '120px' });
     await r.api.editCss({
@@ -72,7 +72,8 @@ describe('S2.25 G2 — the edit-css write names itself', () => {
       label: { x: 1 },
     });
     expect(r.written.length).toBe(2);
-    for (const w of r.written) expect('label' in w).toBe(false);
+    // never the bare "Edit canvas" of a write nobody named
+    for (const w of r.written) expect(w.label).toMatch(/^(Moved|Changed) /);
   });
 
   test('left and top in ONE request are one write and one source-written', async () => {

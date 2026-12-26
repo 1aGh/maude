@@ -36,6 +36,7 @@ import { canonicalAnnotations } from '../annotations/board-text.ts';
 import { type Op as AnnotationOp, applyOps } from '../annotations/ops.ts';
 import { parseBoard, serializeBoard } from '../annotations/schema.ts';
 import type { LaneChange, LanesOutcome } from '../api.ts';
+import { ownComponents } from '../canvas-edit.ts';
 import { canvasSlugFromRel } from '../canvas-slug.ts';
 import { listPickerComponents, systemForPicker } from '../ds/component-list.ts';
 import { instanceInfoFor, pickerItems } from '../ds/instance-info.ts';
@@ -63,6 +64,15 @@ import { isWorkspaceMode } from '../workspace-mode.ts';
 import { heldByAi } from './agent.ts';
 import { createPhotoEveryUseRoutes, type PhotoEveryUseDeps } from './photo-every-use.ts';
 import type { RouteSpec } from './table.ts';
+
+/** The canvas's own components, by name; [] when the file cannot be read. */
+function ownComponentsOf(file: string): string[] {
+  try {
+    return ownComponents(file, readFileSync(file, 'utf8'));
+  } catch {
+    return [];
+  }
+}
 
 const json = (status: number, body: unknown) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -606,7 +616,8 @@ export function createEditRoutes(deps: EditRouteDeps): RouteSpec[] {
           200,
           listPickerComponents(
             deps.designRoot,
-            systemForPicker(deps.designRoot, rel ? abs(rel) : null)
+            systemForPicker(deps.designRoot, rel ? abs(rel) : null),
+            rel ? ownComponentsOf(abs(rel)) : []
           )
         );
       },

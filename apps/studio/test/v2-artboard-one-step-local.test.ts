@@ -184,12 +184,12 @@ describe('S2.10b — one step on a local op-log home', () => {
     ]);
   });
 
-  test('the last artboard stays: the canvas keeps at least one', async () => {
+  test('every artboard can go to the trash: the canvas is empty, in one step', async () => {
     const s = await setup();
     const r = await s.op('artboard.trash', { artboards: ['desktop', 'mobile'] });
-    expect(r.status).toBe(400);
-    expect(r.body.message).toBe('A canvas keeps at least one artboard.');
-    expect(s.read(FILE)).toBe(SRC);
+    expect(r.status).toBe(200);
+    expect(s.read(FILE)).not.toContain('<DCArtboard');
+    expect(s.read(FILE)).toContain('<DesignCanvas');
   });
 
   test("an AI run's artboard lease refuses copy, resize and trash with 409 held-by-ai", async () => {

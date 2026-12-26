@@ -145,7 +145,11 @@ describe('one-shot routes and the start-up race (#204 R)', () => {
     expect(f.calls.filter((c) => decide('GET', c.split('?')[0], 'owner').allow !== true)).toEqual(
       []
     );
-    expect(f.calls).toEqual(['/_api/canvas-meta?file=.design%2Fui%2Fa.tsx']);
+    expect(f.calls).toEqual([
+      '/_api/canvas-meta?file=.design%2Fui%2Fa.tsx',
+      // a cell answers for the person's own steps: ⌘Z in a browser (routes/project-undo.ts)
+      '/_api/project/undo-stack?canvas=x',
+    ]);
   });
 
   test('a desktop asks them, and a one-shot 404 is not remembered (it can be about its canvas)', async () => {

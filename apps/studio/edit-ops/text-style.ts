@@ -91,6 +91,10 @@ export function resizingFromCss(css: Record<string, string>): Resizing {
   const h = (css.height ?? '').trim();
   const autoHeight = h === '' || h === 'auto';
   if (autoHeight && (w === 'max-content' || w === 'fit-content')) return 'width';
+  // Placed freely with no width of its own and not stretched between two sides: the browser fits it to the line.
+  const placed = /^(absolute|fixed)$/.test((css.position ?? '').trim());
+  if (autoHeight && placed && (w === '' || w === 'auto') && !(css.left && css.right))
+    return 'width';
   return autoHeight ? 'height' : 'fixed';
 }
 

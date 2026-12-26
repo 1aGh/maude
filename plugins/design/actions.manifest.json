@@ -2,7 +2,7 @@
   "generated": "scripts/gen-actions.mjs — do not edit by hand",
   "format": "maude.actions-manifest",
   "v": 1,
-  "manifestVersion": "924d3acafe2c",
+  "manifestVersion": "e824a0beb745",
   "actions": [
     {
       "id": "search.open",
@@ -783,6 +783,71 @@
         "format": "canvas-tsx",
         "skill": "design:design",
         "how": "Replace the frame with its children, in order; the frame’s own attributes go"
+      }
+    },
+    {
+      "id": "object.auto-layout",
+      "label": "Add auto layout",
+      "kind": "command",
+      "exec": "canvas",
+      "effect": "project",
+      "agent": {
+        "path": "file",
+        "format": "canvas-tsx",
+        "skill": "design:design",
+        "how": "Give the frame style display: \"flex\" with flexDirection, gap and padding read off where its children stand, put the children in reading order, and take position / left / top off each"
+      }
+    },
+    {
+      "id": "object.free-layout",
+      "label": "Remove auto layout",
+      "kind": "command",
+      "exec": "canvas",
+      "effect": "project",
+      "agent": {
+        "path": "file",
+        "format": "canvas-tsx",
+        "skill": "design:design",
+        "how": "Give every child position: \"absolute\" with the left, top, width and height (px) it has now, then take display, flexDirection, gap and padding off the frame"
+      }
+    },
+    {
+      "id": "object.make-component",
+      "label": "Create component",
+      "kind": "command",
+      "exec": "canvas",
+      "effect": "project",
+      "agent": {
+        "path": "file",
+        "format": "canvas-tsx",
+        "skill": "design:design",
+        "how": "Move the element’s JSX into a function component above the canvas, `function Card({ style })` with `...style` last in its root’s style; leave `<Card style={{ position, left, top }} />` where it was"
+      }
+    },
+    {
+      "id": "object.move",
+      "label": "Move",
+      "kind": "command",
+      "exec": "canvas",
+      "effect": "project",
+      "agent": {
+        "path": "file",
+        "format": "canvas-tsx",
+        "skill": "design:design",
+        "how": "Change left / top in the element’s style (an element kept by right / bottom: those); to put it in another frame, move its JSX to the end of that frame and count left / top from it"
+      }
+    },
+    {
+      "id": "object.opacity",
+      "label": "Opacity",
+      "kind": "command",
+      "exec": "canvas",
+      "effect": "project",
+      "agent": {
+        "path": "file",
+        "format": "canvas-tsx",
+        "skill": "design:design",
+        "how": "Set opacity (0 to 1) in the element’s style; 1 = take it off"
       }
     },
     {
@@ -1717,7 +1782,7 @@
         "path": "file",
         "format": "canvas-tsx",
         "skill": "design:design",
-        "how": "Remove the <DCArtboard id=\"…\"> element (canvas-tsx.md § Remove an artboard), its layout.artboards[] entry in the .meta.json and, in the .annotations.json, the annotations whose parentArtboard is it with what sits in its sections; the canvas keeps at least one artboard"
+        "how": "Remove the <DCArtboard id=\"…\"> element (canvas-tsx.md § Remove an artboard), its layout.artboards[] entry in the .meta.json and, in the .annotations.json, the annotations whose parentArtboard is it with what sits in its sections"
       }
     },
     {
@@ -2529,6 +2594,17 @@
       "agent": {
         "path": "human",
         "because": "view-pref"
+      }
+    },
+    {
+      "id": "view.zoom-selection",
+      "label": "Zoom to selection",
+      "kind": "command",
+      "exec": "canvas",
+      "effect": "none",
+      "agent": {
+        "path": "cli",
+        "verb": "maude design open <canvas>@<element>"
       }
     },
     {

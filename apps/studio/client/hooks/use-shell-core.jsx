@@ -1,5 +1,6 @@
 // hooks/use-shell-core.jsx — moved verbatim out of client/app.jsx (Maude v2 plan V2-0.2, move-only split).
 
+import { noteScope } from '../v2/inspector/instance-scope.js';
 import { editScopeQuery } from './edit-scope-query.js';
 import { BUILDING_RECHECK_MS, capReason, loadCapVerdict } from './canvas-origin-probe.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -61,6 +62,16 @@ import { canvasTargetOrigin } from '../v2/kinds/kind-dim-relay.js';
 import { viewerModeOn } from '../v2/access/access-client.js';
 import { setServedFrom } from '../v2/shell/served-routes.js';
 
+const LEFT_TAB_STORE = 'maude-left-tab';
+/** Which left tab besides Canvases was open last: 'layers', 'assets' or ''. */
+function readLeftTab() {
+  try {
+    return localStorage.getItem(LEFT_TAB_STORE) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export function useShellCore({}) {
   const [groups, setGroups] = useState([]);
   const [treeLoaded, setTreeLoaded] = useState(false);
@@ -98,15 +109,19 @@ export function useShellCore({}) {
   const [editScope, setEditScope] = useState(null);
   useEffect(() => {
     const q = editScopeQuery(activePath, selected);
+    const one = Array.isArray(selected) ? selected[0] : selected;
     if (!q) {
       setEditScope(null);
+      noteScope(null, null);
       return;
     }
     const ac = new AbortController();
     fetch(`/_api/edit-scope?${q}`, { signal: ac.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
-        if (j?.ok) setEditScope(j);
+        if (!j?.ok) return;
+        setEditScope(j);
+        noteScope(one, j);
       })
       .catch(() => {
         /* aborted / offline — leave the last verdict, the badge just won't show */
@@ -710,9 +725,15 @@ export function useShellCore({}) {
   // layersMode==='separate'), plus the per-panel side map + layers mode. All
   // three hydrate from disk (/_api/ui-prefs) on mount and persist on change,
   // mirroring the view-pref pattern.
-  const [layersOpen, setLayersOpen] = useState(false);
-  // V2-4.4a — Assets, the left panel's third tab (CONTRACT §7). Like Layers: not remembered across launches.
-  const [assetsOpen, setAssetsOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(() => readLeftTab() === 'layers');
+  // V2-4.4a — Assets, the left panel's third tab (CONTRACT §7).
+  const [assetsOpen, setAssetsOpen] = useState(() => readLeftTab() === 'assets');
+  // Layers and Assets close Canvases, and only a closed Canvases was remembered: the next open had no left panel.
+  useEffect(() => {
+    try {
+      localStorage.setItem(LEFT_TAB_STORE, layersOpen ? 'layers' : assetsOpen ? 'assets' : '');
+    } catch {}
+  }, [layersOpen, assetsOpen]);
   const [panelSide, setPanelSide] = useState(() =>
     readJsonStore(PANEL_SIDES_STORE, PANEL_SIDES_DEFAULTS)
   );

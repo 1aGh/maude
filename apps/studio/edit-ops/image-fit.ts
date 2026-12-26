@@ -159,7 +159,7 @@ export function insertChild(
       return s.toString();
     }
   }
-  const close = source.lastIndexOf('</', parent.end);
+  const close = source.lastIndexOf('</', parent.end - 1);
   const own = /^\s*$/.test(source.slice(source.lastIndexOf('\n', close - 1) + 1, close));
   if (own) s.appendLeft(source.lastIndexOf('\n', close - 1), `\n${indent}${unit}${child}`);
   else s.appendLeft(close, child);
@@ -330,10 +330,8 @@ function placeVideo(
       behind ? 'start' : 'end'
     );
   } else {
-    const page = kidsOf(walk, target);
     const onBoard = !!p.at && target.tag === 'DCArtboard';
-    const host =
-      onBoard && page.length === 1 && page[0] && /^[a-z]/.test(page[0].tag) ? page[0] : target;
+    const host = (onBoard && pageOf(source, req, walk, target)) || target;
     const style = withAspect(
       onBoard && p.at ? atStyle(p.at, p.natural) : looseStyle(p.natural),
       p.natural
@@ -415,6 +413,27 @@ export const emptyPicturesIn = (walk: Walked, target: IdElement): IdElement[] =>
 const kidsOf = (walk: Walked, e: IdElement): IdElement[] =>
   e.kids.map((i) => walk.elements[i]).filter((k): k is IdElement => !!k);
 
+/**
+ * The page of an artboard: its ONE element child, when that is a plain element the layout lays out. A component call
+ * cannot hold a child, and an only child that is placed freely is an object somebody drew, not the page — a picture
+ * pasted beside a lone rectangle used to land inside the rectangle.
+ */
+function pageOf(
+  source: string,
+  req: ResolvedEditOp,
+  walk: Walked,
+  artboard: IdElement
+): IdElement | null {
+  const kids = kidsOf(walk, artboard);
+  const only = kids.length === 1 ? kids[0] : undefined;
+  if (!only || !/^[a-z]/.test(only.tag) || isPicture(only)) return null;
+  if (only.id) {
+    const at = readAttributeState(req.file, source, only.id, 'style.position');
+    if (at.kind === 'literal' && /^(absolute|fixed)$/.test(at.value.trim())) return null;
+  }
+  return only;
+}
+
 function containerOf(
   source: string,
   req: ResolvedEditOp
@@ -488,11 +507,8 @@ export const imagePlace: EditOp = {
       else put(first, FILL_STYLE, 'end');
     } else if (p.mode === 'loose') {
       // a picture pasted onto an artboard with a point goes ON its page (the artboard's one element child), absolute
-      const page = kidsOf(walk, target);
       const onBoard = !!p.at && p.assets.length === 1 && target.tag === 'DCArtboard';
-      // (a page that is a component call cannot hold a child: then it sits on the artboard itself)
-      const host =
-        onBoard && page.length === 1 && page[0] && /^[a-z]/.test(page[0].tag) ? page[0] : target;
+      const host = (onBoard && pageOf(source, req, walk, target)) || target;
       if (onBoard && p.at) put(first, atStyle(p.at, p.natural), 'end', host);
       else
         for (const a of p.assets)

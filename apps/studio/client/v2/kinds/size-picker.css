@@ -1,7 +1,7 @@
 /* client/v2/kinds/size-picker.css — S7.20: the F size picker (08 `ak-picker`, `ak-picker-full`).
  *
  * Rides the `.sh-dialog.sh-sticker-picker.sh-sticker-picker--anchored` shell the tool panels share (tool-panels.css pins
- * it to the toolbar) and restyles only what is inside: a 456 px menu — search, Recent chips, five groups of tiles with
+ * it to the toolbar) and restyles only what is inside: a menu — search, Recent chips, five groups of tiles with
  * a badge each ("Fixed size", "Grows as you add", "mm, with bleed", "Has a timeline"), a footer line, and the mm island
  * for Custom size…. Copied from canvas 08's `.ak-*` rules; tokens only; weights stop at 600; reduced motion is the
  * shell's (its animation is none). No scrim: a drag on empty canvas still reaches F's overlay. */
@@ -12,6 +12,7 @@
     z-index: 9000;
     font-family: var(--font-body);
     width: 456px;
+    user-select: none;
     max-width: calc(100vw - 2 * var(--space-2));
     padding: var(--space-2);
     gap: 0;
@@ -166,7 +167,7 @@
   }
   .sz-tiles {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-1);
   }
 

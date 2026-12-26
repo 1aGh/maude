@@ -8,6 +8,7 @@
 // zoom, drag to pan, both panes track the exact same region. Keep both is the
 // default conflict resolution (zero data loss).
 
+import { canvasTitleOf } from '../shell/util.js';
 import { useEffect, useRef, useState } from 'react';
 
 import { canvasUrl } from '../canvas-url.js';
@@ -100,6 +101,8 @@ function DvError({ error }) {
 }
 
 function baseName(p) {
+  const title = canvasTitleOf((p || '').replace(/\.meta\.json$/i, '.tsx'));
+  if (title) return title;
   const s = (p || '').split('/').pop() || p || '';
   return s.replace(/\.(tsx|html|meta\.json|css|svg|json)$/i, '');
 }

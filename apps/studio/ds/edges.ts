@@ -107,6 +107,8 @@ export interface OffSystemAnswer {
 }
 
 const MAX_OFF_SYSTEM = 3;
+const PLAIN =
+  /^(?:#0{3,4}|#0{6}(?:[0-9a-f]{2})?|#f{3,4}|#f{6}|#f{8}|black|white|transparent|rgba?\(\s*(?:0[\s,]+0[\s,]+0|255[\s,]+255[\s,]+255)\s*(?:[,/][^)]*)?\))$/i;
 /** a colour added from a canvas is an own token: `--x-` and lowercase words */
 const NAME_RE = /^--x-[a-z0-9]+(?:-[a-z0-9]+){0,6}$/;
 
@@ -380,6 +382,8 @@ export function createDsEdges(
     const findings: OffSystemFinding[] = [];
     for (const f of scoped.findings) {
       if (f.rule !== 'S1' || f.kind !== 'literal' || f.file !== rel || !f.name) continue;
+      // black and white are not a colour somebody picked (a new video starts on black)
+      if (PLAIN.test(f.name)) continue;
       const at = offsetOf(f.line, f.col);
       // the innermost element that carries an authored id and contains the literal
       let target: OffSystemFinding['target'] = null;

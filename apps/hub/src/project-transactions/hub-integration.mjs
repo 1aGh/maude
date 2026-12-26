@@ -1363,6 +1363,7 @@ export function createAcceptedRevisions({
         const t0 = performance.now();
         const { status, body } = await kernel.submit(bytes, {
           actor: who.actor,
+          vouchesMembers: who.actor === 'cell-loopback-sync',
           // The channel is read from the credential the gate verified, never from the proposal.
           ...(who.channel
             ? {

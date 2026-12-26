@@ -39,6 +39,14 @@
   .sh-body--float .sh-dockslot-ai:has(> .ai-island[data-full="true"]) {
     flex: 1 1 100%;
   }
+  /* Both gave way by their length, and an Inspector is long: with an object selected the conversation was three lines.
+     The chat keeps up to a little over half of the column (less when it is short); the Inspector scrolls. */
+  .sh-body--float > .sh-dockslot.has-ai
+    > .sh-dockslot-inner:has(> .sh-rpanel--insp)
+    ~ .sh-dockslot-ai {
+    flex-shrink: 0;
+    max-height: 55%;
+  }
   .sh-body--float .sh-dockslot-ai > .ai-island {
     flex: 0 1 auto;
     min-height: 0;

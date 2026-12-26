@@ -47,6 +47,8 @@ export const MAX_FENCE_LEASES = 200;
 export const MAX_VERSION_NAME = 80;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing them is the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
+/** `origin.member`: an e-mail or a member id, one line, bounded. */
+const MEMBER_ID = /^[^\s\p{Cc}]{1,320}$/u;
 /** `origin.trashed[].artboard`: 1–128 characters, no `/`, no control characters. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing them is the point
 const ARTBOARD_ID = /^[^/\u0000-\u001f\u007f-\u009f]{1,128}$/u;
@@ -235,6 +237,10 @@ export function createKernel({
         origin.madeAt = p.origin.madeAt;
       // S5.5 — a stopped AI run's publish (V2-1.5 §5.1 `partial`); only `true`.
       if (p.origin.partial === true) origin.partial = true;
+      // Which member of a browser studio made it: the studio child proposes everyone's edits under one
+      // credential. Kept here, believed only from that child (`auth.vouchesMembers`, process()).
+      if (typeof p.origin.member === 'string' && MEMBER_ID.test(p.origin.member))
+        origin.member = p.origin.member;
       // S1.6 — an artboard-trash action names what it removed (S1-trash.md
       // §2). Kept only on kind `trash` and only when every entry is well
       // formed; otherwise dropped, never refused.
@@ -1441,6 +1447,8 @@ export function createKernel({
       if (typeof auth.stamp.subject === 'string') origin.subject = auth.stamp.subject.slice(0, 320);
       if (typeof auth.stamp.sid === 'string') origin.sid = auth.stamp.sid.slice(0, 64);
     }
+    // Only the studio child knows its members apart, and only it may name one.
+    if (!auth.vouchesMembers) delete origin.member;
     // The AGENT'S mark is the cell's, never the body's (what the desktop reads to mark a cloud agent's
     // writes: `origin.client === 'maude-agent'` + a non-empty `sessionId`). An agent-token caller gets
     // both forced from its token — whatever the body says, and even when it says nothing — and nobody

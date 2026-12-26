@@ -143,11 +143,17 @@ export function PositionBody({ el, ctx }) {
   if (!placed && sitsInLayout(el, read)) {
     const where = ctx?.placement;
     const frame = where?.parent || null;
-    const nth = where?.index && where?.count ? ` · ${where.index} of ${where.count}` : '';
+    const nth = where?.index && where?.count ? `${where.index} of ${where.count}` : '';
+    const by = `Set by ${frame || 'its frame'}`;
     return (
       <Row k={frame ? `In ${frame}` : 'In layout'} name="in-layout">
-        <span className="insp-from" data-testid="insp-in-layout">
-          {`Set by ${frame || 'its frame'}${nth}`}
+        <span
+          className="insp-from"
+          data-testid="insp-in-layout"
+          title={nth ? `${by} · ${nth}` : undefined}
+        >
+          {/* the label names the frame already: said twice, neither fitted the row */}
+          {frame && nth ? nth : nth ? `${by} · ${nth}` : by}
         </span>
       </Row>
     );

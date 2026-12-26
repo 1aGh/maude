@@ -111,11 +111,14 @@ export function DsMakeHost({ cfg, activePath, toast, frameFor, fetchImpl, openSy
   // 2 — the new system's canvas opens as soon as the studio knows the system
   useEffect(() => {
     const ds = opening.current;
-    if (!ds || !(cfg?.designSystems ?? []).some((d) => d.name === ds)) return;
+    // …and that it is drawn on a canvas: the name comes first, and without this the old specimen view opened,
+    // saying the new system's files hold nothing
+    if (!ds || cfg?.dsConverted?.[ds] !== true) return;
+    if (!(cfg?.designSystems ?? []).some((d) => d.name === ds)) return;
     opening.current = null;
     const open = live.current.openSystem ?? ((name) => menuRunner.run('ds.go-to', { ds: name }));
     open(ds);
-  }, [cfg?.designSystems]);
+  }, [cfg?.designSystems, cfg?.dsConverted]);
 
   const onMake = useCallback(
     async ({ sentence, audience, refs }) => {
@@ -140,7 +143,7 @@ export function DsMakeHost({ cfg, activePath, toast, frameFor, fetchImpl, openSy
       say(MAKE_WORDS.started(project));
       setSheet(null);
       // the studio may already know the system (its index refreshed first)
-      if ((c?.designSystems ?? []).some((d) => d.name === ds)) {
+      if (c?.dsConverted?.[ds] === true) {
         opening.current = null;
         (live.current.openSystem ?? ((name) => menuRunner.run('ds.go-to', { ds: name })))(ds);
       }

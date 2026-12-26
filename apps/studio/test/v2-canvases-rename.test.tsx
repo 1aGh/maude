@@ -215,36 +215,17 @@ describe('rename in place', () => {
     expect(inputOf(host, 'ui-ahoj')).toBeNull();
   });
 
-  test('the canvas example "Combine — test barev" is refused with a suggestion; one ↵ more accepts it (S1.23c)', async () => {
-    const { host, spy } = await mount();
-    await dbl(q(host, 'canvas-row-ui-ahoj'));
-    const input = inputOf(host, 'ui-ahoj');
-    await type(input, 'Combine — test barev');
-    await key(input, 'Enter');
-    await settle(20);
-    expect(spy.renames).toEqual([]);
-    expect(q(host, 'canvas-rename-error')?.textContent).toBe(
-      'Names can use letters, numbers, spaces, - and _. Try “Combine - test barev”.'
-    );
-    // the suggestion is already in the field, so one more ↵ takes it
-    expect(inputOf(host, 'ui-ahoj')?.value).toBe('Combine - test barev');
-    await key(inputOf(host, 'ui-ahoj'), 'Enter');
-    await settle(20);
-    expect(q(host, 'canvas-rename-error')).toBeNull();
-    expect(spy.renames).toEqual([[`${ROOT}/ahoj.tsx`, 'Combine - test barev', { quiet: true }]]);
-  });
-
-  test('a character outside the set is refused under the field in CONTRACT words, nothing sent (S1.23c)', async () => {
-    const { host, spy } = await mount();
-    await dbl(q(host, 'canvas-row-ui-ahoj'));
-    const input = inputOf(host, 'ui-ahoj');
-    await type(input, 'Plan: draft');
-    await key(input, 'Enter');
-    await settle(20);
-    expect(spy.renames).toEqual([]);
-    expect(q(host, 'canvas-rename-error')?.textContent).toBe(
-      'Names can use letters, numbers, spaces, - and _. Try “Plan draft”.'
-    );
+  test('any name a person types is a name: accents, dashes and colons go through as typed', async () => {
+    for (const typed of ['Combine — test barev', 'Plan: draft', 'Úvodní obrazovka']) {
+      const { host, spy } = await mount();
+      await dbl(q(host, 'canvas-row-ui-ahoj'));
+      const input = inputOf(host, 'ui-ahoj');
+      await type(input, typed);
+      await key(input, 'Enter');
+      await settle(20);
+      expect(q(host, 'canvas-rename-error')).toBeNull();
+      expect(spy.renames).toEqual([[`${ROOT}/ahoj.tsx`, typed, { quiet: true }]]);
+    }
   });
 
   test('the field carries "↵ rename · esc keep “<name>”" until an error speaks (S1.23 G2)', async () => {
@@ -252,7 +233,7 @@ describe('rename in place', () => {
     await dbl(q(host, 'canvas-row-ui-ahoj'));
     expect(q(host, 'canvas-rename-hint')?.textContent).toBe('↵ rename · esc keep “ahoj”');
     const input = inputOf(host, 'ui-ahoj');
-    await type(input, 'a/b');
+    await type(input, '///'); // nothing a file could be called
     await key(input, 'Enter');
     await settle(20);
     expect(q(host, 'canvas-rename-hint')).toBeNull();

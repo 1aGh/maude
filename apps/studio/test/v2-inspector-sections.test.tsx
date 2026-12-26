@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { cssWrites } from './_css-writes.ts';
 
 const realFetch = globalThis.fetch;
 type Post = { url: string; body: Record<string, unknown> };
@@ -153,7 +154,7 @@ async function frame(over: Record<string, unknown> = {}, el: Record<string, unkn
   );
 }
 const lastPost = () => posts[posts.length - 1]?.body;
-const edits = () => posts.filter((p) => p.url === '/_api/edit-css');
+const edits = () => cssWrites(posts);
 const written = () =>
   Object.fromEntries(edits().map((p) => [p.body.property, p.body.value ?? null]));
 
@@ -185,7 +186,10 @@ describe('Size', () => {
     expect((q(host, 'insp-mode-width') as HTMLSelectElement).value).toBe('fixed');
     await pick(q(host, 'insp-mode-width'), 'hug');
     expect(posts.map((p) => p.url)).toEqual(['/_api/edit-css']);
+    // the place says which instance this is, when a component draws it (instance-place.ts)
     expect(lastPost()).toEqual({
+      artboard: 'desktop',
+      idIndex: 0,
       canvas: FILE,
       id: 'book-call',
       property: 'width',
@@ -473,7 +477,7 @@ describe('Position', () => {
       },
     });
     expect(q(host, 'insp-row-in-layout')?.textContent).toContain('In Services');
-    expect(q(host, 'insp-in-layout')?.textContent).toBe('Set by Services · 2 of 3');
+    expect(q(host, 'insp-in-layout')?.textContent).toBe('2 of 3');
     expect(q(host, 'insp-row-xy')).toBeNull();
     expect(q(host, 'insp-row-rotation')).toBeNull();
     expect(q(host, 'insp-position-auto')).toBeNull();

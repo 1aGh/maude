@@ -338,6 +338,29 @@ function computeId(componentName: string, idx: number): string {
   return Bun.hash(`${componentName}:${idx}`).toString(16).padStart(16, '0').slice(0, 8);
 }
 
+/** The components of this file that are written in more than one place (`<Card/>` … `<Card/>`). */
+function sharedComponents(program: AnyNode): Set<string> {
+  const uses = new Map<string, number>();
+  const visit = (node: AnyNode): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const c of node) visit(c);
+      return;
+    }
+    if (typeof node.type !== 'string') return;
+    if (node.type === 'JSXElement') {
+      const name = jsxElementName(node.openingElement);
+      if (PASCAL_CASE.test(name)) uses.set(name, (uses.get(name) ?? 0) + 1);
+    }
+    for (const k of Object.keys(node)) {
+      if (k === 'loc' || k === 'range' || k === 'start' || k === 'end' || k === 'type') continue;
+      visit(node[k]);
+    }
+  };
+  visit(program);
+  return new Set([...uses].filter(([, n]) => n > 1).map(([name]) => name));
+}
+
 function walkInjectIds(
   program: AnyNode,
   source: string,
@@ -353,6 +376,7 @@ function walkInjectIds(
   // scoped under the empty-string bucket. Rare in practice.
   const stack: ComponentFrame[] = [{ componentName: '', jsxIndex: 0, jsxPath: [] }];
   const top = (): ComponentFrame => stack[stack.length - 1] as ComponentFrame;
+  const shared = imported ? null : sharedComponents(program);
 
   function visit(node: AnyNode): void {
     if (!node || typeof node !== 'object') return;
@@ -418,6 +442,14 @@ function walkInjectIds(
         const insertAt: number | undefined = opening?.name?.end;
         if (typeof insertAt === 'number')
           s.appendLeft(insertAt, ` data-cd-module="${imported.idScope}"`);
+      }
+
+      // an element of a component drawn in several places: the canvas must not put another object into it, because
+      // it has no place of its own there (editing/draw-tools.tsx `containerAt`)
+      if (shared?.has(frame.componentName) && /^[a-z]/.test(elName)) {
+        const insertAt: number | undefined = opening?.name?.end;
+        if (typeof insertAt === 'number')
+          s.appendLeft(insertAt, ` data-cd-comp="${frame.componentName}"`);
       }
 
       // Phase 6 (unified-text-editing) — build-time editability marker, so

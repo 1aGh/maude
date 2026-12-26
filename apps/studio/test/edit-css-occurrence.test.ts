@@ -42,11 +42,12 @@ describe('canvas-edit / applyEdit — Stage H3 occurrence routing', () => {
     // The inner <article> id is shared across all three <Card/> usages.
     const innerId = idsOf(SHARED).article as string;
     const out = applyEdit(CANVAS, SHARED, innerId, 'style.left', '"40px"', 1); // 2nd instance
-    // The 2nd (index 1) <Card/> usage gains the inline style; the shared inner
-    // <article> definition is untouched, so the other two instances don't move.
+    // The 2nd (index 1) <Card/> usage gains the inline style; the shared <article> only learns to take one, so the
+    // other two instances don't move.
     expect(out.source).toContain('<Card style={{ left: "40px" }}');
     expect(out.source.match(/<Card \/>/g)?.length).toBe(2);
-    expect(out.source).toContain('<article>card</article>');
+    expect(out.source).toContain('function Card({ style })');
+    expect(out.source).toContain('<article style={style}>card</article>');
   });
 
   test('without an occurrence, the same edit stays on the shared inner element (global)', () => {

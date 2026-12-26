@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { cssWrites } from './_css-writes.ts';
 
 const realFetch = globalThis.fetch;
 type Post = { url: string; body: Record<string, unknown> };
@@ -339,9 +340,7 @@ describe('G6 — the Type section of a text: Font · Line · letter · Align', (
     await settle();
   };
   const edited = () =>
-    Object.fromEntries(
-      posts.filter((p) => p.url === '/_api/edit-css').map((p) => [p.body.property, p.body.value])
-    );
+    Object.fromEntries(cssWrites(posts).map((p) => [p.body.property, p.body.value]));
 
   test('the rows are there in the canvas’s order, and a text’s section does not say "text inside"', async () => {
     const host = await frame();
@@ -360,7 +359,14 @@ describe('G6 — the Type section of a text: Font · Line · letter · Align', (
   test('Font offers the system’s families and writes the one picked; Inherited takes it off', async () => {
     const host = await frame();
     const select = must(q(host, 'insp-font'), 'font select') as HTMLSelectElement;
-    expect([...select.options].map((o) => o.textContent)).toEqual(['Inherited', 'Avenir Next']);
+    const { COMMON_FONTS } = await import('../client/v2/inspector/kinds/text.jsx');
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      'Inherited',
+      'Avenir Next',
+      ...COMMON_FONTS.map((f: { label: string }) => f.label).filter(
+        (l: string) => l !== 'Avenir Next'
+      ),
+    ]);
     await pick(select, 'var(--font-sans)');
     expect(edited()).toEqual({ 'font-family': 'var(--font-sans)' });
   });
@@ -404,7 +410,7 @@ describe('Resizing', () => {
     expect(radio(host, 'insp-ctl-resizing', 'Height').getAttribute('aria-checked')).toBe('true');
     await click(radio(host, 'insp-ctl-resizing', 'Fixed'));
     const written = Object.fromEntries(
-      posts.filter((p) => p.url === '/_api/edit-css').map((p) => [p.body.property, p.body.value])
+      cssWrites(posts).map((p) => [p.body.property, p.body.value])
     );
     expect(written).toEqual({ width: '600px', height: '140px' });
   });
@@ -413,7 +419,7 @@ describe('Resizing', () => {
     const host = await frame({ authored: { width: '600px', height: '140px' } });
     expect(radio(host, 'insp-ctl-resizing', 'Fixed').getAttribute('aria-checked')).toBe('true');
     await click(radio(host, 'insp-ctl-resizing', 'Width'));
-    const edits = posts.filter((p) => p.url === '/_api/edit-css').map((p) => p.body);
+    const edits = cssWrites(posts).map((p) => p.body);
     expect(edits).toContainEqual(
       expect.objectContaining({ property: 'width', value: 'max-content' })
     );

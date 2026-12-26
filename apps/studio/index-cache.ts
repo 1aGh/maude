@@ -169,6 +169,7 @@ export interface CanvasIndexPart {
   }>;
   canvasDesignSystems: Record<string, string>;
   canvasKinds: Record<string, string>;
+  canvasTitles?: Record<string, string>;
   canvasImportsCanvases?: Record<string, string[]>;
   canvasMissingImports?: Record<string, string[]>;
   canvasDsRevs?: Record<string, string>;

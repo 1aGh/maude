@@ -360,6 +360,43 @@ export const familyName = (stack) =>
     .split(',')[0]
     .replace(/^["'\s]+|["'\s]+$/g, '');
 
+/**
+ * What a font stack is called: its first family, and for `var(--font-body, system-ui, …)` the family the token stands
+ * for — the system's own when it declares the token, else the first one behind it. The computer's own interface font is
+ * "System". Never the CSS itself.
+ */
+export function fontLabel(stack, vals = {}) {
+  const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,(.*))?\)\s*$/s.exec(String(stack || ''));
+  const name = familyName(m ? vals[m[1]] || m[2] || m[1].replace(/^--/, '') : stack);
+  return /^(system-ui|-apple-system|BlinkMacSystemFont|ui-sans-serif)$/i.test(name)
+    ? 'System'
+    : name;
+}
+
+const SANS = 'system-ui, sans-serif';
+/**
+ * Families every Mac has (and most other computers, or a close relative through the stack behind them). A project with
+ * no design system used to offer no font at all; these are written as plain stacks, so a page reads the same anywhere.
+ */
+export const COMMON_FONTS = [
+  ['System', 'system-ui, -apple-system, sans-serif'],
+  ['Arial', `Arial, Helvetica, ${SANS}`],
+  ['Avenir Next', `"Avenir Next", Avenir, ${SANS}`],
+  ['Futura', `Futura, "Trebuchet MS", ${SANS}`],
+  ['Gill Sans', `"Gill Sans", "Gill Sans MT", ${SANS}`],
+  ['Helvetica Neue', `"Helvetica Neue", Helvetica, Arial, ${SANS}`],
+  ['Optima', `Optima, Candara, ${SANS}`],
+  ['Trebuchet MS', `"Trebuchet MS", ${SANS}`],
+  ['Verdana', `Verdana, Geneva, ${SANS}`],
+  ['Baskerville', 'Baskerville, "Libre Baskerville", Georgia, serif'],
+  ['Didot', 'Didot, "Bodoni 72", Georgia, serif'],
+  ['Georgia', 'Georgia, serif'],
+  ['Palatino', 'Palatino, "Palatino Linotype", "Book Antiqua", serif'],
+  ['Times New Roman', '"Times New Roman", Times, serif'],
+  ['Courier New', '"Courier New", Courier, monospace'],
+  ['Menlo', 'Menlo, Consolas, monospace'],
+].map(([label, value]) => ({ label, value }));
+
 /** The families the system declares (`--font-sans`, `--font-display` …) as `var(--…)` choices, by their first family. */
 export function fontOptions(vals) {
   return Object.entries(vals || {})
@@ -407,12 +444,17 @@ const ALIGNS = [
 function FontBody({ el, ctx }) {
   const { css, editable, write } = useCssWrite(el, ctx);
   const fam = useDsFamilies(ctx);
-  const options = useMemo(() => fontOptions(fam.vals), [fam.vals]);
+  const options = useMemo(() => {
+    const own = fontOptions(fam.vals);
+    // the system's own Avenir Next is the one to pick, not a second one beside it
+    return [...own, ...COMMON_FONTS.filter((f) => !own.some((o) => o.label === f.label))];
+  }, [fam.vals]);
   const authored = css['font-family'] ?? '';
+  const resolved = fontLabel(el?.computed?.['font-family'] ?? '', fam.vals);
   const choices = [
-    { value: '', label: 'Inherited' },
+    { value: '', label: authored || !resolved ? 'Inherited' : resolved },
     ...(authored && !options.some((o) => o.value === authored)
-      ? [{ value: authored, label: familyName(authored) }]
+      ? [{ value: authored, label: fontLabel(authored, fam.vals) }]
       : []),
     ...options,
   ];

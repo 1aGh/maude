@@ -267,6 +267,87 @@ export const CANVAS_KEYMAP: readonly KeyedAction[] = [
     ],
   },
   {
+    id: 'object.auto-layout',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object'] },
+    keys: [
+      {
+        chord: '⇧A',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+    ],
+  },
+  {
+    id: 'object.make-component',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object'] },
+    keys: [
+      {
+        chord: '⌥⌘K',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+    ],
+  },
+  {
+    id: 'object.opacity',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object'] },
+    keys: [
+      {
+        chord: '1',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '2',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '3',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '4',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '5',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '6',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '7',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '8',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '9',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+      {
+        chord: '0',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+    ],
+  },
+  {
     id: 'object.bring-front',
     exec: 'canvas',
     enabled: { minRole: 'edit', selection: ['object'] },
@@ -323,6 +404,78 @@ export const CANVAS_KEYMAP: readonly KeyedAction[] = [
         chord: '⇧⌘L',
         layer: 'selection',
         when: { focus: ['canvas'], mode: ['edit'], selection: ['object'] },
+      },
+    ],
+  },
+  {
+    id: 'align.left',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object', 'artboard'] },
+    keys: [
+      {
+        chord: '⌥A',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object', 'artboard'] },
+      },
+    ],
+  },
+  {
+    id: 'align.hcentre',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object', 'artboard'] },
+    keys: [
+      {
+        chord: '⌥H',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object', 'artboard'] },
+      },
+    ],
+  },
+  {
+    id: 'align.right',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object', 'artboard'] },
+    keys: [
+      {
+        chord: '⌥D',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object', 'artboard'] },
+      },
+    ],
+  },
+  {
+    id: 'align.top',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object', 'artboard'] },
+    keys: [
+      {
+        chord: '⌥W',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object', 'artboard'] },
+      },
+    ],
+  },
+  {
+    id: 'align.vmiddle',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object', 'artboard'] },
+    keys: [
+      {
+        chord: '⌥V',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object', 'artboard'] },
+      },
+    ],
+  },
+  {
+    id: 'align.bottom',
+    exec: 'canvas',
+    enabled: { minRole: 'edit', selection: ['object', 'artboard'] },
+    keys: [
+      {
+        chord: '⌥S',
+        layer: 'selection',
+        when: { focus: ['canvas'], mode: ['edit'], selection: ['object', 'artboard'] },
       },
     ],
   },
@@ -484,12 +637,26 @@ export const CANVAS_KEYMAP: readonly KeyedAction[] = [
   {
     id: 'view.zoom-fit',
     exec: 'canvas',
-    keys: [{ chord: '⌘0', layer: 'global', inText: true, when: { focus: ['canvas', 'text'] } }],
+    keys: [
+      { chord: '⌘0', layer: 'global', inText: true, when: { focus: ['canvas', 'text'] } },
+      {
+        chord: '⇧1',
+        layer: 'global',
+        inText: false,
+        alias: true,
+        when: { focus: ['canvas', 'text'] },
+      },
+    ],
   },
   {
     id: 'view.zoom-actual',
     exec: 'canvas',
     keys: [{ chord: '⇧0', layer: 'global', inText: false, when: { focus: ['canvas', 'text'] } }],
+  },
+  {
+    id: 'view.zoom-selection',
+    exec: 'canvas',
+    keys: [{ chord: '⇧2', layer: 'global', inText: false, when: { focus: ['canvas', 'text'] } }],
   },
   {
     id: 'view.jump-artboard',
@@ -800,6 +967,16 @@ export const CANVAS_KEYMAP: readonly KeyedAction[] = [
         when: { focus: ['canvas'], mode: ['edit', 'preview'], facts: ['toolArmed'] },
       },
     ],
+  },
+  {
+    id: 'tool.ellipse',
+    exec: 'canvas',
+    keys: [{ chord: 'O', layer: 'tools', when: { focus: ['canvas', 'chrome'], mode: ['edit'] } }],
+  },
+  {
+    id: 'tool.line',
+    exec: 'canvas',
+    keys: [{ chord: 'L', layer: 'tools', when: { focus: ['canvas', 'chrome'], mode: ['edit'] } }],
   },
   {
     id: 'ui.step-back',

@@ -7,6 +7,7 @@
 // untouched fold changes nothing. PURE: no React, no fetch.
 
 import { DEFAULT_NAME_TEMPLATE, renderStem } from '../../../../exporters/file-names.ts';
+import { canvasTitleOf } from '../../../shell/util.js';
 import { kindLabel, orderKinds } from '../sections/batch-model.js';
 
 export { DEFAULT_NAME_TEMPLATE };
@@ -154,6 +155,10 @@ export function applyAdvanced(spec, adv) {
 
 // ── file names: the live preview ─────────────────────────────────────────────────────────────────
 const EXT = { audio: 'm4a', canva: 'zip' };
+// the same rule as exporters/spec-run.ts `scaleNamed`
+const HAS_PIXELS = new Set(['png', 'jpg', 'gif', 'mp4', 'webm']);
+const scaleNamed = (format, size) =>
+  HAS_PIXELS.has(format) && !(/^(?:gif|mp4|webm)$/.test(format) && size?.scale === 1);
 const SAMPLE_SIZE = {
   digital: [1080, 1350],
   fixed: [1080, 1350],
@@ -178,12 +183,13 @@ export function nameSamples(spec, template, kinds, facts = {}) {
     const stem = renderStem(t, {
       project: facts.project || 'Project',
       canvas: facts.canvas ?? null,
+      canvasTitle: canvasTitleOf(facts.canvas),
       artboard: ks.length === 1 && facts.label ? facts.label : `${kindLabel(kind)} 1`,
       kind,
       w,
       h,
       paper: kind === 'print' ? 'A5' : null,
-      size,
+      size: scaleNamed(format, size) ? size : null,
       date: facts.date ?? new Date(),
     });
     return `${stem}.${EXT[format] ?? format}`;

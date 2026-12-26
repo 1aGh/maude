@@ -95,7 +95,8 @@ export function hostOf(raw) {
 /**
  * The message the AI composer gets (origin `ds-make`). The person's sentence goes in verbatim, between marks; the
  * references are only named (a server-shaped logo path, a host the person typed, "Figma", the canvases' count).
- * The rest is the app mode of `/design:setup-ds` in one paragraph: which verbs to use, in which order.
+ * The person reads this as their own message, so it says what happens in their words; which verbs do it, in which
+ * order, is the app mode of `/design:setup-ds` (`--app`, plugins/design/commands/setup-ds.md), not theirs to read.
  */
 export function makeBrief({ ds, label, sentence, audience, refs = {}, canvases = 0 }) {
   const brief = cleanSentence(sentence) ?? '';
@@ -108,14 +109,14 @@ export function makeBrief({ ds, label, sentence, audience, refs = {}, canvases =
     learn.push(`the project's own ${canvases === 1 ? 'canvas' : `${canvases} canvases`}`);
   const mostly = AUDIENCES.find((a) => a.id === audience)?.label ?? null;
   return [
-    `Make the design system "${label}" with /design:setup-ds ${ds} --app (the app mode). It is already started as "${ds}": its Design system canvas is open and every section is an outline.`,
+    `Make the design system "${label}" (/design:setup-ds ${ds} --app).`,
     '',
     'The brief, as I wrote it:',
     `"""${brief}"""`,
     mostly ? `Mostly for: ${mostly}.` : null,
     learn.length ? `Learn from: ${learn.join('; ')}.` : 'Nothing else to learn from.',
     '',
-    `Write three directions with \`maude design ds draft ${ds} --direction a|b|c --tokens <file>\` (Light and Dark for every colour), say what you read and what you could not, and ask me the one question that changes the outcome. I pick one (\`ds use\`) or mix (\`ds mix\`). Then fill the sections in the working files, Brand and Colour first, and tell me what is missing. Do not run \`ds done\`: I will.`,
+    'Show me three directions first, in Light and Dark. Say what you read and what you could not, and ask me the one question that changes the outcome. I pick one or mix them; then fill in the sections, Brand and Colour first.',
   ]
     .filter((l) => l !== null)
     .join('\n');
@@ -193,9 +194,10 @@ export const READY_WORDS = Object.freeze({
   use: (label) => `Use as ${label}'s style`,
   sub: 'Every canvas then picks it up after a review.',
   busy: 'Finishing…',
-  used: (label) => `${label} is now the style for new canvases.`,
+  used: (label) =>
+    `${label} is now this project’s style. Canvases without a style of their own follow it.`,
   usedMissing: (label, missing) =>
-    `${label} is now the style for new canvases. Still missing: ${missing.join(', ')}.`,
+    `${label} is now this project’s style. Canvases without a style of their own follow it. Still missing: ${missing.join(', ')}.`,
 });
 
 /** The sections the canvas should draw, from `make-state` (the shell posts them to the frame). */

@@ -8,6 +8,7 @@
 //
 // The server judges everything again; a stale question ("the colour moved") is read again, never forced.
 
+import { canvasTitleOf } from '../../shell/util.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { canvasDsSystem } from '../../canvas-url.js';
 import { EDGE_WORDS, findingKey, nextFinding } from './edge-model.js';
@@ -21,6 +22,7 @@ export const OFF_SYSTEM_FIRST_MS = 2500;
 
 /** "ui/Pricing.tsx" → "Pricing" */
 const canvasNameOf = (rel) =>
+  canvasTitleOf(rel) ??
   String(rel ?? '')
     .replace(/^.*\//, '')
     .replace(/\.tsx$/i, '');

@@ -1,7 +1,7 @@
 // client/v2/kinds/SizePicker.jsx — S7.20: the F size picker (08 `ak-picker`, `ak-picker-full`), a shell panel.
 //
 // F over empty canvas (no artboard selected) arms the Frame tool and the canvas asks for this panel
-// (`tool-panel-open {panel:'sizes'}`, V2-4.5c lane, use-tool-panels.js), anchored above the toolbar. It READS
+// (`tool-panel-open {panel:'sizes'}`, V2-4.5c lane, use-tool-panels.js), at the right side of the window. It READS
 // `GET /_api/kinds/presets?file=<canvas>` (main origin, minRole edit — the server refuses a viewer; the panel is
 // also not drawn for one) and only EMITS: `onGhost(message)` — the `size-ghost` the canvas draws as a dashed
 // outline — and `onPlace(message)` — the `run-action artboard.insert-preset` the canvas answers with ONE edit-op.
@@ -347,10 +347,13 @@ export default function SizePicker({
     []
   );
 
+  // At the side of the canvas the keyboard stays with the canvas: F, then a drag, a letter or esc go on working. (F6
+  // walks into the panel.) A centred panel has nothing beside it to work in, so it takes the caret.
+  const beside = anchor?.placement === 'side';
   // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is the trigger, not a value read
   useEffect(() => {
-    inputRef.current?.focus();
-  }, [state]);
+    if (!beside) inputRef.current?.focus();
+  }, [state, beside]);
 
   const view = useMemo(() => viewGroups(data, open, query), [data, open, query]);
   const flat = useMemo(() => flatTiles(view), [view]);

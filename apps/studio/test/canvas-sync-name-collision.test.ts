@@ -143,12 +143,11 @@ describe('create', () => {
     expect(uiFiles()).not.toContain('Pct--two.tsx');
   });
 
-  test('a name outside the allowed set is a 400 with the suggestion, not a 409 (S1.23c)', async () => {
+  test('a name with other characters keeps them as the title; the file gets a plain name', async () => {
     const r = await create('Dash—Two');
-    expect(r.status).toBe(400);
-    expect(await err(r)).toBe('Names can use letters, numbers, spaces, - and _. Try “Dash-Two”.');
+    expect(r.status).toBe(201);
     expect(uiFiles()).not.toContain('Dash—Two.tsx');
-    expect(uiFiles()).not.toContain('Dash-Two.tsx');
+    expect(uiFiles()).toContain('Dash-Two.tsx');
   });
 
   test('a case-only difference is refused, on either kind of volume', async () => {

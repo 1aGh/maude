@@ -2324,7 +2324,7 @@
     white-space: nowrap;
   }
   .insp-crumb[data-last="true"] {
-    flex: none;
+    flex: 0 1 auto;
     color: var(--fg-0);
     font-weight: var(--w-semibold);
   }
@@ -2342,6 +2342,7 @@
     color: var(--fg-1);
   }
   .insp-crumbs-esc {
+    flex: none;
     margin-left: auto;
     font: inherit;
     font-size: var(--type-xs);
@@ -2373,6 +2374,32 @@
     margin-left: auto;
   }
   /* 14 · ed-inspector: the object's "Uses <system>" row right under the name (no hairline) */
+  /* an object drawn by a component used in several places: what a change here reaches */
+  .insp-instance {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-2);
+    padding: var(--space-2) var(--space-1);
+    border-top: 1px solid var(--border-subtle);
+  }
+  .insp-instance-line {
+    margin: 0;
+    color: var(--fg-1);
+    font-size: var(--type-xs);
+    overflow-wrap: anywhere;
+  }
+  .insp-instance-line strong {
+    color: var(--fg-0);
+    font-weight: 600;
+  }
+  .insp-instance-acts {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .insp-instance-acts .insp-cp-seg {
+    flex: 1;
+  }
   .insp-uses-top {
     margin: var(--space-1) 0 var(--space-2);
   }

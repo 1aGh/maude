@@ -1,10 +1,10 @@
 // editing/figma-paste.ts — what a Figma copy looks like on the clipboard (S2.15; artboard ed-edge-paste).
 //
 // Figma's ⌘C writes `text/html` with two spans: `data-metadata="<!--(figmeta)BASE64(/figmeta)-->"` — a small JSON
-// `{fileKey, pasteID, dataType}` — and `data-buffer="<!--(figma)BASE64(/figma)-->"`, its binary scene. The scene is not
-// something Maude reads (a frame arrives as Figma's exact PICTURE, never as layers: rule figma-arrives-as-an-exact-picture);
-// this module only recognises that a paste CAME from Figma, so the paste can say so and offer the picture instead of
-// dropping the markup in as text. Pure: a string in, facts out. It never throws and reads only the head of the string.
+// `{fileKey, pasteID, dataType}` — and `data-buffer="<!--(figma)BASE64(/figma)-->"`, its binary scene: the container a
+// `.fig` file holds, which the studio can read (figma/fig-decode.ts `decodeFigClipboard`). This module recognises that a
+// paste CAME from Figma and takes the scene out; the shell hands it over and the frames arrive as layers. A picture
+// copied beside it (Copy as PNG) still arrives as the exact picture. Pure: a string in, facts out. It never throws and reads only the head of the string.
 
 export interface FigmaPaste {
   fileKey: string | null;
@@ -16,6 +16,16 @@ export interface FigmaPaste {
 }
 
 const HEAD = 24_000;
+/** The scene itself, when it is small enough to hand over in one message (base64). */
+export const MAX_SCENE = 24_000_000;
+const SCENE = /<!--\(figma\)([A-Za-z0-9+/=_-]{16,})\(\/figma\)-->/;
+
+/** Figma's binary scene in this `text/html`, as base64, or null (none, or too large to pass on). */
+export function figmaScene(html: string | null | undefined): string | null {
+  if (!html || html.length > MAX_SCENE + HEAD) return null;
+  return SCENE.exec(html)?.[1] ?? null;
+}
+
 const META = /<!--\(figmeta\)([A-Za-z0-9+/=_-]{4,4096})\(\/figmeta\)-->/;
 const MAX_NAME = 120;
 

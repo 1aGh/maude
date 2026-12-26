@@ -120,10 +120,9 @@ describe('artboard.trash', () => {
     expect(h.files.get(FILE)).toBe(SRC);
   });
 
-  test('refuses the last board, an unknown id, an empty list', async () => {
+  test('refuses an unknown id, an empty list', async () => {
     const h = harness();
     for (const [params, message] of [
-      [{ artboards: ['desktop', 'mobile'] }, 'A canvas keeps at least one artboard.'],
       [{ artboards: ['nope'] }, 'That artboard is not on this canvas.'],
       [{ artboards: [] }, 'Nothing to move to the trash.'],
     ] as const) {

@@ -21,6 +21,8 @@ export interface NameFacts {
   project: string;
   /** designRoot-relative canvas path (`ui/2026/Combine.tsx`), or null for a project-wide file. */
   canvas: string | null;
+  /** the canvas's name as typed, when its file name cannot say it (canvas-create.ts `shownTitle`) */
+  canvasTitle?: string | null;
   /** the artboard's label (or id); null for a whole-canvas / region / project file */
   artboard?: string | null;
   kind?: string | null;
@@ -29,7 +31,8 @@ export interface NameFacts {
   h?: number | null;
   /** a print artboard's paper name (`A5`) — wins over px in {size} */
   paper?: string | null;
-  size?: { scale: number } | { dpi: number };
+  /** null = a file without pixels (a PDF, a ZIP): {scale} says nothing */
+  size?: { scale: number } | { dpi: number } | null;
   /** the requesting Mac's local day; default now */
   date?: Date;
 }
@@ -52,6 +55,7 @@ function folderName(rel: string | null, project: string): string {
 }
 
 function scaleText(size: NameFacts['size']): string {
+  if (size === null) return '';
   if (size && 'dpi' in size) return `${size.dpi}dpi`;
   const s = size && 'scale' in size ? size.scale : 1;
   return `${Number(s.toFixed(2))}x`;
@@ -109,7 +113,7 @@ export function renderStem(template: string, f: NameFacts): string {
   const values: Record<string, string> = {
     project: f.project,
     folder: folderName(f.canvas, f.project),
-    canvas: f.canvas ? canvasName(f.canvas) : f.project,
+    canvas: f.canvas ? f.canvasTitle || canvasName(f.canvas) : f.project,
     artboard: f.artboard ?? '',
     kind: f.kind ?? '',
     size: sizeText(f),

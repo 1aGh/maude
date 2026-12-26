@@ -20,6 +20,10 @@ import { type EditOpAsk, editOpRecord, runEditOp } from './edit-op.ts';
 export const OBJECT_OPS = {
   'object.frame': { op: 'object.frame', label: 'Frame selection' },
   'object.unframe': { op: 'object.unframe', label: 'Remove frame' },
+  // ⇧A, and Direction in the inspector: from "where I put it" to "how it is arranged", and back
+  'object.auto-layout': { op: 'object.auto-layout', label: 'Add auto layout' },
+  'object.free-layout': { op: 'object.free-layout', label: 'Remove auto layout' },
+  'object.make-component': { op: 'object.make-component', label: 'Create component' },
   'object.bring-front': { op: 'object.bring-front', label: 'Bring to front' },
   'object.bring-forward': { op: 'object.bring-forward', label: 'Bring forward' },
   'object.send-backward': { op: 'object.send-backward', label: 'Send backward' },
@@ -110,5 +114,8 @@ export function layerParams(params: unknown): {
   const out: Record<string, unknown> = {};
   if (typeof p.locked === 'boolean') out.locked = p.locked;
   if (typeof p.hidden === 'boolean') out.hidden = p.hidden;
+  // the inspector's Direction row names the direction it wants (`object.auto-layout`)
+  if (p.direction === 'row' || p.direction === 'column' || p.direction === 'grid')
+    out.direction = p.direction;
   return { refs, params: Object.keys(out).length ? out : undefined };
 }

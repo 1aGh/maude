@@ -176,11 +176,14 @@ describe('runObjectOp', () => {
 
   test('every op the slice owns is a registry action the keys can resolve', () => {
     expect(OBJECT_OP_ACTIONS.sort()).toEqual([
+      'object.auto-layout',
       'object.bring-forward',
       'object.bring-front',
       'object.frame',
+      'object.free-layout',
       'object.hide',
       'object.lock',
+      'object.make-component',
       'object.send-back',
       'object.send-backward',
       'object.unframe',
@@ -268,7 +271,7 @@ describe('object menu', () => {
       // S2.22 — Ask's label names the object per click (labelOf); #163 — Add comment is in the main group
       ['Ask AI about this ⌘/', 'add-comment'],
       ['Duplicate ⌘D', 'Copy properties ⌥⌘C', 'Paste properties ⌥⌘V', 'Select matching'],
-      ['Frame selection ⌥⌘G', 'Remove frame ⇧⌘G'],
+      ['Frame selection ⌥⌘G', 'Remove frame ⇧⌘G', 'Add auto layout ⇧A', 'Create component ⌥⌘K'],
       ['Bring to front ⌘]', 'Bring forward ]', 'Send backward [', 'Send to back ⌘['],
       ['Lock ⇧⌘L', 'Hide'],
       ['Advanced'],

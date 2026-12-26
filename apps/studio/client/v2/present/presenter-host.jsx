@@ -27,7 +27,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { fetchLocalAssets, missingSources } from '../../../present/media-presence.ts';
 import { syncPresentation } from '../../../sync/presentation.ts';
 import { normalizeOpenPath } from '../../share-link.js';
-import { basename, displayName } from '../../shell/util.js';
+import { canvasName, displayName } from '../../shell/util.js';
 import { useShellStore } from '../../stores/shell-store.jsx';
 import { indexMeta } from '../canvases/tree-model.js';
 import { useCanvasIndex } from '../canvases/use-canvas-index.js';
@@ -229,7 +229,7 @@ export function PresenterViewHost() {
   };
   return (
     <PresenterView
-      canvasName={activePath ? displayName(basename(activePath)) : ''}
+      canvasName={activePath ? canvasName(activePath) : ''}
       position={position}
       artboards={artboards}
       saved={saved}

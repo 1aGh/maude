@@ -93,17 +93,15 @@ describe('artboard.cut', () => {
     expect(plans[0]?.layout).toEqual({ remove: ['mobile'] });
   });
 
-  test('the canvas keeps one artboard: cutting every board is refused, nothing written', async () => {
+  test('every board can be cut: the canvas is empty, in one step', async () => {
     const plans: LandPlan[] = [];
     const h = harness(async (plan) => {
       plans.push(plan);
       return { ok: true, actionId: 'act_1' };
     });
     const all = await h.run('artboard.cut', FILE, { artboards: ['desktop', 'mobile'] });
-    expect(all.ok).toBe(false);
-    if (!all.ok) expect(all.message).toBe('A canvas keeps at least one artboard.');
-    expect(plans).toEqual([]);
-    expect(h.files.get(FILE)).toBe(SRC);
+    expect(all.ok).toBe(true);
+    expect(plans).toHaveLength(1);
   });
 
   test('⌘Z puts it back; the clip still pastes on another canvas', async () => {

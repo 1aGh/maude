@@ -2774,6 +2774,7 @@
     "keydown:studio/client/whats-new.jsx#WhatsNewPanel/listener": "A-what-s-new-megaphone",
     "keydown:studio/comments-overlay.tsx#CommentComposer/mentionawaretextarea": "testid:.cm-layer / .cm-pin / [data-comment-pin]",
     "keydown:studio/comments-overlay.tsx#CommentThread/listener": "testid:.cm-layer / .cm-pin / [data-comment-pin]",
+    "keydown:studio/comments-overlay.tsx#CommentThread/listener~2": "testid:.cm-layer / .cm-pin / [data-comment-pin]",
     "keydown:studio/comments-overlay.tsx#CommentThread/mentionawaretextarea": "testid:.cm-layer / .cm-pin / [data-comment-pin]",
     "keydown:studio/comments-overlay.tsx#CommentThread/mentionawaretextarea~2": "testid:.cm-layer / .cm-pin / [data-comment-pin]",
     "keydown:studio/comments-overlay.tsx#MentionAwareTextarea/textarea": "testid:.cm-layer / .cm-pin / [data-comment-pin]",

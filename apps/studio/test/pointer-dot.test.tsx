@@ -291,9 +291,10 @@ describe('the registry: L belongs to the present scope', () => {
     expect(pendingSlots().some((p) => p.slot.tool === 'pointer')).toBe(false);
   });
 
-  test('tool.pointer resolves on L in Present and nowhere else', () => {
+  test('tool.pointer resolves on L in Present; in Edit L is the Line', () => {
     expect(resolveChord(CANVAS, k('L'), ctxIn('present'))?.action.id).toBe('tool.pointer');
-    for (const m of ['edit', 'preview', 'viewing'] as const)
+    expect(resolveChord(CANVAS, k('L'), ctxIn('edit'))?.action.id).toBe('tool.line');
+    for (const m of ['preview', 'viewing'] as const)
       expect(resolveChord(CANVAS, k('L'), ctxIn(m))).toBeNull();
   });
 });

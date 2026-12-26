@@ -2,6 +2,42 @@
   "$schema": "./whats-new.schema.json",
   "entries": [
     {
+      "id": "components-from-drawing",
+      "version": null,
+      "date": null,
+      "kind": "feature",
+      "title": "Make a component from anything you drew",
+      "summary": "Select an object and press ⌥⌘K. Its copies are instances: move, resize, recolour or retype one and the others stay as they are, or choose All to change every one. Shift+I places another.",
+      "surface": "design-ui"
+    },
+    {
+      "id": "figma-layers",
+      "version": null,
+      "date": null,
+      "kind": "feature",
+      "title": "Bring Figma frames in as layers",
+      "summary": "Copy a frame in Figma and paste it in Maude, or choose a .fig file in File › Import from Figma. The frames arrive on a canvas of their own, with layers you can edit. No Figma token needed.",
+      "surface": "design-ui"
+    },
+    {
+      "id": "figma-hands",
+      "version": null,
+      "date": null,
+      "kind": "improvement",
+      "title": "Drawing by hand works like you expect",
+      "summary": "Objects drag anywhere with guides, a marquee selects them, Shift+A adds auto layout, and L, O, 1 to 0, ⇧1 and ⇧2 do what they do in other design tools. Canvas names keep their accents, and texts from a list can be rewritten on the canvas.",
+      "surface": "design-ui"
+    },
+    {
+      "id": "together-without-losses",
+      "version": null,
+      "date": null,
+      "kind": "fix",
+      "title": "Working together loses nothing",
+      "summary": "Two people who add something to the same artboard at the same moment both keep it. A teammate’s change waits until you finish a drag or a sentence, and ⌘Z takes back your own steps in the browser as well.",
+      "surface": "design-ui"
+    },
+    {
       "id": "windows-update-waits-for-restart",
       "version": "2.4.6",
       "date": "2026-11-25",

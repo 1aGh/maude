@@ -10,7 +10,7 @@ import {
   shareTargetFor,
   withOpenParam,
 } from '../share-link.js';
-import { basename, displayName, previewKind, shellToast } from '../shell/util.js';
+import { basename, canvasName, previewKind, shellToast } from '../shell/util.js';
 import { assembleVideoFlow } from '../v2/timeline/assemble-video.js';
 import { notify } from '../../notifications.tsx';
 import { lastOpenedPath } from '../v2/canvases/last-canvas.js';
@@ -491,7 +491,7 @@ export function useTabs({
   // the Timeline); client-side <video>.duration probing is a documented tightening.
   const assembleVideo = useCallback(async () => {
     if (!activePath || activePath === SYSTEM_TAB) return;
-    const name = `${displayName(basename(activePath)).replace(/\.tsx$/i, '')} Video`;
+    const name = `${canvasName(activePath)} Video`;
     await assembleVideoFlow({ activePath, name, toast: shellToast, loadTree, openTab });
   }, [activePath, loadTree, openTab]);
 
@@ -820,13 +820,7 @@ export function useTabs({
           return;
         }
         await loadTree();
-        shellToast(
-          `Duplicated as ${j.rel
-            .split('/')
-            .pop()
-            .replace(/\.tsx$/i, '')}`,
-          true
-        );
+        shellToast(`Duplicated as ${canvasName(j.rel)}`, true);
       } catch (e) {
         shellToast(`Duplicate failed: ${e instanceof Error ? e.message : 'network error'}`);
       }

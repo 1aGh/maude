@@ -20,6 +20,7 @@
 // structure — testable without a DOM.
 
 import type { ContextTarget, MenuItem, MenuSection } from '../context-menu.tsx';
+import { nameOf } from '../edit-ops/id-words.ts';
 import { ASK_OBJECTS_EVENT, askAboutWords } from './ask-bubble.tsx';
 import type { ClipAction } from './clipboard.ts';
 import type { ObjectOpAction } from './object-ops.ts';
@@ -41,9 +42,12 @@ export function objectNameOf(els: readonly Element[]): string | null {
   if (els.length === 0) return null;
   if (els.length > 1) return `${els.length} objects`;
   const el = els[0] as Element;
+  const named = (el.getAttribute('data-dc-element') ?? '').trim();
+  if (named) return named;
   const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
   if (text) return text.length > 40 ? `${text.slice(0, 39)}…` : text;
-  return el.tagName.toLowerCase();
+  // the word Layers has for it ("Rectangle 2"), never the tag
+  return nameOf(el.getAttribute('data-cd-id') ?? '') || null;
 }
 
 const MAIN = new Set([
@@ -173,6 +177,10 @@ export function objectMenuSections(v1: MenuSection[], deps: ObjectMenuDeps): Men
       row('unframe', 'Remove frame', 'object.unframe', '⇧⌘G', {
         disabled: (t) => !state(t).canUnframe,
         disabledHint: 'Select a frame of objects',
+      }),
+      row('auto-layout', 'Add auto layout', 'object.auto-layout', '⇧A'),
+      row('make-component', 'Create component', 'object.make-component', '⌥⌘K', {
+        hidden: (t) => deps.elementsFor(t).some((e) => e.hasAttribute('data-cd-comp')),
       }),
     ],
     [

@@ -227,7 +227,7 @@ export const V1_MENUBAR: Readonly<Record<V1MenuName, readonly V1MenuRow[]>> = {
     { id: 'tool.comment', kbd: 'C', tool: 'comment', viewer: false },
     { id: 'tool.pen', kbd: 'B', tool: 'pen', viewer: false },
     { id: 'tool.rect', kbd: 'R', tool: 'rect', viewer: false, dead: 'defect-5' },
-    { id: 'tool.ellipse', kbd: 'O', tool: 'ellipse', viewer: false, dead: 'defect-5' },
+    { id: 'tool.ellipse', kbd: 'O', tool: 'ellipse', viewer: false },
     { id: 'tool.sticky', kbd: 'N', tool: 'sticky', viewer: false },
     { id: 'tool.arrow', kbd: 'A', tool: 'arrow', viewer: false },
     { id: 'tool.text', kbd: 'T', tool: 'text', viewer: false },

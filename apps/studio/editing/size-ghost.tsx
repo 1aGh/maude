@@ -17,7 +17,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { acceptFromShell } from '../bridge/dgn-protocol.ts';
 import { DsIcon } from '../canvas-ds-icons.tsx';
-import { getLiveViewport } from '../canvas-lib.tsx';
+import { getLiveViewport, showWhole, useViewportControllerContext } from '../canvas-lib.tsx';
 import { showCanvasToast } from '../canvas-notifications.tsx';
 import { frameCaf, frameRaf } from '../frame-clock.ts';
 import type { Tool } from '../input-router.tsx';
@@ -32,6 +32,11 @@ import { onFrameToolArmed } from './draw-tools.tsx';
 import { type EditOpAsk, editOpRecord, runEditOp } from './edit-op.ts';
 
 export const INSERT_PRESET_ACTION = 'artboard.insert-preset' as const;
+
+/** A new artboard is brought whole into view once its Inspector has opened (the panels say how much of the canvas
+ *  is left to show it in). By event: the write reloads the canvas, and only the reloaded SizeGhost has a camera. */
+const SHOW_PLACED = 'maude:show-placed';
+const SHOW_PLACED_MS = 700;
 
 /** Space kept between the ghost and any artboard, world px. */
 export const GHOST_GAP = 40;
@@ -185,8 +190,9 @@ export function SizeGhost({ readOnly = false }: { readOnly?: boolean }) {
   const selSet = useSelectionSet();
   const undo = useUndoStackOptional();
   const tm = useToolModeOptional();
-  const live = useRef({ selSet, undo, tm, readOnly });
-  live.current = { selSet, undo, tm, readOnly };
+  const camera = useViewportControllerContext();
+  const live = useRef({ selSet, undo, tm, readOnly, camera });
+  live.current = { selSet, undo, tm, readOnly, camera };
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const ghostRef = useRef<Ghost | null>(null);
   ghostRef.current = ghost;
@@ -251,10 +257,27 @@ export function SizeGhost({ readOnly = false }: { readOnly?: boolean }) {
         record: (rec) => live.current.undo?.record(rec),
         select: (ids) => selectArtboardsWhenRendered(ids, (s) => live.current.selSet.replace(s)),
         done: () => live.current.tm?.setTool('move' as Tool),
+      }).then((landed) => {
+        if (landed)
+          setTimeout(
+            () =>
+              window.dispatchEvent(new CustomEvent(SHOW_PLACED, { detail: { ...at, ...size } })),
+            SHOW_PLACED_MS
+          );
       });
     };
+    const onShowPlaced = (e: Event) => {
+      const rect = (e as CustomEvent<WorldRect>).detail;
+      const host = document.querySelector<HTMLElement>('.dc-canvas');
+      if (host && live.current.camera)
+        showWhole({ id: '', kind: 'digital', ...rect }, host, live.current.camera);
+    };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    window.addEventListener(SHOW_PLACED, onShowPlaced);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener(SHOW_PLACED, onShowPlaced);
+    };
   }, []);
 
   // the ghost follows the camera while it is up

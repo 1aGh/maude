@@ -734,7 +734,7 @@ export const AGENT_PATHS: Readonly<Record<ActionId, ActionDefAI>> = {
   'preview.back': NAV('<canvas> --mode preview'), // an agent opens the canvas it wants
   // S2.10c — the same result by hand: the board's JSX, its layout entry and its annotations go together.
   'artboard.trash': TSX(
-    'Remove the <DCArtboard id="…"> element (canvas-tsx.md § Remove an artboard), its layout.artboards[] entry in the .meta.json and, in the .annotations.json, the annotations whose parentArtboard is it with what sits in its sections; the canvas keeps at least one artboard'
+    'Remove the <DCArtboard id="…"> element (canvas-tsx.md § Remove an artboard), its layout.artboards[] entry in the .meta.json and, in the .annotations.json, the annotations whose parentArtboard is it with what sits in its sections'
   ),
   // S11.8 — Inspector › Advanced, the code half. Copy code is the element's JSX read from the .tsx; Edit CSS as
   // text is the style props; Detach is `/_api/detach-component` (clone the definition, repoint ONE usage).
@@ -779,6 +779,19 @@ export const AGENT_PATHS: Readonly<Record<ActionId, ActionDefAI>> = {
   'object.unframe': TSX(
     'Replace the frame with its children, in order; the frame’s own attributes go'
   ),
+  'object.auto-layout': TSX(
+    'Give the frame style display: "flex" with flexDirection, gap and padding read off where its children stand, put the children in reading order, and take position / left / top off each'
+  ),
+  'object.free-layout': TSX(
+    'Give every child position: "absolute" with the left, top, width and height (px) it has now, then take display, flexDirection, gap and padding off the frame'
+  ),
+  'object.make-component': TSX(
+    'Move the element’s JSX into a function component above the canvas, `function Card({ style })` with `...style` last in its root’s style; leave `<Card style={{ position, left, top }} />` where it was'
+  ),
+  'object.move': TSX(
+    'Change left / top in the element’s style (an element kept by right / bottom: those); to put it in another frame, move its JSX to the end of that frame and count left / top from it'
+  ),
+  'object.opacity': TSX('Set opacity (0 to 1) in the element’s style; 1 = take it off'),
   'object.bring-front': TSX(
     'Move the element’s JSX after its last sibling (later siblings paint on top)'
   ),
@@ -1226,6 +1239,7 @@ export const AGENT_PATHS: Readonly<Record<ActionId, ActionDefAI>> = {
   'view.zoom-out': PREF(),
   'view.zoom-fit': PREF(),
   'view.zoom-actual': PREF(),
+  'view.zoom-selection': NAV('<canvas>@<element>'),
   'view.zoom-to-artboard': NAV('<canvas>#<artboard>'),
   'view.jump-artboard': NAV('<canvas>#<artboard>'),
   // ── tools ──

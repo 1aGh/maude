@@ -8,16 +8,12 @@
 import { ACTIONS_BY_ID } from '../actions/index.ts';
 import { presetById } from '../kinds/presets.ts';
 import { safeZonePreset } from '../kinds/safe-zones.ts';
+import { nameOf } from './id-words.ts';
 import type { ElementRef } from './types.ts';
 
-type Say = (n: string, p: Record<string, unknown>, count: number) => string;
+export { nameOf };
 
-/** A readable authored id ("see-pricing", "rectangle-2") as words; anything generated is "this object". */
-export function nameOf(id: string): string {
-  if (!/^[a-z][a-z0-9-]*$/.test(id) || /^[0-9a-f]{8}$/.test(id)) return '';
-  const words = id.replace(/-/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
+type Say = (n: string, p: Record<string, unknown>, count: number) => string;
 
 /** "See pricing" for one target, "3 objects" for several, "an object" for none we can name. */
 export function targetsName(targets: readonly ElementRef[]): string {
@@ -75,15 +71,28 @@ const ROWS: Readonly<Record<string, Say>> = {
   'artboard.set-guides': (n, p) =>
     p.guides === null ? `Removed guides from ${n}` : `Set guides on ${n}`,
   'object.place-freely': (n) => `Placed ${n} freely`,
+  'object.move': (n, p) => {
+    if (p.copy === true) return `Duplicated ${n}`;
+    if (p.into === 'frame' || p.into === 'artboard') return `Moved ${n} into another frame`;
+    const by = (p.by && typeof p.by === 'object' ? p.by : {}) as Record<string, unknown>;
+    return moveWords(n, Number(by.dx) || 0, Number(by.dy) || 0);
+  },
+  'object.remove': (n) => `Removed ${n}`,
+  'object.opacity': (n, p) =>
+    `Set ${n} to ${Math.round((typeof p.value === 'number' ? p.value : 1) * 100)} % opacity`,
+  'object.auto-layout': (n) => `Added auto layout to ${n}`,
+  'object.make-component': (n) => `Made ${n} a component`,
+  'object.free-layout': (n) => `Removed auto layout from ${n}`,
   'object.constrain': (n) => `Pinned ${n}`,
   'object.reorder-earlier': (n) => `Moved ${n} earlier`,
   'object.reorder-later': (n) => `Moved ${n} later`,
-  'object.reorder-to': (n) => `Moved ${n} to a new place`,
+  'object.reorder-to': (n, p) =>
+    p.copy === true ? `Duplicated ${n}` : `Moved ${n} to a new place`,
   'layout.set-gap': (n) => `Changed the gap in ${n}`,
   'element.set-link': (n) => `Linked ${n}`,
   'element.clear-link': (n) => `Removed the link from ${n}`,
   'artboard.trash': (n) => `Moved ${n} to the trash`,
-  'text.set': (n) => `${cap(n)} text`,
+  'text.set': (n) => (/^text( \d+)?$/i.test(n) ? 'Changed a text' : `${cap(n)} text`),
   'text.set-language': (n) => `Set the language of ${n}`,
   'text.set-case': (n) => `Changed the case of ${n}`,
   'text.use-style': (n) => `Gave ${n} a text style`,
@@ -92,7 +101,11 @@ const ROWS: Readonly<Record<string, Say>> = {
   'object.insert-shape': (_n, p) => {
     const kind = str(p.kind);
     if (kind === 'text') return 'Added a text';
-    return kind === 'frame' ? 'Drew a frame' : kind ? `Drew a ${kind}` : 'Drew a shape';
+    return kind === 'frame'
+      ? 'Drew a frame'
+      : kind
+        ? `Drew ${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`
+        : 'Drew a shape';
   },
   'artboard.draw': () => 'Drew an artboard',
   'artboard.insert-preset': (_n, p) => {
@@ -118,6 +131,21 @@ const ROWS: Readonly<Record<string, Say>> = {
   'component.detach': (n) => `Detached ${n} from its component`,
 };
 
+/** The targets the line is about: an op may also name the frame it drops into, or the children it measured. */
+function subjectsOf(
+  op: string,
+  params: Record<string, unknown> | undefined,
+  targets: readonly ElementRef[]
+): readonly ElementRef[] {
+  if (op === 'object.move' && params?.into === 'frame') return targets.slice(0, -1);
+  if (op === 'object.reorder-to') return targets.slice(0, 1);
+  if (op === 'object.free-layout' || (op === 'object.auto-layout' && params?.wrap !== true))
+    return targets.slice(0, 1);
+  if (op === 'object.unframe' && typeof params?.frames === 'number')
+    return targets.slice(0, params.frames);
+  return targets;
+}
+
 /**
  * The history line of one op: from the op id, its params and its targets. Never empty, never "Edit canvas":
  * an op without a row says what its registry action is called.
@@ -130,8 +158,8 @@ export function opLabel(
   const row = ROWS[op];
   // an artboard op names its board in `params.artboard` and has no targets
   const board = typeof params?.artboard === 'string' ? params.artboard : '';
-  const name =
-    targets.length === 0 && board ? nameOf(board) || 'an artboard' : targetsName(targets);
+  const about = subjectsOf(op, params, targets);
+  const name = about.length === 0 && board ? nameOf(board) || 'an artboard' : targetsName(about);
   if (row) return row(name, params ?? {}, targets.length);
   const registry = ACTIONS_BY_ID.get(op as never)?.label;
   if (registry) return registry;
@@ -145,11 +173,54 @@ export function opLabel(
  * `id` is the element's authored id — a generated one reads "an object".
  */
 export function moveLabel(id: string, dx: number, dy: number): string {
-  const name = nameOf(id) || 'an object';
+  return moveWords(nameOf(id) || 'an object', dx, dy);
+}
+
+function moveWords(name: string, dx: number, dy: number): string {
   const x = Math.round(Math.abs(dx));
   const y = Math.round(Math.abs(dy));
   if (x && y) {
     return `Moved ${name} ${x} px ${dx < 0 ? 'left' : 'right'}, ${y} px ${dy < 0 ? 'up' : 'down'}`;
   }
   return `Moved ${name} ${x || y} px`;
+}
+
+/** What a CSS edit changed, in the inspector's own words. First match wins, so a gesture is named by its main part. */
+const CSS_PARTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^(background|backgroundColor|backgroundImage|backgroundSize|backgroundPosition)$/, 'fill'],
+  [/^color$/, 'text colour'],
+  [/^fontFamily$/, 'font'],
+  [/^fontSize$/, 'text size'],
+  [/^fontWeight$/, 'text weight'],
+  [/^lineHeight$/, 'line height'],
+  [/^letterSpacing$/, 'letter spacing'],
+  [/^textAlign$/, 'text alignment'],
+  [/^(border.*Radius)$/, 'corners'],
+  [/^(border|outline)/, 'border'],
+  [/^(boxShadow|filter|backdropFilter)$/, 'effects'],
+  [/^opacity$/, 'opacity'],
+  [/^padding/, 'padding'],
+  [/^(gap|rowGap|columnGap)$/, 'gap'],
+  [/^(display|flex.*|grid.*|justifyContent|alignItems|alignContent)$/, 'layout'],
+  [/^(width|height|minWidth|minHeight|maxWidth|maxHeight|aspectRatio|alignSelf)$/, 'size'],
+  [/^(position|left|top|right|bottom|inset|margin.*)$/, 'position'],
+  [/^(transform|rotate|scale|transformOrigin)$/, 'rotation'],
+];
+
+/** The history line of a CSS write nobody named: "Changed the fill of See pricing", "Changed the size of 3 objects". */
+export function cssEditLabel(ids: readonly string[], keys: readonly string[]): string {
+  const who = ids.length > 1 ? `${ids.length} objects` : nameOf(ids[0] ?? '') || 'an object';
+  for (const [re, part] of CSS_PARTS) {
+    if (keys.some((k) => re.test(k))) return `Changed the ${part} of ${who}`;
+  }
+  return `Changed the look of ${who}`;
+}
+
+/** The history line of an attribute write nobody named: a layer's name, a picture's description, a clip's file. */
+export function attrEditLabel(id: string, attr: string): string {
+  const who = nameOf(id) || 'an object';
+  if (attr === 'data-dc-element') return `Renamed ${who}`;
+  if (attr === 'alt') return `Described ${who}`;
+  if (attr === 'src') return `Replaced the file of ${who}`;
+  return `Changed ${who}`;
 }

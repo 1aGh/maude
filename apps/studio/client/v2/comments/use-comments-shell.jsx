@@ -12,7 +12,7 @@
 // opening a thread is the panel's own `jumpToComment`.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { basename, displayName } from '../../shell/util.js';
+import { canvasName } from '../../shell/util.js';
 import { useShellStore } from '../../stores/shell-store.jsx';
 import { humanize } from '../ai/runs-model.js';
 import { commentMarks, onLabel } from './comments-model.js';
@@ -149,7 +149,7 @@ export function useCommentsShell({
 /** "A4 · plakát" — where the mentioning thread sits (artboard, or the canvas when it has none). */
 export function mentionWhere(commentsByFile, u) {
   const c = ((commentsByFile || {})[u?.file] || []).find((x) => x && x.id === u.threadId);
-  const canvasLabel = u?.file ? displayName(basename(u.file)) : '';
+  const canvasLabel = u?.file ? canvasName(u.file) : '';
   if (!c) return canvasLabel;
   return onLabel({ ...c, file: u.file }, { artboardLabel: (_f, id) => humanize(id), canvasLabel });
 }

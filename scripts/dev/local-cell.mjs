@@ -369,6 +369,9 @@ async function main() {
     MAUDE_BACKUP_INTERVAL_MS: String(2 * 60_000),
     // A dev checkout resolves dev modules the containment assert would refuse.
     MAUDE_WORKSPACE_ALLOW_DEV_MODULES: '1',
+    // The cell's build helper is a Linux program in the image; without a stand-in no canvas is drawn here.
+    MAUDE_BUILD_AS:
+      process.env.MAUDE_BUILD_AS ?? join(REPO_ROOT, 'scripts', 'dev', 'local-build-as.sh'),
     // A browser needs somebody to sign in AS. Seeded on first boot only; the
     // password is printed below because this hub is loopback-only and
     // throwaway by construction.

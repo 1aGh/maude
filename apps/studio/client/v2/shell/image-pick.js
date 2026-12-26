@@ -21,7 +21,7 @@ import { uploadAsset } from '../../../asset-upload.ts';
 import { isVideoFile, isVideoName, videoNaturalOf } from '../../../video-natural.ts';
 import { isNativeApp, pickedMediaSource, pickMediaFiles } from '../../github.js';
 import { notifyCanvasTriggered } from '../../../notifications.tsx';
-import { basename, displayName, shellToast } from '../../shell/util.js';
+import { canvasName, shellToast } from '../../shell/util.js';
 
 export const IMAGE_INPUT_TESTID = 'image-tool-input';
 export const NOT_A_PICTURE_LINE =
@@ -80,7 +80,7 @@ export function createImagePick(deps) {
   const videoNatural = deps.videoNatural ?? videoNaturalOf;
   const toast = deps.toast ?? ((line) => shellToast(line, false));
   const notify = deps.notify ?? notifyCanvasTriggered;
-  const nameOf = deps.nameOf ?? ((p) => displayName(basename(p)));
+  const nameOf = deps.nameOf ?? ((p) => canvasName(p));
   const now = deps.now ?? (() => Date.now());
   const isNative = deps.isNative ?? isNativeApp;
   const pickNative = deps.pickNative ?? pickMediaFiles;

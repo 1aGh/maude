@@ -364,9 +364,21 @@ interface EmitCtx {
   /** Font substitutions, flushed once per family at the end of the frame. */
   fonts: FontSubstitutions;
   frameOrigin: { x: number; y: number };
+  /** The corner `left` / `top` count from: the nearest container's, never the artboard's from inside a card. */
+  origin: { x: number; y: number };
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   metrics: { maxDepth: number; absoluteLeaves: number; totalLeaves: number };
   isWeb: boolean;
+}
+
+/** The corner a container's children count from: inside its border. */
+function cornerOf(
+  bb: FigmaRect | undefined | null,
+  border: string | undefined
+): { x: number; y: number } | null {
+  if (!bb) return null;
+  const w = Number.parseFloat(border ?? '') || 0;
+  return { x: bb.x + w, y: bb.y + w };
 }
 
 function indent(depth: number): string {
@@ -434,6 +446,9 @@ function emitNode(
     const style = {
       ...pos.decls,
       ...(bb ? { width: `${Math.round(bb.width)}px`, height: `${Math.round(bb.height)}px` } : {}),
+      ...(typeof node.cornerRadius === 'number' && node.cornerRadius > 0
+        ? { borderRadius: `${Math.round(node.cornerRadius)}px` }
+        : {}),
       objectFit: 'cover',
     };
     return [
@@ -521,7 +536,16 @@ function emitNode(
 
     ctx.metrics.totalLeaves += 1;
     if (pos.absolute) ctx.metrics.absoluteLeaves += 1;
-    const style = { ...pos.decls, ...textBox, ...typeStyle.declarations };
+    // a paragraph brings its own margins; and a text that is one line in Figma stays one line in another font
+    const bb = node.absoluteBoundingBox;
+    const oneLine = !!bb && bb.height < size.size * 1.9 && !cleaned.text.includes('\n');
+    const style = {
+      ...pos.decls,
+      margin: '0',
+      ...textBox,
+      ...typeStyle.declarations,
+      ...(oneLine ? { whiteSpace: 'nowrap' } : {}),
+    };
     ctx.report.add(node.id, node.type, 'imported');
     return [
       `${pad}<p data-dc-element=${JSON.stringify(label)} style=${styleObjectLiteral(style, typeStyle.unTokenized.length > 0)}>{${jsxStringLiteral(cleaned.text)}}</p>`,
@@ -537,7 +561,14 @@ function emitNode(
   const hides = effectiveOpacity < 0.15 && Boolean(styleMap.declarations.opacity);
   if (hides) ctx.report.add(node.id, node.type, 'value-rejected', 'opacity (compounded)');
   const { opacity: _dropped, ...visibleDecls } = styleMap.declarations;
-  const style = { ...pos.decls, ...(hides ? visibleDecls : styleMap.declarations), ...flex };
+  const style: Record<string, string> = {
+    ...pos.decls,
+    ...(hides ? visibleDecls : styleMap.declarations),
+    ...flex,
+  };
+  // what is placed inside a container is placed from the container's corner, so it moves with it
+  if (kids.length > 0 && !pos.absolute) style.position = 'relative';
+  if (isFlex || style.border) style.boxSizing = 'border-box';
   const marker = styleMap.unTokenized.length > 0;
 
   if (kids.length === 0) {
@@ -555,6 +586,7 @@ function emitNode(
     ...ctx,
     ground: groundOf(node, ctx.ground),
     inheritedOpacity: Math.min(1, effectiveOpacity),
+    origin: cornerOf(node.absoluteBoundingBox, style.border) ?? ctx.origin,
   };
   for (const [i, child] of kids.entries()) {
     inner.push(...emitNode(child, depth + 1, isFlex, childCtx, { list: kids, index: i }));
@@ -587,22 +619,46 @@ function positionStyle(
       decls: {
         width: `${Math.round(bb.width)}px`,
         minHeight: `${Math.round(bb.height)}px`,
+        flexShrink: '0',
       },
       absolute: false,
     };
   }
   const clamped = clampIntoBounds(bb.x - ctx.frameOrigin.x, bb.y - ctx.frameOrigin.y, ctx.bounds);
   if (clamped.changed) ctx.report.add(node.id, node.type, 'geometry-clamped');
+  const dx = ctx.origin.x - ctx.frameOrigin.x;
+  const dy = ctx.origin.y - ctx.frameOrigin.y;
   return {
     decls: {
       position: 'absolute',
-      left: `${Math.round(clamped.x)}px`,
-      top: `${Math.round(clamped.y)}px`,
+      left: `${Math.round(clamped.x - dx)}px`,
+      top: `${Math.round(clamped.y - dy)}px`,
       width: `${Math.round(bb.width)}px`,
       height: `${Math.round(bb.height)}px`,
     },
     absolute: true,
   };
+}
+
+/**
+ * A frame with auto layout: its children in one container the size of the artboard, which carries the whole layout.
+ * The artboard's own `layout` knows a direction only, so gap, padding and alignment were lost and every child stood
+ * in the corner.
+ */
+function laidOut(lines: string[], flex: Record<string, string>, isFlex: boolean): string {
+  if (!isFlex) return lines.join('\n');
+  const style = {
+    position: 'relative',
+    width: '100%',
+    minHeight: '100%',
+    boxSizing: 'border-box',
+    ...flex,
+  };
+  return [
+    `${indent(0)}<div data-dc-element="Layout" style=${styleObjectLiteral(style, false)}>`,
+    ...lines.map((l) => `  ${l}`),
+    `${indent(0)}</div>`,
+  ].join('\n');
 }
 
 /**
@@ -644,6 +700,7 @@ export function toArtboard(
     styleOpts,
     fonts,
     frameOrigin,
+    origin: frameOrigin,
     bounds,
     metrics,
     isWeb: kind === 'web',
@@ -662,12 +719,6 @@ export function toArtboard(
 
   const artboardId = identifierFromNodeId(frame.id).toLowerCase().replace(/_/g, '-');
   const label = attrValue(frame.name) || artboardId;
-  const layoutProp = frameIsFlex
-    ? frameFlex.flexDirection === 'row'
-      ? 'flex-row'
-      : 'flex-col'
-    : 'block';
-
   const artboardGround = rawFillHex(frame);
   const bgProp = artboardGround ? `\n        background=${JSON.stringify(artboardGround)}` : '';
 
@@ -698,9 +749,9 @@ export default function Canvas() {
         width={${Math.round(bb.width)}}
         height={${Math.round(bb.height)}}
         kind=${JSON.stringify(kind)}
-        layout=${JSON.stringify(layoutProp)}${bgProp}
+        layout="block"${bgProp}
       >
-${body.join('\n')}
+${laidOut(body, frameFlex, frameIsFlex)}
       </DCArtboard>
     </DesignCanvas>
   );
@@ -918,6 +969,7 @@ function emitArtboardUnit(
     styleOpts,
     fonts,
     frameOrigin: { x: bb.x, y: bb.y },
+    origin: { x: bb.x, y: bb.y },
     bounds: { minX: 0, minY: 0, maxX: bb.width, maxY: bb.height },
     metrics,
     isWeb: kind === 'web',
@@ -934,11 +986,6 @@ function emitArtboardUnit(
 
   const id = identifierFromNodeId(node.id).toLowerCase().replace(/_/g, '-');
   const label = attrValue(node.name) || id;
-  const layoutProp = frameIsFlex
-    ? frameFlex.flexDirection === 'row'
-      ? 'flex-row'
-      : 'flex-col'
-    : 'block';
   // THE FRAME'S OWN FILL IS THE ARTBOARD'S BACKGROUND.
   //
   // Without this every imported artboard renders on the canvas default — dark
@@ -954,9 +1001,9 @@ function emitArtboardUnit(
         width={${Math.max(1, Math.round(bb.width))}}
         height={${Math.max(1, Math.round(bb.height))}}
         kind=${JSON.stringify(kind)}
-        layout=${JSON.stringify(layoutProp)}${bgProp}
+        layout="block"${bgProp}
       >
-${inner.join('\n')}
+${laidOut(inner, frameFlex, frameIsFlex)}
       </DCArtboard>`;
   return { jsx, id, bb };
 }

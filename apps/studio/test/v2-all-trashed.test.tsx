@@ -107,7 +107,7 @@ describe('the words', () => {
   test('counts read for 1 and for many; You for this person; times relative first, 24-hour', () => {
     expect(restoreLabel(1)).toBe('Restore 1 artboard');
     expect(restoreLabel(2)).toBe('Restore 2 artboards');
-    expect(countWord(1)).toBe('of it');
+    expect(countWord(1)).toBe('1');
     expect(countWord(2)).toBe('two');
     expect(countWord(12)).toBe('12');
     expect(whoWord({ mine: true, who: 'Jonas' })).toBe('You');
@@ -124,7 +124,7 @@ describe('the words', () => {
     // one artboard: the sentence still reads
     const one = allTrashedModel([FOUR[0]], PATH, NOW);
     expect(copy('es-all-trashed.all-trashed', one?.vars).next).toContain(
-      'Jonas moved all of it to the trash 10 min ago.'
+      'Jonas moved its last artboard to the trash 10 min ago.'
     );
     expect(one?.restoreLabel).toBe('Restore 1 artboard');
   });

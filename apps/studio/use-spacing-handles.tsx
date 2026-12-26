@@ -138,6 +138,19 @@ interface SpacingDrag {
   gapIndex: number;
 }
 
+/** The padding handles are for what HAS a padding to change (a layout frame, or anything padded), and only while
+ *  they leave its middle free: on a drawn shape or a small text they lay over the object and took its clicks. */
+const PADDING_MIN_PX = 40;
+export function showsPadding(
+  display: string,
+  padding: Record<PaddingSide, number>,
+  box: { width: number; height: number }
+): boolean {
+  const lays = /^(inline-)?(flex|grid)$/.test(display);
+  if (!lays && !Object.values(padding).some((v) => v > 0)) return false;
+  return Math.min(box.width, box.height) >= PADDING_MIN_PX;
+}
+
 /** One touched property's before/after — the shape `resizeElement`'s multi-prop
  *  `patch`/`before` objects already accept (Stage D3/L8 established this). */
 interface PropEntry {
@@ -206,12 +219,10 @@ export function SpacingHandlesOverlay(): ReactNode {
         bottom: computedPx(cs, 'padding-bottom'),
         left: computedPx(cs, 'padding-left'),
       };
-      const lines = computePaddingLines(
-        { x: r.left, y: r.top, w: r.width, h: r.height },
-        padding,
-        zoom
-      );
       const isFlex = cs.display === 'flex' || cs.display === 'inline-flex';
+      const lines = showsPadding(cs.display, padding, r)
+        ? computePaddingLines({ x: r.left, y: r.top, w: r.width, h: r.height }, padding, zoom)
+        : [];
       const axis = flexMainAxis(cs.flexDirection);
       const gapPoints = isFlex
         ? computeGapMidpoints(

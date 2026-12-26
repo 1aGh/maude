@@ -67,8 +67,6 @@ describe('Space plays the selected <video> element', () => {
   test('the canvas asks it BEFORE telling the shell, and tells the shell only when it did not play', () => {
     const src = readFileSync(join(import.meta.dir, '../canvas-lib.tsx'), 'utf8');
     expect(src).toContain('onSpaceTapRef.current?.() !== true) sendSpaceTap(window)');
-    expect(src).toContain(
-      'onSpaceTap: () => playSelectedVideos(document, tapSelRef.current?.selected)'
-    );
+    expect(src).toContain('onSpaceTap: () => playSelectedVideos(document, liveSelection())');
   });
 });

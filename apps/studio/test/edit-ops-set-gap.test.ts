@@ -181,11 +181,10 @@ describe('layout.set-gap', () => {
       untouched(h);
     });
 
-    test('a target whose style the file computes: 400', async () => {
+    test('a target with a shared style keeps it and gets the gap after it', async () => {
       const h = harness();
-      const r = bad(await h.run('layout.set-gap', ['a', 'computed'], SPACE));
-      expect(statusOf(r)).toBe(400);
-      untouched(h);
+      good(await h.run('layout.set-gap', ['a', 'computed'], SPACE));
+      expect(h.src()).toMatch(/data-cd-id="computed" style=\{\{ \.\.\.[\w.]+, gap: /);
     });
 
     test('a target that is not on the canvas: 400', async () => {

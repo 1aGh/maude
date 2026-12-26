@@ -246,6 +246,12 @@ export const ROLE_REFUSALS: readonly RoleRefusal[] = [
   },
   {
     method: 'POST',
+    route: '/_api/figma/import-file',
+    refused: ['view', 'comment'],
+    body: {},
+  },
+  {
+    method: 'POST',
     route: '/_api/figma/explode',
     refused: ['view', 'comment'],
     body: { canvas: 'ui/a.tsx', artboard: 'figma-1-2' },

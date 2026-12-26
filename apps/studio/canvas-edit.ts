@@ -41,6 +41,7 @@ import { formatLinkTarget, type LinkTarget, parseLinkTarget } from './bridge/lin
 import { slotCss } from './edit-ops/slot-defaults.ts';
 import {
   attrRemovalSpan,
+  copySeedOf,
   copyWithoutIds,
   type ElementId,
   generateElementId,
@@ -52,6 +53,17 @@ import {
   walkIdElements,
   withIdAttr,
 } from './element-ids.ts';
+import {
+  instanceText,
+  instanceWriteId,
+  isRepeated,
+  isStyleSpread,
+  openStyleDoor,
+  placeableComponents,
+  sampleProps,
+  takesStyle,
+  type WalkedElement,
+} from './instance-place.ts';
 import { isSafeZoneId } from './kinds/safe-zones.ts';
 import { sourceHold } from './sync/write-hold.ts';
 import { maskComments } from './video/mask-comments.ts';
@@ -448,6 +460,122 @@ export async function removeAttribute(
   });
 }
 
+/** One inline style key of a {@link editStyles} write: a CSS string, or null to take the key out. */
+export interface StyleEdit {
+  /** the camelCase style key */
+  key: string;
+  value: string | null;
+}
+
+/**
+ * Several inline style keys on one or more elements as ONE write: one lock, one rename of the file, so the history has
+ * one row and ⌘Z takes the whole gesture back (a move is left + top, a padding is four sides, a fill on five objects
+ * is five elements). `previous` is what the first edit of the first target replaced, as `editAttribute` answers.
+ */
+export async function editStyles(
+  canvasAbsPath: string,
+  targets: ReadonlyArray<{ id: string; occurrence?: number }>,
+  edits: readonly StyleEdit[],
+  precondition?: AttributePrecondition,
+  /** "All 3": the component changes, and what single instances said about the same keys goes */
+  every = false
+): Promise<EditResult> {
+  return withLock(canvasAbsPath, async () => {
+    const file = Bun.file(canvasAbsPath);
+    const first = targets[0];
+    const lead = edits[0];
+    if (!first || !lead || !(await file.exists())) {
+      throw new CanvasEditError(`Canvas not found: ${canvasAbsPath}`, {
+        canvas: canvasAbsPath,
+        id: first?.id ?? '',
+      });
+    }
+    const source = await readCanvasSource(file, canvasAbsPath);
+    const places: ReadonlyArray<{ id: string; occurrence?: number }> = every
+      ? targets.map((t) => ({ id: mainIdOf(canvasAbsPath, source, t.id) }))
+      : targets;
+    const previous = readAttributeState(
+      canvasAbsPath,
+      source,
+      first.id,
+      `style.${lead.key}`,
+      first.occurrence
+    );
+    if (precondition)
+      checkPrecondition(previous, first.id, `style.${lead.key}`, canvasAbsPath, precondition);
+    // stamp first: writing one element must not move the computed id of the next
+    let out = source;
+    const ids: Array<{ id: string; occurrence?: number }> = [];
+    for (const t of places) {
+      if (places.length === 1) {
+        ids.push(t);
+        break;
+      }
+      const st = ensureStamped(canvasAbsPath, out, t.id, t.occurrence);
+      out = st.source;
+      ids.push({ id: st.id, occurrence: t.occurrence });
+    }
+    const stamped = out;
+    for (const t of ids) {
+      for (const e of edits) {
+        out =
+          e.value === null
+            ? applyRemove(canvasAbsPath, out, t.id, `style.${e.key}`, t.occurrence).source
+            : applyEdit(
+                canvasAbsPath,
+                out,
+                t.id,
+                `style.${e.key}`,
+                JSON.stringify(e.value),
+                t.occurrence
+              ).source;
+      }
+    }
+    if (every)
+      for (const t of ids)
+        out = clearOnUsages(
+          canvasAbsPath,
+          out,
+          t.id,
+          edits.map((e) => e.key)
+        );
+    if (out === source || out === stamped) return { source, delta: 0, changed: false, previous };
+    await writeCanvasSource(canvasAbsPath, out);
+    return { source: out, delta: out.length - source.length, changed: true, previous };
+  });
+}
+
+/** The top element of the component an instance `<Card data-cd-id=id/>` is drawn by; `id` itself for anything else. */
+function mainIdOf(canvasAbsPath: string, source: string, id: string): string {
+  const all = collectElementsFull(
+    parseSync(canvasAbsPath, source, { sourceType: 'module' }).program
+  );
+  const tag = all.find((e) => e.id === id)?.tag;
+  return (tag && all.find((e) => e.isFrameRoot && e.componentName === tag)?.id) || id;
+}
+
+/** Take style `keys` out of every `<Component/>` whose top element is `id`. */
+function clearOnUsages(
+  canvasAbsPath: string,
+  source: string,
+  id: string,
+  keys: readonly string[]
+): string {
+  let out = source;
+  const usagesNow = () => {
+    const parsed = parseSync(canvasAbsPath, out, { sourceType: 'module' });
+    const all = collectElementsFull(parsed.program);
+    const name = all.find((e) => e.id === id && e.isFrameRoot)?.componentName;
+    return name ? all.filter((e) => e.tag === name) : [];
+  };
+  for (const key of keys)
+    for (let i = 0; i < usagesNow().length; i++) {
+      const usage = usagesNow()[i];
+      if (usage) out = applyRemove(canvasAbsPath, out, usage.id, `style.${key}`).source;
+    }
+  return out;
+}
+
 /** What one plain attribute or inline style key currently holds in source. */
 export type AttributeState =
   | { kind: 'absent' }
@@ -488,8 +616,9 @@ export function readAttributeState(
     );
   }
   if (typeof occurrence === 'number' && Number.isFinite(occurrence)) {
-    id = resolveUsageId(parsed.program, id, occurrence);
+    id = resolveWriteId(parsed.program, id, occurrence);
   }
+  if (attr.startsWith('style.')) id = soleStyledUsage(parsed.program, id);
   const hit = findOpening(parsed.program, id);
   if (!hit) {
     throw new CanvasEditError(`data-cd-id "${id}" not found in ${canvasAbsPath}`, {
@@ -501,7 +630,9 @@ export function readAttributeState(
     const style = findAttribute(hit.opening, 'style');
     if (!style) return { kind: 'absent' };
     const obj = style.value?.type === 'JSXExpressionContainer' ? style.value.expression : null;
-    if (obj?.type !== 'ObjectExpression') return { kind: 'expression' };
+    // `style={card}`: this object says nothing of its own yet; what it says is written after the shared look
+    if (obj && obj.type !== 'ObjectExpression') return { kind: 'absent' };
+    if (!obj) return { kind: 'expression' };
     const prop = attr.slice('style.'.length);
     const propCamel = prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     for (const p of obj.properties as AnyNode[]) {
@@ -588,8 +719,9 @@ export function applyRemove(
   // Stage H3 — mirror applyEdit: a whole-instance reset routes to the dragged
   // occurrence's `<Component/>` usage (no-op for a normal / single-usage element).
   if (typeof occurrence === 'number' && Number.isFinite(occurrence)) {
-    id = resolveUsageId(parsed.program, id, occurrence);
+    id = resolveWriteId(parsed.program, id, occurrence);
   }
+  if (attr.startsWith('style.')) id = soleStyledUsage(parsed.program, id);
   const hit = findOpening(parsed.program, id);
   if (!hit) {
     throw new CanvasEditError(`data-cd-id "${id}" not found in ${canvasAbsPath}`, {
@@ -685,8 +817,9 @@ export function applyEdit(
   // / paste-style paths pass NO occurrence, so styling an INNER shared element
   // stays global-and-labeled — the H2 badge is the answer there (the chosen model).
   if (typeof occurrence === 'number' && Number.isFinite(occurrence)) {
-    id = resolveUsageId(parsed.program, id, occurrence);
+    id = resolveWriteId(parsed.program, id, occurrence);
   }
+  if (attr.startsWith('style.')) id = soleStyledUsage(parsed.program, id);
 
   const hit = findOpening(parsed.program, id);
   if (!hit) {
@@ -696,6 +829,17 @@ export function applyEdit(
     });
   }
 
+  if (attr.startsWith('style.')) {
+    // a place or a look written on `<Card/>` shows only when Card hands its `style` on
+    const name = hit.opening?.name?.type === 'JSXIdentifier' ? String(hit.opening.name.name) : '';
+    if (/^[A-Z]/.test(name) && !takesStyle(parsed.program, name)) {
+      const open = openStyleDoor(parsed.program, source, name);
+      if (open !== null && open !== source) {
+        const r = applyEdit(canvasAbsPath, open, id, attr, value);
+        return { source: r.source, delta: r.source.length - source.length };
+      }
+    }
+  }
   const s = new MagicString(source);
   if (attr.startsWith('style.')) {
     editStyleProp(s, hit.opening, attr.slice('style.'.length), value, canvasAbsPath, id);
@@ -723,6 +867,8 @@ export function applyEdit(
 export interface DynamicTextOpts {
   occurrence?: number;
   before?: string;
+  /** which of the elements drawn from this one that show the same words it is, and how many there are */
+  same?: { index: number; count: number };
 }
 
 /**
@@ -801,6 +947,19 @@ export function applyTextEdit(
       const out = s.toString();
       return { source: out, delta: out.length - source.length };
     }
+    // `{children}`, or a prop handed down through a component or two (`<Field>{shot.vo}</Field>` in a list of shots):
+    // the words themselves say where they are written, when they are written once
+    const written = whereWritten(parsed.program, source, opts?.before, opts?.same);
+    if (written) {
+      const s = new MagicString(source);
+      s.overwrite(
+        written.start,
+        written.end,
+        written.jsx ? `${written.lead}${escapeJsxText(text)}${written.trail}` : JSON.stringify(text)
+      );
+      const out = s.toString();
+      return { source: out, delta: out.length - source.length };
+    }
     throw new CanvasEditError(`element "${id}" has dynamic content — edit it via /design:edit`, {
       canvas: canvasAbsPath,
       id,
@@ -857,6 +1016,61 @@ function jsxRenderedText(raw: string): string {
     .filter((l) => l.length > 0)
     .join(' ')
     .trim();
+}
+
+/**
+ * Where `words` stand in the file: the string or JSX text that says exactly them. Written several times, it is the one in
+ * the same place of the order — when the page shows them exactly as often as the file says them. Null otherwise.
+ */
+function whereWritten(
+  program: AnyNode,
+  source: string,
+  words: string | undefined,
+  same: DynamicTextOpts['same']
+): { start: number; end: number; jsx: boolean; lead: string; trail: string } | null {
+  const plain = (s: string) => s.replace(/[\s\u00a0]+/g, ' ').trim();
+  const want = plain(words ?? '');
+  if (want.length < 2) return null; // "1", "–": any code may hold that
+  const hits: Array<{ start: number; end: number; jsx: boolean; lead: string; trail: string }> = [];
+  /** attributes and keys that name things, never words on a page */
+  const NAMES = /^(?:id|key|className|style|src|href|type|kind|mode|role|name|data-.*|aria-.*)$/;
+  const visit = (node: AnyNode, parent: AnyNode): void => {
+    if (!node || typeof node !== 'object' || hits.length > 500) return;
+    if (Array.isArray(node)) {
+      for (const c of node) visit(c, parent);
+      return;
+    }
+    if (typeof node.type !== 'string') return;
+    if (/^(?:Import|ExportAll)/.test(node.type)) return;
+    if (node.type === 'JSXAttribute' && NAMES.test(String(node.name?.name ?? ''))) return;
+    if (node.type === 'JSXText') {
+      const raw = source.slice(node.start as number, node.end as number);
+      if (plain(jsxRenderedText(raw)) === plain(escapeJsxText(want)))
+        hits.push({
+          start: node.start,
+          end: node.end,
+          jsx: true,
+          lead: /^\s*/.exec(raw)?.[0] ?? '',
+          trail: /\s*$/.exec(raw)?.[0] ?? '',
+        });
+      return;
+    }
+    if (isStringLit(node) && plain(String(node.value)) === want) {
+      const compared = parent?.type === 'BinaryExpression' || parent?.type === 'SwitchCase';
+      const key = parent?.type === 'Property' && parent.key === node;
+      const named = parent?.type === 'Property' && NAMES.test(String(parent.key?.name ?? ''));
+      if (!compared && !key && !named)
+        hits.push({ start: node.start, end: node.end, jsx: false, lead: '', trail: '' });
+      return;
+    }
+    for (const k of Object.keys(node)) {
+      if (k === 'loc' || k === 'range' || k === 'start' || k === 'end' || k === 'type') continue;
+      visit(node[k], node);
+    }
+  };
+  visit(program, null);
+  if (hits.length === 1) return hits[0] ?? null;
+  return same && hits.length === same.count ? (hits[same.index] ?? null) : null;
 }
 
 function isStringLit(n: AnyNode): boolean {
@@ -1280,20 +1494,13 @@ function collectElements(program: AnyNode): Array<{ id: string; node: AnyNode }>
  * collectElements used to resolve a reused-component INSTANCE to its parent
  * USAGE (see resolveUsageId).
  */
-function collectElementsFull(
-  program: AnyNode
-): Array<{ id: string; componentName: string; isFrameRoot: boolean; tag: string | null }> {
+function collectElementsFull(program: AnyNode): WalkedElement[] {
   interface Frame {
     componentName: string;
     jsxIndex: number;
   }
   const stack: Frame[] = [{ componentName: '', jsxIndex: 0 }];
-  const out: Array<{
-    id: string;
-    componentName: string;
-    isFrameRoot: boolean;
-    tag: string | null;
-  }> = [];
+  const out: WalkedElement[] = [];
   function tagOf(node: AnyNode): string | null {
     const n = node?.openingElement?.name;
     if (n?.type === 'JSXIdentifier' && typeof n.name === 'string') return n.name;
@@ -1321,6 +1528,7 @@ function collectElementsFull(
         componentName: frame.componentName,
         isFrameRoot: idx === 0,
         tag: tagOf(node),
+        node,
       });
       if (node.openingElement) visit(node.openingElement.attributes);
       visit(node.children);
@@ -1407,6 +1615,107 @@ function resolveUsageId(
 }
 
 /**
+ * The element a WRITE to `domId` lands on (instance-place.ts): the `occurrenceIndex`-th `<Component/>` when `domId` is
+ * the top of the component — the instance itself — and `domId` for a layer inside it, which only the definition has.
+ * (Resizing the title of one card used to resize the whole card, and deleting it deleted the card.)
+ */
+function resolveWriteId(
+  program: AnyNode,
+  domId: string,
+  occurrenceIndex?: number,
+  /** the object itself is taken away or copied: a component used once goes as its `<Component/>` too */
+  whole = false
+): string {
+  const all = collectElementsFull(program);
+  const target = all.find((e) => e.id === domId);
+  if (!target?.isFrameRoot || !target.componentName) return domId;
+  if (whole) {
+    const drawn = all.filter((e) => e.tag === target.componentName);
+    if (drawn.length === 1 && drawn[0] && !isRepeated(program, drawn[0].node)) return drawn[0].id;
+  }
+  return resolveUsageId(program, domId, occurrenceIndex);
+}
+
+/** The one `<Component/>` drawing `domId`, when `domId` is the top of a component used once that takes a `style`. */
+function soleStyledUsage(program: AnyNode, domId: string): string {
+  const all = collectElementsFull(program);
+  const target = all.find((e) => e.id === domId);
+  if (!target?.isFrameRoot || !target.componentName) return domId;
+  const usages = all.filter((e) => e.tag === target.componentName);
+  return usages.length === 1 && takesStyle(program, target.componentName)
+    ? (usages[0]?.id ?? domId)
+    : domId;
+}
+
+/** The canvas's own components a person can place ({@link placeableComponents}), or [] when it does not parse. */
+export function ownComponents(canvasAbsPath: string, source: string): string[] {
+  const parsed = parseSync(canvasAbsPath, source, { sourceType: 'module' });
+  if (parsed.errors?.length) return [];
+  return placeableComponents(parsed.program, collectElementsFull(parsed.program));
+}
+
+/** The attributes a new instance of the canvas's own component `name` starts with. */
+export function ownComponentProps(canvasAbsPath: string, source: string, name: string): string[] {
+  const parsed = parseSync(canvasAbsPath, source, { sourceType: 'module' });
+  if (parsed.errors?.length) return [];
+  return sampleProps(source, collectElementsFull(parsed.program), name);
+}
+
+/** The words of a text inside ONE instance of a component ({@link instanceText}); null = not such a text. */
+export function applyInstanceText(
+  canvasAbsPath: string,
+  source: string,
+  target: { id: string; artboard: string; index: number; text: string }
+): string | null {
+  const parsed = parseSync(canvasAbsPath, source, { sourceType: 'module' });
+  if (parsed.errors?.length) return null;
+  return instanceText(parsed.program, source, collectElementsFull(parsed.program), target);
+}
+
+/** An object a change names: an id, the artboard it is in, and which of the like ones there it is. */
+export interface PlacedTarget {
+  id: string;
+  artboard: string;
+  index: number;
+}
+
+/**
+ * Where a change to each of `targets` is written: an instance on its own `<Component/>`, a layer inside one in the
+ * definition ({@link instanceWriteId}). With `together` (one object put beside another) two objects that do not live
+ * in the same component both stand for the whole instances they belong to: a layer cannot leave its component. 'whole'
+ * always answers with the instances.
+ */
+export function writeIdsInArtboard(
+  canvasAbsPath: string,
+  source: string,
+  targets: readonly PlacedTarget[],
+  together: boolean | 'whole' = false,
+  /** the op moves, copies or wraps the object itself: a component used once is then its `<Component/>` too */
+  structural = true
+): string[] {
+  const own = targets.map((t) => t.id);
+  const parsed = parseSync(canvasAbsPath, source, { sourceType: 'module' });
+  if (parsed.errors?.length) return own;
+  const all = collectElementsFull(parsed.program);
+  const at = (t: PlacedTarget, whole: boolean) =>
+    instanceWriteId(parsed.program, all, t.id, t.artboard, t.index, { whole, structural });
+  if (together === 'whole') return targets.map((t) => at(t, true));
+  const ids = targets.map((t) => at(t, false));
+  if (!together || ids.length < 2) return ids;
+  const home = (id: string) => all.find((e) => e.id === id)?.componentName ?? '';
+  return new Set(ids.map(home)).size === 1 ? ids : targets.map((t) => at(t, true));
+}
+
+/** {@link writeIdsInArtboard} for one object. */
+export const writeIdInArtboard = (
+  canvasAbsPath: string,
+  source: string,
+  id: string,
+  artboard: string,
+  index: number
+): string => writeIdsInArtboard(canvasAbsPath, source, [{ id, artboard, index }])[0] ?? id;
+
+/**
  * p8-lock-reasons — the `<Component>` usage an instance write lands on (resolveUsageId), for the lock lookup: a
  * whole-instance move / detach writes THAT usage, so its `data-cd-locked` is the one that refuses. `domId` itself
  * when there is no splittable usage, or the source does not parse.
@@ -1436,6 +1745,8 @@ export interface EditScope {
   /** single = a lone element · component = inside an N-usage component · mapped =
    *  one source element rendered N× via `.map()` (DDR-139 §1). */
   reason: 'single' | 'component' | 'mapped';
+  /** `component` only: this is the instance itself (true) or a layer inside it (false) */
+  root?: boolean;
 }
 
 /**
@@ -1467,6 +1778,17 @@ export function resolveEditScope(
   }
   const all = collectElementsFull(program);
   const target = all.find((e) => e.id === domId);
+  // an instance that carries an id of its own (its component hands the attributes on): the `<Card/>` is the object
+  if (target?.tag && all.some((e) => e.isFrameRoot && e.componentName === target.tag)) {
+    const n = all.filter((e) => e.tag === target.tag).length;
+    return {
+      scope: n > 1 ? 'shared' : 'local',
+      componentName: target.tag,
+      affects: Math.max(n, rendered),
+      reason: 'component',
+      root: true,
+    };
+  }
   const compName = target?.componentName || '';
   // Usages of the enclosing component = distinct `<Component/>` tags in the tree.
   // 0 for a top-level artboard element (the Canvas fn is never `<Canvas/>`'d).
@@ -1477,6 +1799,7 @@ export function resolveEditScope(
       componentName: compName,
       affects: Math.max(usages, rendered),
       reason: 'component',
+      root: target?.isFrameRoot === true,
     };
   }
   if (rendered > 1) {
@@ -1522,6 +1845,22 @@ export async function moveElement(
   });
 }
 
+/** Tags that never hold children in HTML; every other host element does, however the source writes it. */
+const VOID_TAG_RE = /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+
+/**
+ * `<div … />` → `<div …></div>`: a frame someone drew and has not filled yet is written self-closing, and the first
+ * object dropped into it is exactly what fills it. Null for what cannot hold anything (a component, `<img />`).
+ */
+function openedUp(source: string, el: AnyNode): string | null {
+  const text = source.slice(el.start as number, el.end as number);
+  const tag = /^<([A-Za-z][\w.]*)/.exec(text)?.[1] ?? '';
+  if (!text.endsWith('/>') || VOID_TAG_RE.test(tag)) return null;
+  if (!/^[a-z]/.test(tag) && tag !== 'DCArtboard') return null;
+  const end = el.end as number;
+  return `${source.slice(0, end - 2).trimEnd()}></${tag}>${source.slice(end)}`;
+}
+
 /** Pure variant of `moveElement` — exposed for tests. Never mutates disk. */
 export function applyMove(
   canvasAbsPath: string,
@@ -1543,8 +1882,13 @@ export function applyMove(
 
   // Map reused-component INSTANCE ids to their parent USAGE elements before the
   // move (a shared internal id isn't movable per-instance; the usage is).
-  id = resolveUsageId(parsed.program, id, idIndex);
-  refId = resolveUsageId(parsed.program, refId, refIndex);
+  const movedUsage = resolveUsageId(parsed.program, id, idIndex);
+  const refUsage = resolveUsageId(parsed.program, refId, refIndex);
+  // two layers of the SAME instance change places inside the component
+  if (movedUsage !== refUsage || id === refId) {
+    id = movedUsage;
+    refId = refUsage;
+  }
 
   if (id === refId) {
     throw new CanvasEditError('cannot move an element relative to itself', {
@@ -1586,6 +1930,8 @@ export function applyMove(
 
   const inside = position === 'inside-start' || position === 'inside-end';
   if (inside && (refEl.openingElement?.selfClosing || !refEl.closingElement)) {
+    const open = openedUp(source, refEl);
+    if (open !== null) return applyMove(canvasAbsPath, open, id, refId, position);
     throw new CanvasEditError(
       `target "${refId}" is self-closing — cannot nest an element inside it`,
       { canvas: canvasAbsPath, id: refId }
@@ -3524,7 +3870,7 @@ export function applyDeleteElement(
       { canvas: canvasAbsPath, id }
     );
   }
-  const targetId = resolveUsageId(parsed.program, id, occurrence);
+  const targetId = resolveWriteId(parsed.program, id, occurrence, true);
   const hit = findOpening(parsed.program, targetId);
   if (!hit) {
     throw new CanvasEditError(`data-cd-id "${targetId}" not found in ${canvasAbsPath}`, {
@@ -3617,6 +3963,9 @@ export function applyInsertElement(
   const rEnd = refEl.end as number;
   const inside = position === 'inside-start' || position === 'inside-end';
   if (inside && (refEl.openingElement?.selfClosing || !refEl.closingElement)) {
+    const open = openedUp(source, refEl);
+    if (open !== null)
+      return applyInsertElement(canvasAbsPath, open, targetRef, position, kind, { src: opts?.src });
     throw new CanvasEditError(
       `target "${targetRef}" is self-closing — cannot nest an element inside it`,
       { canvas: canvasAbsPath, id: targetRef }
@@ -3757,6 +4106,9 @@ export function applyInsertElementIntoArtboard(
     });
   }
   if (target.openingElement?.selfClosing || !target.closingElement) {
+    const open = openedUp(source, target);
+    if (open !== null)
+      return applyInsertElementIntoArtboard(canvasAbsPath, open, artboardId, position, kind, opts);
     throw new CanvasEditError(
       `<DCArtboard id="${artboardId}"> is self-closing — cannot nest an element inside it`,
       { canvas: canvasAbsPath, id: artboardId }
@@ -3863,7 +4215,7 @@ export function applyDuplicateElement(
       { canvas: canvasAbsPath, id }
     );
   }
-  const targetId = resolveUsageId(parsed.program, id, occurrence);
+  const targetId = resolveWriteId(parsed.program, id, occurrence, true);
   const hit = findOpening(parsed.program, targetId);
   if (!hit) {
     throw new CanvasEditError(`data-cd-id "${targetId}" not found in ${canvasAbsPath}`, {
@@ -3880,15 +4232,14 @@ export function applyDuplicateElement(
   // `data-cd-id` / `data-cd-locked` inside it is dropped. A root that carried an
   // authored id gets a fresh readable one (by the §4.2 rule, never its own); an
   // unstamped root stays lazy like its original (its copy keeps the positional
-  // newId — the v1 key golden pins that id in the inspector). A component usage
-  // never renders the attribute, so it is never stamped. Descendants stay lazy.
+  // newId — the v1 key golden pins that id in the inspector). Descendants stay lazy.
   const walk = walkIdElements(source, canvasAbsPath);
   let cloneText = walk.ok
     ? copyWithoutIds(source, walk.elements, elStart, elEnd)
     : source.slice(elStart, elEnd);
   const root = walk.ok ? walk.elements.find((e) => e.start === elStart) : undefined;
-  if (walk.ok && root && root.id !== null && /^[a-z]/.test(root.tag)) {
-    cloneText = withIdAttr(cloneText, generateElementId(seedOf(root), usedIds(walk.elements)));
+  if (walk.ok && root && root.id !== null) {
+    cloneText = withIdAttr(cloneText, generateElementId(copySeedOf(root), usedIds(walk.elements)));
   }
   const targetIndent = lineStartInfo(source, elStart).indent;
   const insertText = `\n${targetIndent}${cloneText}`;
@@ -4747,13 +5098,15 @@ export function readAllArtboardPrintProps(
  * artboard counterpart of applyDeleteElement (an artboard is addressed by its id
  * PROP, since the rendered `<article data-dc-screen>` has no data-cd-id; same
  * convention as applyResizeArtboard). Removes the framed span + reparse-gates,
- * and refuses to delete the LAST artboard (a canvas with zero artboards renders
- * nothing). Whole-file-snapshot undo, like the other structural ops.
+ * and refuses to delete the LAST artboard unless `last` says the caller can: the
+ * trash ops can (an emptied canvas shows what is in the Trash and how to start
+ * again), the v1 route cannot. Whole-file-snapshot undo, like the other structural ops.
  */
 export function applyDeleteArtboard(
   canvasAbsPath: string,
   source: string,
-  artboardId: string
+  artboardId: string,
+  opts: { last?: boolean } = {}
 ): { source: string } {
   const parsed = parseSync(canvasAbsPath, source, { sourceType: 'module' });
   if (parsed.errors && parsed.errors.length > 0) {
@@ -4763,7 +5116,7 @@ export function applyDeleteArtboard(
     );
   }
   const artboards = collectJsxByTag(parsed.program, 'DCArtboard');
-  if (artboards.length <= 1) {
+  if (artboards.length <= 1 && !opts.last) {
     throw new CanvasEditError('cannot delete the last artboard on the canvas', {
       canvas: canvasAbsPath,
       id: artboardId,
@@ -5599,6 +5952,13 @@ function editStyleProp(
     );
   }
   const obj = v.expression;
+  if (obj && obj.type !== 'ObjectExpression' && obj.type !== 'JSXEmptyExpression') {
+    // `style={card}`: the shared look stays where it is, this object says its own part after it
+    const text = s.original.slice(obj.start as number, obj.end as number);
+    const from = /^[\w$.]+$/.test(text) ? text : `(${text})`;
+    s.overwrite(obj.start as number, obj.end as number, `{ ...${from}, ${jsKey(prop)}: ${value} }`);
+    return;
+  }
   if (obj?.type !== 'ObjectExpression') {
     throw new CanvasEditError(
       `style={...} on ${id} is not an inline ObjectExpression — refusing to edit`,
@@ -5632,6 +5992,12 @@ function editStyleProp(
   // Detect an existing trailing comma between the last property and the `}` and
   // omit our separating comma when one is already there.
   const props = obj.properties as AnyNode[];
+  // `...style` stays last: what an instance says about itself wins over what its component says
+  const door = props[props.length - 1];
+  if (isStyleSpread(door)) {
+    s.appendLeft(door.start as number, `${jsKey(prop)}: ${value}, `);
+    return;
+  }
   let sep = ' ';
   if (props.length > 0) {
     const lastEnd = props[props.length - 1].end as number;
@@ -5969,8 +6335,12 @@ export function applyDetachComponent(
       { canvas: canvasAbsPath, id }
     );
   }
-  const usageId = resolveUsageId(parsed.program, id, occurrence ?? 0);
-  if (usageId === id) {
+  // the instance itself may be named by its own `<Card/>` (`writeIdInArtboard`)
+  const isUsage = collectElementsFull(parsed.program).some(
+    (e, _i, all) => e.id === id && !!e.tag && all.some((x) => x.componentName === e.tag)
+  );
+  const usageId = isUsage ? id : resolveUsageId(parsed.program, id, occurrence ?? 0);
+  if (usageId === id && !isUsage) {
     throw new CanvasEditError('detach: this element is not part of a reused component instance', {
       canvas: canvasAbsPath,
       id,
@@ -6621,7 +6991,7 @@ function locateWalked(canvasAbsPath: string, source: string, id: string, occurre
     );
   }
   const targetId =
-    typeof occurrence === 'number' ? resolveUsageId(parsed.program, id, occurrence) : id;
+    typeof occurrence === 'number' ? resolveWriteId(parsed.program, id, occurrence) : id;
   const hit = findOpening(parsed.program, targetId);
   const walk = walkIdElements(source, canvasAbsPath);
   const el = hit && walk.ok ? walk.elements.find((e) => e.start === hit.element.start) : undefined;

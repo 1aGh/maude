@@ -48,6 +48,7 @@ import {
   noteClipResult,
   noteFramePasteIntent,
   shapeClipPaste,
+  takePasteIntent,
 } from '../clipboard-relay.ts';
 import { clipWords } from '../../editing/clip-words.ts';
 import { exportRegionOf } from '../export-region.ts';
@@ -86,6 +87,8 @@ import { selectNewArtboard } from '../v2/empty/select-new-artboard.js';
 import { createStampFollow } from '../stamp-follow.js';
 import { blobToDataUrl } from '../v2/annotations/sticker-preload.js';
 import { markMine } from '../../comments/mine-stamp.ts';
+import { placeOf, previewsEvery } from '../v2/inspector/instance-scope.js';
+import { pasteFigmaLayers } from '../v2/import/paste-layers.js';
 
 // one shell, one watch: the Comment tool's arming edge (P8 C5)
 const commentToolWatch = createCommentToolWatch();
@@ -413,8 +416,9 @@ export function useCanvasBridge({
           if (head) wsSend({ type: 'select', selection: head });
           // S2.22 G4/G6 — several stay several: the inspector reads the list ("4 artboards · Mixed")
           setSelected(shellSelectionOf(payload, described));
-          // Stage C — auto-open only for a genuine SINGLE selection, never multi.
-          if (payload.length === 1) maybeAutoOpenInspectorOnSelect(head);
+          // several objects have an inspector of their own (what they share, "Mixed" where they differ): it comes with
+          // them like it does with one
+          maybeAutoOpenInspectorOnSelect(head);
         } else {
           wsSend({ type: 'select', selection: payload });
           setSelected(described(payload));
@@ -561,6 +565,8 @@ export function useCanvasBridge({
               id: 'canvas-clip-confirm',
               title: shaped.line,
               kind: 'success',
+              // a question, not news: it waits for the answer
+              duration: 30_000,
               action: {
                 label: 'Paste',
                 // inert for a moment after it appears: a click the canvas lured lands on nothing
@@ -901,6 +907,11 @@ export function useCanvasBridge({
             hasArtboardAnchor: !noAnchor,
           });
         }
+      } else if (m.dgn === 'figma-layers') {
+        // ⌘V of a Figma copy: a new canvas, so only for the frame in front and only right after a paste it was seen to make
+        const activeWin = activePath ? iframesRef.current.get(activePath)?.contentWindow : null;
+        if (activeWin && e.source === activeWin && takePasteIntent())
+          pasteFigmaLayers(m, activePath);
       } else if (m.dgn === 'replace-media-request') {
         // Stage F2 — "Replace image…" from the canvas context menu. Opens the
         // AssetPicker in replace mode; the pick re-points src via edit-attr. The
@@ -1699,7 +1710,12 @@ export function useCanvasBridge({
       const el = iframesRef.current.get(activePath);
       if (el && el.contentWindow) {
         try {
-          el.contentWindow.postMessage({ dgn: 'apply-style', ...payload }, canvasOriginRef.current);
+          // a change every instance gets (a layer inside a component, "All 3") shows in every one at once
+          const every = previewsEvery(payload.id) ? { every: true } : {};
+          el.contentWindow.postMessage(
+            { dgn: 'apply-style', ...payload, ...every },
+            canvasOriginRef.current
+          );
         } catch {}
       }
     },
@@ -1770,6 +1786,24 @@ export function useCanvasBridge({
         layersBusyRef.current = false;
         layersBusyTimerRef.current = null;
       }, 700);
+      // A row dropped in Layers: the canvas measures where the object is and asks for the write itself, so an object
+      // placed freely stays where it is on the page when its frame changes (editing/layout-actions.ts).
+      if (occ?.fromLayers && artboardId) {
+        const ref = (element, i) => ({
+          artboard: artboardId,
+          element,
+          ...(i ? { occurrence: i } : {}),
+        });
+        postToActiveCanvas(
+          runActionMessage('object.reorder-to', {
+            targets: [ref(draggedId, idIndex), ref(refId, refIndex)],
+            position,
+          })
+        );
+        // a refused move leaves the row where it was: read the tree again either way
+        setTimeout(() => postToActiveCanvas({ dgn: 'request-layers', artboardId }), 900);
+        return;
+      }
       editApplyChainRef.current = editApplyChainRef.current
         .catch(() => {})
         .then(() =>
@@ -1845,8 +1879,12 @@ export function useCanvasBridge({
       // writes so the HMR reload is skipped and the canvas doesn't remount + drop
       // the selection (dogfood: "když pohnu elementem myší, ztratím focus"). Same
       // fix as resizeElement; also covers the keyboard nudge (L1) which reuses this.
-      applyOptimisticStyle({ id, prop: 'left', value: `${left}px` });
-      applyOptimisticStyle({ id, prop: 'top', value: `${top}px` });
+      const sel = selectedRef.current;
+      const one = Array.isArray(sel) ? (sel.length === 1 ? sel[0] : null) : sel;
+      const at =
+        one?.id === id ? { artboardId: one.artboardId ?? null, index: one.index ?? 0 } : {};
+      applyOptimisticStyle({ id, ...at, prop: 'left', value: `${left}px` });
+      applyOptimisticStyle({ id, ...at, prop: 'top', value: `${top}px` });
       // S2.25 G2 — ONE request writes left and top together and says what it did ("Moved See pricing 10 px"): one
       // write, one history row, one ⌘Z for the whole move (two calls were two writes, each an unlabelled "Edit canvas").
       editApplyChainRef.current = editApplyChainRef.current
@@ -1960,34 +1998,34 @@ export function useCanvasBridge({
           value: patch[p],
         });
       }
-      const writeProp = (property, value) =>
-        fetch('/_api/edit-css', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ canvas, id, property, value, idIndex: occ }),
-        }).then((r) => r.json().catch(() => ({})));
-      const replies = {};
-      let chain = editApplyChainRef.current.catch(() => {});
-      for (const p of props) {
-        chain = chain.then((prev) => {
-          if (prev && prev.ok === false) throw new Error(prev.error || `${p} write failed`);
-          return writeProp(p, patch[p]).then((j) => {
-            replies[p] = j;
-            return j;
-          });
-        });
-      }
-      editApplyChainRef.current = chain
-        .then((last) => {
-          if (last && last.ok === false) throw new Error(last.error || 'resize write failed');
-          // Record one undo entry per written property (each Cmd+Z reverts one).
+      // one drag is one write and one ⌘Z, however many properties it changes
+      const [head, ...rest] = props;
+      editApplyChainRef.current = editApplyChainRef.current
+        .catch(() => {})
+        .then(() =>
+          fetch('/_api/edit-css', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              canvas,
+              id,
+              property: head,
+              value: patch[head],
+              ...(rest.length ? { also: rest.map((p) => ({ property: p, value: patch[p] })) } : {}),
+              idIndex: occ,
+            }),
+          }).then((r) => r.json().catch(() => ({})))
+        )
+        .then((j) => {
+          if (!j.ok) throw new Error(j.error || 'resize write failed');
+          // The canvas undo stack (the lane without the op log) keeps a record per property.
           for (const p of props) {
             recordSourceEdit({
               op: 'css',
               canvas,
               id,
               key: p,
-              before: replacedValue(replies[p], b[p] ?? null),
+              before: p === head ? replacedValue(j, b[p] ?? null) : (b[p] ?? null),
               after: patch[p],
             });
           }
@@ -2141,10 +2179,10 @@ export function useCanvasBridge({
   // this usage so edits stay local to this instance. Rides structuralWrite
   // (one undo seq); the id churn after HMR invalidates the selection → clear.
   const detachInstanceShell = useCallback(
-    (id, idIndex) => {
+    (id, idIndex, artboard) => {
       structuralWrite(
         '/_api/detach-component',
-        { id, idIndex: Number.isInteger(idIndex) ? idIndex : undefined },
+        { id, idIndex: Number.isInteger(idIndex) ? idIndex : undefined, artboard },
         {
           label: 'detach instance',
           onOk: (j) => {
@@ -2263,14 +2301,18 @@ export function useCanvasBridge({
       }
       if (!canvas || !id || !map) return;
       const entries = Object.entries(map);
+      const sel = selectedRef.current;
+      const one = Array.isArray(sel) ? (sel.length === 1 ? sel[0] : null) : sel;
+      const at = one?.id === id ? placeOf(one) : {};
+      const shown = one?.id === id ? { artboardId: one.artboardId, index: one.index ?? 0 } : {};
       let chain = editApplyChainRef.current.catch(() => {});
       for (const [property, value] of entries) {
-        applyOptimisticStyle({ id, prop: property, value }); // preview + arm no-flicker
+        applyOptimisticStyle({ id, ...shown, prop: property, value }); // preview + arm no-flicker
         chain = chain.then(() =>
           fetch('/_api/edit-css', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ canvas, id, property, value }),
+            body: JSON.stringify({ canvas, id, ...at, property, value }),
           })
             .then((r) => r.json().catch(() => ({})))
             .then((j) => {
@@ -2346,35 +2388,54 @@ export function useCanvasBridge({
   // is the `artboard.trash` edit-op: on an op-log project ONE `kind: 'trash'` action (the Trash lists
   // it, one ⌘Z brings the board and its place back); on a legacy link one write + one revert record
   // on the canvas's undo stack. `/_api/delete-artboard` stays for its v1 callers.
+  const trashAsk = useRef(null);
   const deleteArtboardShell = useCallback(
     (artboardId) => {
       if (!activePath || activePath === SYSTEM_TAB) return;
-      const body = trashArtboardBody(activePath, [artboardId]);
-      if (!body) return;
-      editApplyChainRef.current = editApplyChainRef.current
-        .catch(() => {})
-        .then(() =>
-          fetch('/_api/edit-op', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          })
-            .then(readEditOpAnswer)
-            .then((r) => {
-              if (!r.ok) {
-                postToActiveCanvas({ dgn: 'op-toast', message: r.message });
-                return;
-              }
-              const payload = legacyRecordPayload(r, TRASH_RECORD_LABEL);
-              if (payload) postToActiveCanvas({ dgn: 'record-edit', payload });
+      // Several selected artboards ask one by one in the same breath: they go as ONE write, so one ⌘Z
+      // brings them all back.
+      const waiting = trashAsk.current;
+      if (waiting) {
+        waiting.push(artboardId);
+        return;
+      }
+      const ids = [artboardId];
+      trashAsk.current = ids;
+      const send = () => {
+        trashAsk.current = null;
+        const body = trashArtboardBody(activePath, [...new Set(ids)]);
+        if (!body) return;
+        editApplyChainRef.current = editApplyChainRef.current
+          .catch(() => {})
+          .then(() =>
+            fetch('/_api/edit-op', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(body),
             })
-            .catch(() =>
-              postToActiveCanvas({
-                dgn: 'op-toast',
-                message: 'The studio could not be reached; try again.',
+              .then(readEditOpAnswer)
+              .then((r) => {
+                if (!r.ok) {
+                  postToActiveCanvas({ dgn: 'op-toast', message: r.message });
+                  return;
+                }
+                const payload = legacyRecordPayload(r, TRASH_RECORD_LABEL);
+                if (payload) postToActiveCanvas({ dgn: 'record-edit', payload });
+                // What was selected is gone: its frame and its Inspector go with it.
+                if ([selectedRef.current].flat().some((s) => s && ids.includes(s.artboardId))) {
+                  setSelected(null);
+                  postToActiveCanvas({ dgn: 'force-clear' });
+                }
               })
-            )
-        );
+              .catch(() =>
+                postToActiveCanvas({
+                  dgn: 'op-toast',
+                  message: 'The studio could not be reached; try again.',
+                })
+              )
+          );
+      };
+      setTimeout(send, 0);
     },
     [activePath, postToActiveCanvas]
   );

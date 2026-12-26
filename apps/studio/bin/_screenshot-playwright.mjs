@@ -9,7 +9,7 @@
 //
 // First invocation may install chromium (~150 MB). Subsequent runs reuse cache.
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { launchChromium, newShellContext } from './_pw-launch.mjs';
 
@@ -96,6 +96,21 @@ try {
     );
     await page.waitForTimeout(300);
     console.error(`→ seeked to frame ${n}`);
+  }
+
+  if (frame === undefined) {
+    // the thing being captured at its own size, without the studio's toolbar over it (_capture-layout.js says why)
+    if (selector)
+      await page.locator(selector).first().waitFor({ state: 'visible', timeout: timeoutMs });
+    const layout = readFileSync(new URL('./_capture-layout.js', import.meta.url), 'utf8');
+    const size = await page
+      .evaluate(`(${layout})(${JSON.stringify(selector ?? null)})`)
+      .catch(() => '');
+    const m = /^(\d+)x(\d+)$/.exec(size || '');
+    if (m) {
+      await page.setViewportSize({ width: Number(m[1]), height: Number(m[2]) });
+      await page.waitForTimeout(300);
+    }
   }
 
   if (selector) {

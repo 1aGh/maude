@@ -3,21 +3,24 @@
 // A section hands it a CSS patch ({ prop: value | null }, the shape edit-ops/words-css.ts produces) and it does
 // what the v1 knobs do for one property, for each property that actually changes:
 //   · nudges the live element (`onOptimistic`) and the panel's own overlay, so the value shows before the reload,
-//   · POSTs the existing /_api/edit-css (value, or `reset: true` for null),
+//   · POSTs the existing /_api/edit-css ONCE (value, or `reset: true` for null; the other properties in `also`, the
+//     other selected objects in `others`),
 //   · records the undo entry from what the server says it replaced (`previous`), in edit order.
 // The chain is one per page, not one per section: the file lock serialises the writes anyway, and one order of
 // undo records is what ⌘Z needs. A failed write records nothing and takes its overlay value back.
 //
 // S2.4: the target may be several objects. One write goes to every one of them ("Changes go to all 3."); `cssAll`
 // carries one declaration map per object so a section can show the shared value or "Mixed".
-//
-// (S2.1's /_api/edit-op will replace the N-posts-for-N-properties with one write per words edit; sections call
-// `write(patch)` either way, so nothing here is a section's business.)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { diffPatch } from '../../../edit-ops/words-css.ts';
-import { declaredBackgroundOk } from '../../../editing/declared-background.ts';
+import {
+  DECLARED_LINES,
+  declaredBackgroundOk,
+  declaredLineOk,
+} from '../../../editing/declared-background.ts';
 import { trackRecordableWrite } from '../../inspector/css-knobs.jsx';
+import { placeOf } from './instance-scope.js';
 
 let chain = Promise.resolve();
 
@@ -49,6 +52,12 @@ export function declaredOf(t) {
   const out = { ...(t?.authored || {}) };
   const sh = t?.declared?.background;
   if (declaredBackgroundOk(sh) && !BG_PARTS.some((k) => k in out)) out.background = sh;
+  // `border: 1px solid var(--line)`: the browser gives none of its parts, so the row said "None"
+  const parts = ['border-width', 'border-style', 'border-color'].some((k) => out[k]);
+  for (const p of DECLARED_LINES) {
+    const v = t?.declared?.[p];
+    if (declaredLineOk(v) && !out[p] && !(p === 'border' && parts)) out[p] = v;
+  }
   return out;
 }
 
@@ -157,50 +166,70 @@ export function useCssWrite(target, ctx) {
       const props = Object.keys(patch)
         .filter((prop) => cssAll.some((c) => prop in diffPatch(c, { [prop]: patch[prop] })))
         .sort((a, b) => Number((patch[a] ?? null) !== null) - Number((patch[b] ?? null) !== null));
-      for (const prop of props) {
-        const value = patch[prop] ?? null;
-        setOverlay((o) => ({ ...o, [prop]: value }));
-        targets.forEach((t, i) => {
-          if (!(prop in diffPatch(cssAll[i], { [prop]: value }))) return; // already there
-          const before = cssAll[i][prop] ?? null;
+      if (props.length === 0) return;
+      const nextOf = (prop) => patch[prop] ?? null;
+      setOverlay((o) => ({ ...o, ...Object.fromEntries(props.map((p) => [p, nextOf(p)])) }));
+      for (const prop of props)
+        for (const t of targets)
           ctx?.onOptimistic?.({
             id: t.id,
             artboardId: t.artboardId ?? null,
             index: t.index ?? 0,
             prop,
-            value,
+            value: nextOf(prop),
           });
-          const file = t.file;
-          const payload =
-            value === null
-              ? { canvas: file, id: t.id, property: prop, reset: true }
-              : { canvas: file, id: t.id, property: prop, value };
-          chain = trackRecordableWrite(
-            chain.then(async () => {
-              const j = await post(payload);
-              if (!j) {
-                // nothing was written: show what the file says again
-                setOverlay((o) => {
-                  const next = { ...o };
-                  delete next[prop];
-                  return next;
-                });
-                return;
-              }
-              const prev = Object.hasOwn(j, 'previous') ? j.previous : before;
-              if ((prev ?? null) === (value ?? null)) return; // nothing changed to undo
-              ctx?.onRecordEdit?.({
-                op: 'css',
-                canvas: file,
-                id: t.id,
-                key: prop,
-                before: prev == null || prev === '' ? null : prev,
-                after: value == null || value === '' ? null : value,
-              });
-            })
-          );
-        });
-      }
+      // One gesture is one write, however many properties it takes and however many objects it goes to: one row in the
+      // history and one ⌘Z. (Four sides of a padding used to be four of each, five recoloured objects five.)
+      const [head, ...rest] = props;
+      const change = (prop) =>
+        nextOf(prop) === null
+          ? { property: prop, reset: true }
+          : { property: prop, value: nextOf(prop) };
+      // an object that says it already is left alone
+      const at = targets.findIndex((_, i) =>
+        props.some((prop) => prop in diffPatch(cssAll[i], { [prop]: patch[prop] }))
+      );
+      const first = targets[at];
+      const others = targets
+        .filter(
+          (_, i) =>
+            i > at && props.some((prop) => prop in diffPatch(cssAll[i], { [prop]: patch[prop] }))
+        )
+        .map((t) => ({ id: t.id, ...placeOf(t) }));
+      const payload = {
+        canvas: first.file,
+        id: first.id,
+        ...placeOf(first),
+        ...change(head),
+        ...(rest.length ? { also: rest.map(change) } : {}),
+        ...(others.length ? { others } : {}),
+      };
+      const before = cssAll[at][head] ?? null;
+      chain = trackRecordableWrite(
+        chain.then(async () => {
+          const j = await post(payload);
+          if (!j) {
+            // nothing was written: show what the file says again
+            setOverlay((o) => {
+              const next = { ...o };
+              for (const p of props) delete next[p];
+              return next;
+            });
+            return;
+          }
+          const prev = Object.hasOwn(j, 'previous') ? j.previous : before;
+          const value = nextOf(head);
+          if ((prev ?? null) === (value ?? null)) return; // nothing changed to undo
+          ctx?.onRecordEdit?.({
+            op: 'css',
+            canvas: first.file,
+            id: first.id,
+            key: head,
+            before: prev == null || prev === '' ? null : prev,
+            after: value == null || value === '' ? null : value,
+          });
+        })
+      );
     },
     [cssAll, editable, targets, ctx]
   );

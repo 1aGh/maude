@@ -41,7 +41,7 @@ describe('the size-picker request (open-sizes.js)', () => {
   test('the shell host takes it when the open canvas matches', () => {
     const host = readFileSync(join(ROOT, 'apps/studio/client/v2/kinds/SizePickerHost.jsx'), 'utf8');
     expect(host).toContain('takeSizePicker(live.current.activePath)');
-    expect(host).toContain('onOpen?.({ canvas, anchor: null })');
+    expect(host).toContain('onOpen?.({ canvas, anchor: placeAside(win, PANEL_SIZE.sizes) })');
     const app = readFileSync(join(ROOT, 'apps/studio/client/app.jsx'), 'utf8');
     expect(app).toContain('<SizePickerHost req={sizesReq} onOpen={setSizesReq}');
   });

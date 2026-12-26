@@ -8,6 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SLOT_DEFAULTS } from '../edit-ops/slot-defaults.ts';
+import { cssWrites } from './_css-writes.ts';
 
 const realFetch = globalThis.fetch;
 type Post = { url: string; body: Record<string, unknown> };
@@ -216,7 +217,7 @@ async function frame(selected: unknown, cfg: Record<string, unknown> = CFG) {
 }
 const one = (over: Record<string, unknown> = {}, cfg?: Record<string, unknown>) =>
   frame({ ...BOX, ...over }, cfg);
-const edits = () => posts.filter((p) => p.url === '/_api/edit-css');
+const edits = () => cssWrites(posts);
 const written = () =>
   Object.fromEntries(edits().map((p) => [p.body.property, p.body.value ?? null]));
 
@@ -754,10 +755,10 @@ describe('IR-8 — the colour picker popover', () => {
     expect(q(host, 'ds-off-system')).toBeNull();
   });
 
-  test('a raw colour on the chip is said in words, with a “not in the system” mark', async () => {
+  test('a raw colour on the chip is its hex, with a “not in the system” mark', async () => {
     const host = await one({ authored: { background: '#1e6bff' } }, V2);
     const chip = must(q(host, 'insp-chip-fill'), 'chip');
-    expect(chip.textContent).not.toMatch(/^(#|rgb|oklch|currentcolor)/i);
+    expect(chip.textContent).toContain('#1E6BFF');
     expect(q(host, 'insp-chip-off-fill')).not.toBeNull();
   });
 });

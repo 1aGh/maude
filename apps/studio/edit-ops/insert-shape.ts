@@ -168,7 +168,8 @@ export function appendChild(
       `>\n${indent}${unit}${child}\n${indent}</${parent.tag}>`
     );
   } else {
-    const close = source.lastIndexOf('</', parent.end);
+    // from the last character of the parent, never one past it: a neighbour's closing tag may start right there
+    const close = source.lastIndexOf('</', parent.end - 1);
     const own = /^\s*$/.test(source.slice(source.lastIndexOf('\n', close - 1) + 1, close));
     if (own) s.appendLeft(source.lastIndexOf('\n', close - 1), `\n${indent}${unit}${child}`);
     else s.appendLeft(close, child);

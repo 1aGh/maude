@@ -3,7 +3,8 @@
 //
 // params
 //   component   the export name (`Button`) — one of RECIPES, the same list `GET /_api/ds/components`
-//               offers; anything else is refused (an agent cannot plant arbitrary JSX through here)
+//               offers — or one of the canvas's OWN components (`ownComponents`), placed without an import;
+//               anything else is refused (an agent cannot plant arbitrary JSX through here)
 //   variant     optional (`primary`); only for a component that takes one
 //   text        optional words for a component that holds some (≤ 120 chars, one line)
 //   glyph       optional icon name for Icon
@@ -24,7 +25,7 @@
 import MagicString from 'magic-string';
 import { parseSync } from 'oxc-parser';
 
-import { CanvasEditError } from '../canvas-edit.ts';
+import { applyEdit, CanvasEditError, ownComponentProps, ownComponents } from '../canvas-edit.ts';
 import { generateElementId, usedIds, walkIdElements } from '../element-ids.ts';
 import type { EditOp, ElementRef, ResolvedEditOp } from './types.ts';
 
@@ -111,16 +112,16 @@ interface Parsed {
   at: { x: number | 'centre'; y: number } | null;
 }
 
-function read(req: ResolvedEditOp): Parsed {
+function read(req: ResolvedEditOp, own = false): Parsed {
   const p = req.params as Record<string, unknown>;
   const component = p.component;
   if (
     typeof component !== 'string' ||
     !NAME_RE.test(component) ||
-    !Object.hasOwn(RECIPES, component)
+    !(own || Object.hasOwn(RECIPES, component))
   )
     return fail(req, 'That component cannot be placed from here.');
-  const recipe = RECIPES[component] as Recipe;
+  const recipe = own ? { forwards: true } : (RECIPES[component] as Recipe);
   let variant: string | null = null;
   if (p.variant !== undefined && p.variant !== null) {
     if (typeof p.variant !== 'string' || !VARIANT_RE.test(p.variant))
@@ -270,7 +271,10 @@ function containerOf(
 export const componentInsert: EditOp = {
   id: 'component.insert',
   apply(source, req) {
-    const a = read(req);
+    // a component this canvas has of its own (⌥⌘K, or one AI wrote) goes before the system's of the same name
+    const name = req.params.component;
+    const own = typeof name === 'string' && ownComponents(req.file, source).includes(name);
+    const a = read(req, own);
     const walk = walkIdElements(source, req.file);
     if (!walk.ok) return fail(req, 'This canvas does not parse.');
     if (req.targets.length > 1) return fail(req, 'Select one frame to put it in.');
@@ -287,7 +291,7 @@ export const componentInsert: EditOp = {
     const bound = topLevelNames(parsed.program);
     const wants = [component, ...(recipe.uses ?? [])];
     for (const n of wants)
-      if (bound.get(n) === 'other')
+      if (!own && bound.get(n) === 'other')
         return fail(req, `This canvas already has its own ${n}; rename it first.`);
 
     const used = usedIds(walk.elements);
@@ -296,6 +300,7 @@ export const componentInsert: EditOp = {
     const here = `${box.tagIndent}${unit}`;
 
     const props: string[] = [];
+    if (own) props.push(...ownComponentProps(req.file, source, component));
     if (a.variant) props.push(`variant="${a.variant}"`);
     if (component === 'Icon') props.push(`name="${a.glyph ?? 'star'}"`, 'size={24}');
     else if (recipe.props) props.push(recipe.props);
@@ -315,7 +320,7 @@ export const componentInsert: EditOp = {
     const outerAttrs = [
       `data-cd-id="${id}"`,
       ...(arrival ? [`data-ds-rev="${arrival}"`] : []),
-      ...(style.length ? [`style={{ ${style.join(', ')} }}`] : []),
+      ...(style.length && !own ? [`style={{ ${style.join(', ')} }}`] : []),
     ];
     const open = (tag: string, attrs: string[]) =>
       `<${tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}`;
@@ -331,9 +336,17 @@ export const componentInsert: EditOp = {
     const ls = source.lastIndexOf('\n', box.closeAt - 1) + 1;
     if (/^[ \t]*$/.test(source.slice(ls, box.closeAt))) s.appendLeft(ls - 1, `\n${here}${jsx}`);
     else s.appendLeft(box.closeAt, jsx);
-    addImports(s, source, parsed.program, wants);
+    if (!own) addImports(s, source, parsed.program, wants);
 
-    const out = s.toString();
+    let out = s.toString();
+    // its place is written like any change to an instance: the component learns to take a style if it does not yet
+    if (own && a.at) {
+      const x = a.at.x === 'centre' ? '50%' : `${a.at.x}px`;
+      const place = { position: 'absolute', left: x, top: `${a.at.y}px` };
+      const all = a.at.x === 'centre' ? { ...place, transform: 'translateX(-50%)' } : place;
+      for (const [k, v] of Object.entries(all))
+        out = applyEdit(req.file, out, id, `style.${k}`, JSON.stringify(v)).source;
+    }
     const check = walkIdElements(out, req.file);
     if (!check.ok)
       return fail(req, 'That would leave this canvas unreadable; nothing was changed.');

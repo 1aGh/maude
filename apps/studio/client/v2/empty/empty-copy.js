@@ -204,7 +204,7 @@ export const COPY = Object.freeze({
   },
   'es-all-trashed.all-trashed': {
     title: '{canvas} has no artboards left.',
-    next: '{who} moved all {countWord} to the trash {ago}. Restore puts them back where they were; every earlier version is in Version history too.',
+    next: '{who} moved {what} to the trash {ago}. Restore puts {back}; every earlier version is in Version history too.',
     action: 'Restore {count} artboards',
   },
   'es-edge-panels.chat-search-none': {

@@ -4,12 +4,16 @@
 // `.annotations.json`), mirroring the server's `expandSidecars` notion of "travels
 // with the canvas" so the visual grouping is honest with what a unit commits.
 
+import { canvasTitleOf } from '../shell/util.js';
+
 export const CANVAS_RE = /\.(tsx|html)$/i;
 export const META_RE = /\.meta\.json$/i;
 export const ANNOT_RE = /\.annotations\.(?:svg|json)$/i;
 
 /** Display name for a file (last path segment, sidecar/canvas extension stripped). */
 export function baseName(p) {
+  const title = canvasTitleOf(String(p).replace(META_RE, '.tsx'));
+  if (title) return title;
   const s = (String(p).split('/').pop() || String(p)).replace(ANNOT_RE, '').replace(META_RE, '');
   return s.replace(/\.(tsx|html|css|svg|json)$/i, '');
 }

@@ -114,7 +114,7 @@ export const asksForName = (ask) =>
 export function checkAskName(ask, draft) {
   const words = folderAskWords(ask);
   const current = ask?.kind === 'new-folder' ? '' : (words?.initial ?? '');
-  const v = checkRename({ draft, current });
+  const v = checkRename({ draft, current, titled: ask?.kind === 'rename-canvas' });
   if (v.kind === 'rename') return { kind: 'send', name: v.name };
   return v.kind === 'error' ? { kind: 'error', error: v.error } : { kind: 'keep' };
 }

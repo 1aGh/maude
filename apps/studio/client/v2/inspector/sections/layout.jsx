@@ -125,6 +125,21 @@ export function LayoutBody({ el, ctx }) {
     if (!editable) return;
     write(patchFor(key, next));
   };
+  // A direction for a frame whose children a person placed by hand, and Free for one that arranges them, are more than
+  // a display value: the children give up their places, or write them down. The canvas measures and does it as one step
+  // (edit-ops/auto-layout.ts); a CSS write alone left them lying exactly where they were.
+  const setDirection = (direction) => {
+    const ref = Array.isArray(el?.refs) ? el.refs[0] : null;
+    const arranged = flexy || words.direction === 'grid';
+    const holds = !!el?.holdsObjects;
+    if (editable && ref && ctx?.onRunAction) {
+      const run = (id, params) =>
+        ctx.onRunAction({ dgn: 'run-action', v: 1, id, params: { targets: [ref], ...params } });
+      if (direction !== 'free' && el?.freeKids > 0) return run('object.auto-layout', { direction });
+      if (direction === 'free' && arranged && holds) return run('object.free-layout', {});
+    }
+    return set('direction', { ...words, direction });
+  };
   const pad = words.padding;
   const hMixed = !sameLength(pad.left, pad.right);
   const vMixed = !sameLength(pad.top, pad.bottom);
@@ -139,7 +154,7 @@ export function LayoutBody({ el, ctx }) {
             value={words.direction}
             options={DIRECTIONS}
             ariaLabel="Direction"
-            onChange={(direction) => set('direction', { ...words, direction })}
+            onChange={setDirection}
           />
         </span>
       </Row>

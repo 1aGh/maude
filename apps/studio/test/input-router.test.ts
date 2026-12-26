@@ -285,9 +285,9 @@ describe('input-router / keydown — the toolbar letters, ungoverned', () => {
     classify(base({ type: 'keydown', key: k, ...extra }));
   const preview = { activeTool: 'browse' as Tool };
 
-  test('B, O, ⇧S, ⇧B → no-op (Pen → Marker M, Ellipse → Edit › More, Section → S)', () => {
+  test('B, ⇧S, ⇧B → no-op (Pen → Marker M, Section → S); O is the Ellipse in Edit', () => {
     expect(key('b').kind).toBe('no-op');
-    expect(key('o').kind).toBe('no-op');
+    expect(key('o')).toMatchObject({ kind: 'tool', tool: 'ellipse' });
     expect(key('S', { shiftKey: true }).kind).toBe('no-op');
     expect(key('B', { shiftKey: true }).kind).toBe('no-op');
   });

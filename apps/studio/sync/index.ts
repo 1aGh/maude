@@ -34,6 +34,7 @@ import { hostname } from 'node:os';
 import path from 'node:path';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
+import { currentWriteOrigin } from '../access/frame.ts';
 import { resolveAccess } from '../access/scope.ts';
 import { claimHashOf, currentWriteClaim, recordClaim } from '../ai/write-claim.ts';
 import { migrateAnnotationsV2 } from '../annotations/migrate-boot.ts';
@@ -48,6 +49,7 @@ import type { TrashListing, TrashOutcome } from '../history/trash.ts';
 import { createHistory } from '../history.ts';
 import { SYNTHETIC_FS_DELAY_MS } from '../hmr-broadcast.ts';
 import { rekeyUserState } from '../home/user-state.ts';
+import { isWorkspaceMode } from '../workspace-mode.ts';
 import { acceptedColdStart, localCreateLanes, setAsideNotice } from './accepted-cold-start.ts';
 import { type AcceptedLink, createAcceptedLink, type StructuralOutcome } from './accepted-link.ts';
 import { createAccessRelay } from './access-notices.ts';
@@ -989,6 +991,8 @@ export interface AcceptedHistoryRow {
   chatId?: string;
   madeAt?: number;
   partial?: true;
+  /** Made in a browser: the member who made it (`actor` is that person then, never the studio's credential). */
+  member?: string;
   /** S2.20c — the proposal's transaction id: a pending ⌘Z entry finds the action it became. */
   transactionId?: string;
 }
@@ -3522,11 +3526,19 @@ export function createSyncRuntime(
       if (acceptedOn() && p?.op) projectionForRel(p.rel)?.noteSourceOp(p.op);
     });
     activityUnsubs.push(unsubSourceOp);
+    // The watcher may read the bytes before `source-written` says them: what the edit was, said early too.
+    activityUnsubs.push(
+      ctx.bus.on('source-writing', (payload: unknown) => {
+        const p = payload as { rel?: unknown; label?: unknown } | null;
+        if (acceptedOn() && typeof p?.label === 'string' && p.label)
+          projectionForRel(p.rel)?.noteLabel(p.label);
+      })
+    );
     // Only the trusted API emits this after its write has finished. External
     // fs events retain the quiet window; both paths use the same projection,
     // proposal, validation and echo/deduplication rules.
     const unsubSourceWritten = ctx.bus.on('source-written', (payload: unknown) => {
-      const p = payload as { rel?: unknown; content?: unknown } | null;
+      const p = payload as { rel?: unknown; content?: unknown; label?: unknown } | null;
       if (!acceptedOn() || typeof p?.content !== 'string') return;
       const proj = projectionForRel(p.rel);
       if (!proj) return;
@@ -3546,6 +3558,7 @@ export function createSyncRuntime(
         }
         recordClaim(run.chatId, posix);
       }
+      if (typeof p.label === 'string' && p.label) proj.noteLabel(p.label);
       proj.applyFromFs({
         path: path.join(ctx.paths.designRoot, p.rel as string),
         bytes: new TextEncoder().encode(p.content),
@@ -6699,7 +6712,10 @@ export function createSyncRuntime(
         ...(q.kind ? { kind: q.kind } : {}),
         ...(q.mine && you ? { actor: you } : {}),
       });
-      return history.map((a) => {
+      // In a cell every member's edits carry the studio's one credential: whose they are is `origin.member`,
+      // and "mine" is this request's member (nobody's for an edit from before members were recorded).
+      const me = isWorkspaceMode() ? (currentWriteOrigin()?.subject ?? '') : null;
+      const rows = history.map((a) => {
         // S1.12b — per-canvas lanes (comments-only actions are not versions) + `origin.named`.
         const { canvases, lanes } = canvasLanes(
           a.effects,
@@ -6707,11 +6723,13 @@ export function createSyncRuntime(
           (p) => /\.(tsx|html)$/i.test(p)
         );
         const named = namedField(a.kind, a.origin);
+        const fields = originFields(a.origin);
         return {
           revision: a.revision,
           actionId: a.actionId,
-          actor: a.actor,
-          mine: you !== null && a.actor === you,
+          actor: fields.member ?? a.actor,
+          mine:
+            you !== null && a.actor === you && (me === null || (me !== '' && fields.member === me)),
           kind: a.kind,
           label: a.label,
           committedAt: a.committedAt,
@@ -6719,10 +6737,11 @@ export function createSyncRuntime(
           canvases,
           lanes,
           ...(named ? { named } : {}),
-          ...originFields(a.origin),
+          ...fields,
           ...(typeof a.tx === 'string' ? { transactionId: a.tx } : {}),
         };
       });
+      return q.mine ? rows.filter((r) => r.mine) : rows;
     },
     acceptedName: async (repoRel, revision, name) => {
       if (!acceptedOn() || !acceptedLink) return null;

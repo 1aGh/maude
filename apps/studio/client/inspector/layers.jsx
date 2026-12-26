@@ -94,6 +94,25 @@ export const LAYER_VOID_TAGS = new Set([
   'wbr',
 ]);
 
+/** Can a row be dropped INTO this one? Not a void tag, not a drawn shape, and never a text: it holds words. */
+export const canNestInto = (node) =>
+  !LAYER_VOID_TAGS.has(node?.tag) &&
+  node?.type !== 'text' &&
+  node?.type !== 'heading' &&
+  node?.type !== 'image' &&
+  node?.type !== 'shape' &&
+  node?.type !== 'input';
+
+/** A layer's name as typed ("Karta nabídky"), without what would break out of the attribute or a selector on it. */
+export const layerName = (raw) =>
+  String(raw ?? '')
+    .normalize('NFC')
+    .replace(/["'`\\<>{}\p{Cc}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60)
+    .trim();
+
 export function LayerRow({
   node,
   depth,
@@ -155,11 +174,7 @@ export function LayerRow({
   const canDrag = !!onReorder && !isSynthetic && !isLocked;
   const commitRename = () => {
     setRenaming(false);
-    const v = renameDraft
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, '-')
-      .replace(/[^a-z0-9-]/g, '');
+    const v = layerName(renameDraft);
     if (!v || v === (node.dcElement ?? '')) return;
     onRename?.(node, v);
   };
@@ -189,7 +204,8 @@ export function LayerRow({
           (isHidden ? ' is-hidden' : '') +
           (isSynthetic ? ' is-group' : '') +
           (inst ? ' is-instance' : '') +
-          (isLocked ? ' is-locked' : '')
+          (isLocked ? ' is-locked' : '') +
+          (dragState?.target?.into === key ? ' is-nest-target' : '')
         }
         style={{ paddingLeft: 6 + depth * 14, ...dragStyle }}
         role="treeitem"

@@ -5,6 +5,7 @@
 // the front of Recent (`recentSizes` in prefs.json, per Mac). The canvas is the writer: the picker's click only asks
 // it (`run-action artboard.insert-preset`), and a refused write never reaches Recent.
 
+import { PANEL_SIZE, placeAside } from '../shell/tool-panels.js';
 import { useEffect, useRef } from 'react';
 import { acceptFromCanvas } from '../../../bridge/dgn-protocol.ts';
 import { pushRecent } from '../../../kinds/presets.ts';
@@ -52,11 +53,14 @@ export default function SizePickerHost({ req, onOpen, onClose }) {
   live.current = { activePath, cfg, iframesRef, onClose };
 
   // R2-P2 (TD2): a canvas the person has just made opens with this picker up (open-sizes.js). The request waits
-  // for its canvas to be the open one; the picker is then drawn centred (no toolbar anchor yet).
+  // for its canvas to be the open one; the picker stands where F puts it. (Without a place it was drawn below the
+  // window: nothing to see, and the caret in it, so the next letters went nowhere.)
   useEffect(() => {
     const take = () => {
       const canvas = takeSizePicker(live.current.activePath);
-      if (canvas) onOpen?.({ canvas, anchor: null });
+      if (!canvas) return;
+      const win = { w: window.innerWidth, h: window.innerHeight };
+      onOpen?.({ canvas, anchor: placeAside(win, PANEL_SIZE.sizes) });
     };
     take();
     window.addEventListener(OPEN_SIZES_EVENT, take);

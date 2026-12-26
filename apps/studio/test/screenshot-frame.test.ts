@@ -121,11 +121,11 @@ describe('screenshot.sh --frame', () => {
     expect(existsSync(out)).toBe(false);
   }, 30_000);
 
-  test('without --frame nothing is seeked or resized (unchanged behaviour)', () => {
+  test('without --frame nothing is seeked; the window fits the thing captured (_capture-layout.js)', () => {
     const { code, lines } = run(['--screen', 'reel']);
     expect(code).toBe(0);
     expect(lines.some((l) => l.includes('__maude_seek__'))).toBe(false);
-    expect(lines.some((l) => l.startsWith('set viewport'))).toBe(false);
+    expect(lines).toContain('set viewport 1080 1900');
   }, 30_000);
 
   test('refuses a bad frame, and --frame with --all-screens or --shell', () => {

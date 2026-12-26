@@ -13,6 +13,7 @@
 // edit, one ⌘Z); the rest of the canvas keeps its version. Detach is S2's (`component.detach`). The block is
 // quiet otherwise: nothing on a canvas that follows the system, nothing on an instance already current.
 
+import { canvasTitleOf } from '../../shell/util.js';
 import { useCallback, useEffect, useState } from 'react';
 import { registerBlock } from '../inspector/blocks.js';
 import { canvasLeaveNow, DS_STATE_CHANGED } from './door-write.js';
@@ -121,7 +122,7 @@ export function DsUpdateAvailable({
   const missed = useMissedUpdate(info);
   const pin = el?.instanceInfo?.dsPin ?? null;
   if (!info || info.kept || pin === 'head' || pin === info.head) return null;
-  const name = canvas.replace(/^.*\//, '').replace(/\.tsx$/i, '');
+  const name = canvasTitleOf(canvas) ?? canvas.replace(/^.*\//, '').replace(/\.tsx$/i, '');
   const text = missed
     ? whatWords({
         diff: missed.diff,

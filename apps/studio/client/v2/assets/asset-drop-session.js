@@ -135,17 +135,37 @@ function newToken() {
 export const assetDragSession = createSession();
 export const _createSessionForTest = createSession;
 
+/**
+ * A picture dropped at a point of an artboard: at its own size, or the size that fits the artboard when it is larger,
+ * with its middle under the pointer and all of it on the artboard.
+ */
+export function pictureSpot(p, natural) {
+  const k = natural ? Math.min(1, p.w / natural.w, p.h / natural.h) : 1;
+  const size = natural
+    ? { w: Math.max(1, Math.round(natural.w * k)), h: Math.max(1, Math.round(natural.h * k)) }
+    : null;
+  const to = (v, side, max) =>
+    Math.round(Math.max(0, Math.min(v - side / 2, Math.max(0, max - side))));
+  return {
+    natural: size,
+    at: { x: to(p.x, size?.w ?? 0, p.w), y: to(p.y, size?.h ?? 0, p.h) },
+  };
+}
+
 /** `placeAsset`'s request for `drag` landing on the canvas's `target` (the same ask the canvas's own drop made). */
 export function placeRequestFor(drag, target, canvas) {
   if (!drag || !isAssetPath(drag.asset) || !target || typeof canvas !== 'string' || !canvas)
     return null;
   if (typeof target.artboard !== 'string' || !target.artboard) return null;
   if (target.kind === 'artboard') {
+    const natural = drag.w && drag.h ? { w: drag.w, h: drag.h } : null;
+    const spot = target.point ? pictureSpot(target.point, natural) : null;
     return {
       asset: drag.asset,
       target: { canvas, artboardId: target.artboard },
       mode: 'loose',
-      ...(drag.w && drag.h ? { natural: { w: drag.w, h: drag.h } } : {}),
+      ...(natural ? { natural: spot?.natural ?? natural } : {}),
+      ...(spot ? { at: spot.at } : {}),
     };
   }
   if ((target.kind !== 'frame' && target.kind !== 'picture') || typeof target.element !== 'string')

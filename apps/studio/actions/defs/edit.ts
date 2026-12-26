@@ -348,6 +348,32 @@ export const EDIT_ACTIONS: ActionDef[] = [
     objectKey('⌘G', { alias: true }), // Figma muscle memory; in Preview ⌘G groups annotations
   ]),
   objectOp('object.unframe', 'Remove frame', [objectKey('⇧⌘G')]),
+  // Figma's ⇧A. The objects of the selection (or of the selected frame) go from "where I put them" to a row or a
+  // column that looks the same; Remove auto layout writes every place down again (edit-ops/auto-layout.ts).
+  {
+    ...objectOp('object.auto-layout', 'Add auto layout', [objectKey('⇧A')]),
+    search: { keywords: ['auto layout', 'flex', 'row', 'column', 'stack', 'arrange', 'hug'] },
+  },
+  {
+    ...objectOp('object.free-layout', 'Remove auto layout', []),
+    search: { keywords: ['remove auto layout', 'free', 'absolute', 'place freely'] },
+  },
+  // Figma's ⌥⌘K: the object becomes a component of this canvas, its copies are instances (edit-ops/make-component.ts).
+  {
+    ...objectOp('object.make-component', 'Create component', [objectKey('⌥⌘K')]),
+    search: { keywords: ['component', 'make component', 'symbol', 'reuse', 'instance', 'master'] },
+  },
+  // A drag (editing/free-drag.tsx) and a number typed on a selection: gestures, so not rows of ⌘K.
+  { ...objectOp('object.move', 'Move', []), search: { hidden: true } },
+  {
+    ...objectOp(
+      'object.opacity',
+      'Opacity',
+      ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => objectKey(d))
+    ),
+    search: { hidden: true },
+    help: { group: 'objects', order: 906 },
+  },
   objectOp('object.bring-front', 'Bring to front', [objectKey('⌘]')]),
   objectOp('object.bring-forward', 'Bring forward', [objectKey(']')]),
   objectOp('object.send-backward', 'Send backward', [objectKey('[')]),
@@ -363,26 +389,35 @@ export const EDIT_ACTIONS: ActionDef[] = [
     enabled: { selection: ['object'] },
   },
   // S2.7 (ed-obj-multi) — the align bar: 2+ objects or 2+ artboards (distribute: 3+). The bar and ⌘K are
-  // the homes; no chords (the Figma ⌥-letters collide with macOS dead keys, S2.21 may add some).
+  // the homes, with Figma's ⌥-letters (read from the physical key, so the characters macOS types there do not matter).
   // Objects run `edit-ops/{align,distribute}.ts`; artboards commit positions through the drag bus.
   ...(
     [
-      ['align.left', 'Align left', ['align', 'left', 'edge']],
-      ['align.hcentre', 'Align horizontal centres', ['align', 'centre', 'center', 'middle']],
-      ['align.right', 'Align right', ['align', 'right', 'edge']],
-      ['align.top', 'Align top', ['align', 'top', 'edge']],
-      ['align.vmiddle', 'Align vertical middles', ['align', 'middle', 'centre', 'center']],
-      ['align.bottom', 'Align bottom', ['align', 'bottom', 'edge']],
-      ['distribute.h', 'Distribute horizontally', ['distribute', 'space', 'even', 'gaps']],
-      ['distribute.v', 'Distribute vertically', ['distribute', 'space', 'even', 'gaps']],
+      ['align.left', 'Align left', ['align', 'left', 'edge'], '⌥A'],
+      ['align.hcentre', 'Align horizontal centres', ['align', 'centre', 'center', 'middle'], '⌥H'],
+      ['align.right', 'Align right', ['align', 'right', 'edge'], '⌥D'],
+      ['align.top', 'Align top', ['align', 'top', 'edge'], '⌥W'],
+      ['align.vmiddle', 'Align vertical middles', ['align', 'middle', 'centre', 'center'], '⌥V'],
+      ['align.bottom', 'Align bottom', ['align', 'bottom', 'edge'], '⌥S'],
+      ['distribute.h', 'Distribute horizontally', ['distribute', 'space', 'even', 'gaps'], null],
+      ['distribute.v', 'Distribute vertically', ['distribute', 'space', 'even', 'gaps'], null],
     ] as const
   ).map(
-    ([id, label, keywords]): ActionDef => ({
+    ([id, label, keywords, key]): ActionDef => ({
       id,
       label,
       kind: 'command',
       exec: 'canvas',
       enabled: { ...EDITS, selection: ['object', 'artboard'] },
+      ...(key
+        ? {
+            keys: [
+              kb(key, 'selection', {
+                when: { ...OBJ, mode: ['edit' as const], selection: ['object', 'artboard'] },
+              }),
+            ],
+          }
+        : {}),
       search: { keywords: [...keywords] },
     })
   ),

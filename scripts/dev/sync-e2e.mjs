@@ -253,7 +253,8 @@ async function startPeer(peerRepo, hubsConfig) {
 async function cloudCookie(base) {
   const res = await fetch(`${base}/studio/signin`, {
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    // the sign-in form's own origin: a post without one is refused as cross-site
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base },
     body: new URLSearchParams({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
     redirect: 'manual',
   });

@@ -17,12 +17,13 @@ import { ACTIONS } from '../../actions/index.ts';
 import { chordFromEvent } from '../../actions/keys.ts';
 import { resolveChord } from '../../actions/resolve.ts';
 import { documentIndex } from '../../actions/documents.ts';
-import { SHELL_KEY_HANDLERS } from '../actions/shell-key-handlers.js';
+import { runActionMessage, SHELL_KEY_HANDLERS } from '../actions/shell-key-handlers.js';
 import { isNativeApp } from '../github.js';
 import { SYSTEM_TAB } from '../shell/constants.js';
 import { shellToast, totalCounts } from '../shell/util.js';
 import { assetTileSelected } from '../v2/assets/assets-bus.js';
 import { selectionHasTakes } from '../v2/assets/takes.js';
+import { canvasActionFor } from '../v2/shell/canvas-key-forward.js';
 import { keyOutcome } from '../v2/shell/role-gate.js';
 import { ROLE_DENIAL, shellMode } from '../v2/shell/use-canvas-mode-lane.js';
 import { installFocusRescue } from '../v2/shell/modal-focus.js';
@@ -31,6 +32,9 @@ import { singleKeysStore, useSingleKeysLane } from '../v2/shell/use-single-keys.
 
 /** The shell resolves over the actions it has a handler for (the canvas runs its own). */
 const SHELL_KEY_INDEX = documentIndex(ACTIONS, 'shell', (id) => id in SHELL_KEY_HANDLERS);
+
+/** Shell bindings that are only a stand-in when the canvas has something to do with the key. */
+const YIELDS = new Set(['object.remove', 'edit.copy', 'edit.cut']);
 
 /** What the shell knows about one keydown — the inputs of `shellKeyCtx`. */
 function shellState(d) {
@@ -72,6 +76,26 @@ export function useActionKeys(deps) {
         shellState(d)
       );
       const r = resolveChord(SHELL_KEY_INDEX, chordFromEvent(e), ctx);
+      // The keyboard is on a panel about the selection and the key is the canvas's (⌫, ⌘D, ⌘G, ⇧2 …): hand it over.
+      // Before the shell's own ⌫ (a guard against WebKit's page-back) and ⌘C (a log line), which do nothing to objects.
+      if (!e.defaultPrevented && (!r || YIELDS.has(r.action.id)) && ctx.mode === 'edit') {
+        const state = shellState(d);
+        const id = state.canvasOpen
+          ? canvasActionFor(e, {
+              focused: el,
+              typing: ctx.focus !== 'chrome',
+              readOnly: state.readOnly,
+              mode: ctx.mode,
+              selected: d.selected,
+              singleKeys: state.singleKeys,
+            })
+          : null;
+        if (id && !(id === 'object.copy' && String(window.getSelection?.() ?? ''))) {
+          e.preventDefault();
+          d.postToActiveCanvas(runActionMessage(id));
+          return;
+        }
+      }
       if (!r) return;
       // A disabled winner swallows the key (resolve.ts); when the ROLE disabled it, the press hears
       // the one denial line (V2-4 gate — role-gate.js), e.g. a commenter's ⌘Z.

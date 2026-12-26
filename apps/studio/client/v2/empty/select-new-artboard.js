@@ -10,6 +10,10 @@
 /** ms after the write answered. The reload usually lands inside the first two. */
 export const NEW_ARTBOARD_RUNGS = Object.freeze([300, 800, 1600, 3000]);
 
+/** Once the board is there and its Inspector is open (both cover the canvas), bring all of it into view; and once more
+ *  for a video, whose Timeline comes up after that. Nothing moves when all of it is in view already. */
+export const NEW_ARTBOARD_REVEALS = Object.freeze([1300, 2400]);
+
 /**
  * @param {{ artboardId: string, post: (msg: object) => void,
  *   schedule?: (fn: () => void, ms: number) => unknown, clear?: (h: unknown) => void,
@@ -26,6 +30,14 @@ export function selectNewArtboard({
   const handles = rungs.map((ms) =>
     schedule(() => post({ dgn: 'select-by-id', artboardId, index: 0 }), ms)
   );
+  for (const ms of NEW_ARTBOARD_REVEALS)
+    handles.push(
+      schedule(
+        () =>
+          post({ dgn: 'reveal-artboard', artboardId, glide: true, flash: false, clipped: true }),
+        ms
+      )
+    );
   return () => {
     for (const h of handles) clear(h);
   };

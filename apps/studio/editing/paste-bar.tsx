@@ -6,7 +6,9 @@
 //             undo step — carrying `data-source="figma"` (+ the frame's name when Figma says it).
 //   The bar   "Pasted from Figma as an image of “Hero / v3”." under the picture. "Make editable" is NOT offered until
 //             S8.17's Figma import lands (`MAKE_EDITABLE_READY`, below): it would promise layers nobody can build yet.
-//   No picture   Figma sent layers and no picture: nothing is pasted, the bar says so and offers "Paste as picture", which
+//   Layers    ⌘C in Figma: no picture, but the scene itself. It goes to the shell (`figma-layers`), which has the studio
+//             make a canvas of it — frames as artboards, layers as layers.
+//   No picture   … and a scene too large to hand over: the bar says so and offers "Paste as picture", which
 //             asks the clipboard again for an image (a permission the page may not have — then it says what to do).
 //
 // Never claims text stays editable on import (CONTRACT: figma-arrives-as-an-exact-picture). Esc or any other selection
@@ -14,6 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { uploadAsset } from '../asset-upload.ts';
+import { postToShell } from '../bridge/dgn-protocol.ts';
 import { showCanvasToast } from '../canvas-notifications.tsx';
 import type { ElementRef } from '../edit-ops/types.ts';
 import { frameCaf, frameRaf } from '../frame-clock.ts';
@@ -28,10 +31,12 @@ import {
   AS_PICTURE_VERB,
   COPY_AS_PNG_LINE,
   type FigmaPaste,
+  figmaScene,
   NO_PICTURE_LINE,
   parseFigmaPaste,
   pastedLine,
 } from './figma-paste.ts';
+import { isPhoto } from './finder-drop-model.ts';
 import { PLACE_ACTION, runDrop } from './image-drop.tsx';
 import { selectWhenRendered } from './object-actions.ts';
 import { refsOf } from './object-ops.ts';
@@ -129,7 +134,55 @@ export function pastePoint(
   const y = (Math.min(Math.max(view.y, r.top), r.bottom) - r.top) / k;
   const w = natural ? Math.min(natural.w, body.offsetWidth) : 0;
   const h = natural ? natural.h : 0;
-  return { x: Math.max(0, Math.round(x - w / 2)), y: Math.max(0, Math.round(y - h / 2)) };
+  // in the middle of what the person looks at, but all of it on the artboard when it fits there
+  const keep = (v: number, side: number, max: number) =>
+    Math.max(0, Math.round(Math.min(v - side / 2, Math.max(0, max - side))));
+  return { x: keep(x, w, body.offsetWidth), y: keep(y, h, body.offsetHeight) };
+}
+
+/** The picture a paste carries, or null: files first (Finder, a browser), then the image items a screenshot makes. */
+export function pastedPicture(data: DataTransfer | null | undefined): File | null {
+  const file = Array.from(data?.files ?? []).find(isPhoto);
+  if (file) return file;
+  for (const it of Array.from(data?.items ?? []))
+    if (it.kind === 'file' && it.type.startsWith('image/')) return it.getAsFile();
+  return null;
+}
+
+/**
+ * Where a pasted picture goes: the one selected frame when it is empty (the picture fills it), else the artboard of
+ * the selection or the one in view. Never into a text, a drawn shape or a frame that has things in it.
+ */
+export function pictureTarget(
+  selected: readonly Selection[],
+  doc: Document = document
+): PasteTarget | null {
+  const t = pasteTarget(selected, doc);
+  const ref = t?.targets[0];
+  if (!t || !ref) return t;
+  const el = elementOfRef(ref, doc);
+  const holds =
+    !!el &&
+    /^(DIV|SECTION|FIGURE|ARTICLE|HEADER|FOOTER|MAIN|ASIDE)$/.test(el.tagName) &&
+    !el.hasAttribute('data-shape') &&
+    el.childElementCount === 0 &&
+    !(el.textContent ?? '').trim();
+  return holds ? t : { targets: [], artboard: t.artboard };
+}
+
+/** A picture larger than its artboard comes in at the size that fits; a smaller one at its own. */
+export function fitToArtboard(
+  natural: { w: number; h: number } | null,
+  artboard: string | null,
+  doc: Document = document
+): { w: number; h: number } | null {
+  if (!artboard) return natural;
+  const body = doc.querySelector<HTMLElement>(
+    `[data-dc-screen="${CSS.escape(artboard)}"] .dc-artboard-body`
+  );
+  if (!natural || !body?.offsetWidth) return natural;
+  const k = Math.min(1, body.offsetWidth / natural.w, (body.offsetHeight || natural.h) / natural.h);
+  return { w: Math.max(1, Math.round(natural.w * k)), h: Math.max(1, Math.round(natural.h * k)) };
 }
 
 async function naturalSizeOf(file: Blob): Promise<{ w: number; h: number } | null> {
@@ -264,22 +317,70 @@ export function PasteBar({ readOnly }: { readOnly?: boolean }) {
     [setBar]
   );
 
+  const placePicture = useCallback(async (file: File, target: PasteTarget) => {
+    const up = await uploadAsset(file);
+    if (!('path' in up)) {
+      showCanvasToast(
+        `Nothing pasted — ${up.error || 'that picture could not be brought in'}.`,
+        'error'
+      );
+      return;
+    }
+    const natural = fitToArtboard(await naturalSizeOf(file), target.artboard);
+    const at = pastePoint(target.artboard, natural);
+    const ask: EditOpAsk = target.targets.length
+      ? { op: PLACE_ACTION, targets: target.targets, params: { asset: up.path, mode: 'fill' } }
+      : {
+          op: PLACE_ACTION,
+          targets: [],
+          params: {
+            asset: up.path,
+            mode: 'loose',
+            artboard: target.artboard,
+            ...(natural ? { natural } : {}),
+            ...(at ? { at } : {}),
+          },
+        };
+    await runDrop(ask, {
+      toast: (m, kind) => showCanvasToast(m, kind === 'error' ? 'error' : 'info'),
+      record: (rec) => live.current.undo?.record(rec),
+      select: (refs) => selectWhenRendered(refs, (s) => live.current.selSet.replace(s)),
+    });
+  }, []);
+
   // the paste itself — claimed ahead of the media intake and the board's own paste
   useEffect(() => {
     if (typeof document === 'undefined' || readOnly || !editChrome) return undefined;
     const onPaste = (e: ClipboardEvent) => {
       if (isReadOnlyCanvas() || isEditableTarget(e.target)) return;
-      const paste = parseFigmaPaste(e.clipboardData?.getData('text/html'));
-      if (!paste) return;
+      const html = e.clipboardData?.getData('text/html');
+      const paste = parseFigmaPaste(html);
+      if (!paste) {
+        // A screenshot, a picture copied in a browser or in Finder: in Edit it is a picture of the design, on the
+        // artboard in view. (It used to become an annotation — a pale picture Edit cannot even select.) With no
+        // artboard on the canvas there is nothing to put it on, and it stays the board's as before.
+        const pic = pastedPicture(e.clipboardData);
+        const target = pic ? pictureTarget(live.current.selSet.selected) : null;
+        if (!pic || !target) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void placePicture(pic, target);
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       const file = imageFromClipboard(e.clipboardData);
       if (file) void place(file, paste);
-      else setBar({ kind: 'layers', paste });
+      else {
+        // layers, no picture: the studio reads them itself; the bar is for a copy it cannot take
+        const scene = figmaScene(html);
+        if (scene) postToShell(window, 'figma-layers', { scene, name: paste.name });
+        else setBar({ kind: 'layers', paste });
+      }
     };
     document.addEventListener('paste', onPaste, true);
     return () => document.removeEventListener('paste', onPaste, true);
-  }, [readOnly, editChrome, place, setBar]);
+  }, [readOnly, editChrome, place, placePicture, setBar]);
 
   const asPicture = useCallback(
     async (paste: FigmaPaste) => {

@@ -209,6 +209,8 @@ export function formatTime(ms: number): string {
 }
 
 export const PROMPT_TITLE_MAX = 60;
+/** The first version of a canvas made in the app: its action's label, and its row's title. */
+export const CANVAS_CREATED_LABEL = 'Created the canvas';
 
 function shorten(s: string, max: number): string {
   const t = collapseSpace(s);
@@ -244,6 +246,7 @@ export function rowTitle(row: RowSpec, opts: TitleOptions = {}): RowTitle {
       return { title: u.title ? `Undid ${quote(u.title, 40)}` : 'Undid a change' };
     }
     case 'outside':
+      if (row.actionLabel === CANVAS_CREATED_LABEL) return { title: CANVAS_CREATED_LABEL };
       return { title: words(), sub: '· changed outside the app' };
     case 'trash':
       return { title: `Moved ${quote(row.label ?? 'canvas', 40)} to the trash` };

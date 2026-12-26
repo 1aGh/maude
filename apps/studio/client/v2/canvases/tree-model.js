@@ -10,6 +10,7 @@
 // last touched — is the project index (`/_api/index`, V2-1.17), joined on the designRoot-relative path.
 // A canvas the index has not seen yet is still a row; it just has no badges.
 
+import { canvasName } from '../../shell/util.js';
 import { relativeTime } from '../../home/home-model.js';
 import { copy } from '../empty/empty-copy.js';
 import { DYNAMIC_NOTE, hasJumpList, jumpFoot, jumpIsOpen, normaliseKind } from './jump-model.js';
@@ -131,7 +132,7 @@ export function buildTree({ groups, meta = new Map(), designRel = '', opened = {
         type: 'canvas',
         path: p,
         rel,
-        name: stripExt(file),
+        name: canvasName(p),
         file,
         dir: dir.path,
         pinnable: TSX_EXT.test(p),

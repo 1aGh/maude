@@ -131,7 +131,7 @@ export function listenForReattachPick(
 export function reattachOpFor(
   id: string,
   sel: ReattachSelection,
-  anchors: { artboard?: string } = {}
+  anchors: { artboard?: string; spot?: { x: number; y: number } } = {}
 ): Record<string, unknown> {
   return {
     op: 'reattach',
@@ -145,5 +145,6 @@ export function reattachOpFor(
     html_excerpt: sel.html,
     ...(sel.world ? { world: sel.world } : {}),
     ...(anchors.artboard ? { artboard: anchors.artboard } : {}),
+    ...(anchors.spot ? { spot: anchors.spot } : {}),
   };
 }

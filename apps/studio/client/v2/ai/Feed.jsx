@@ -496,7 +496,14 @@ export function ActivityBar({ tools }) {
 // starts; the durable copy lives in the transcript.
 export function ContinuationBubble({ parts: rawParts, viewMode }) {
   const view = viewMode || DEFAULT_TRANSCRIPT_VIEW;
-  const parts = useMemo(() => filterTranscriptParts(rawParts, view), [rawParts, view]);
+  // the steps show here when they show in a turn: a helper that finishes later is not a reason to print its commands
+  const parts = useMemo(
+    () =>
+      filterTranscriptParts(rawParts, view).filter(
+        (p) => showsToolSteps(view) || p?.type !== 'tool-call'
+      ),
+    [rawParts, view]
+  );
   if (!parts.length) return null;
   const grouped = groupToolCalls(parts);
   const forceExpand = transcriptForcesExpand(view);

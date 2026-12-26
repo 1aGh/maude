@@ -172,6 +172,15 @@ export interface TextCommit {
   before: string;
 }
 
+/** Among the elements drawn from the same element of the file that show the same words: which one this is, of how many. */
+export function sameWords(c: TextCommit): { index: number; count: number } {
+  const id = c.el.getAttribute('data-cd-id') ?? '';
+  const like = Array.from(
+    c.el.ownerDocument.querySelectorAll<HTMLElement>(`[data-cd-id="${CSS.escape(id)}"]`)
+  ).filter((e) => e === c.el || (e.textContent ?? '').trim() === c.before);
+  return { index: Math.max(0, like.indexOf(c.el)), count: like.length };
+}
+
 /**
  * The typed copy as ONE edit-op. true = handled (written, or refused with a line — the caller's text
  * reverts); false = the studio has no `text.set` (an older build): the caller takes the legacy path.
@@ -187,7 +196,7 @@ export async function commitTextInPlace(
   const r = await run({
     op: 'text.set',
     targets: [ref],
-    params: { text: c.text, before: c.before, ...(lang ? { lang } : {}) },
+    params: { text: c.text, before: c.before, same: sameWords(c), ...(lang ? { lang } : {}) },
   });
   if (!r.ok) {
     if (r.code === 'invalid' && r.message === UNKNOWN_OP_MESSAGE) return false;

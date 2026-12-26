@@ -23,7 +23,7 @@ import { defaultScopeForFormat, isScopeValidForFormat } from '../../../exporters
 import { SYSTEM_TAB } from '../../shell/constants.js';
 import { useFold } from '../fold/use-fold.js';
 import { useAiRuns } from '../ai/runs-store.js';
-import { basename, displayName } from '../../shell/util.js';
+import { basename, canvasName as shownName } from '../../shell/util.js';
 import { dispatchArtboardJump } from '../left-panel/left-panel-bus.js';
 import { menuRunner } from '../shell/menu-runner.js';
 import { useModalFocus } from '../shell/modal-focus.js';
@@ -312,7 +312,7 @@ export function ExportSheet({
     state.scope === 'selection' && est?.boards?.length === 1 && est.boards[0].label
       ? est.boards[0].label
       : selectionLabel;
-  const canvasName = canvasOpen ? displayName(basename(activePath)) : '';
+  const canvasName = canvasOpen ? shownName(activePath) : '';
   const folder = folderRel(ctx);
   const canvasCounts = est?.canvasCounts ?? null;
   // 09 ex-print: the print file's own choices (the back page, the PDF) name themselves in the title and the summary

@@ -65,6 +65,7 @@ import {
 import { TokenPopover } from './token-popover.jsx';
 import { parseTrackList, serializeTrackList } from '../../grid-track-handles.ts';
 import { GridTracksEditor } from './grid-tracks-editor.jsx';
+import { placeOf } from '../v2/inspector/instance-scope.js';
 
 // Writes whose success ends in a `record-edit` post to the canvas. The canvas
 // asks (`undo-barrier`) before Cmd+Z so it never undoes past an edit whose
@@ -256,7 +257,7 @@ export function CssKnobs({
     setA(property, value); // reflect in the panel immediately (no reload → no reselect)
     writeAndRecord(
       '/_api/edit-css',
-      { canvas: el.file, id: el.id, property, value },
+      { canvas: el.file, id: el.id, ...placeOf(el), property, value },
       property,
       'css',
       property,
@@ -275,7 +276,7 @@ export function CssKnobs({
     setC(prop, value);
     writeAndRecord(
       '/_api/edit-css',
-      { canvas: el.file, id: el.id, property: prop, value },
+      { canvas: el.file, id: el.id, ...placeOf(el), property: prop, value },
       prop,
       'css',
       prop,
@@ -307,7 +308,7 @@ export function CssKnobs({
     setA(property, null);
     writeAndRecord(
       '/_api/edit-css',
-      { canvas: el.file, id: el.id, property, reset: true },
+      { canvas: el.file, id: el.id, ...placeOf(el), property, reset: true },
       property,
       'css',
       property,
@@ -322,7 +323,7 @@ export function CssKnobs({
     setC(property, null);
     writeAndRecord(
       '/_api/edit-css',
-      { canvas: el.file, id: el.id, property, reset: true },
+      { canvas: el.file, id: el.id, ...placeOf(el), property, reset: true },
       property,
       'css',
       property,

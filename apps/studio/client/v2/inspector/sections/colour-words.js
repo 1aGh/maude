@@ -3,7 +3,7 @@
 // A fill the file wrote as `var(--ink)` reads "Ink" (color-control.jsx). A fill the browser only RESOLVED — what the
 // canvas reports for an object with no authored colour — used to read `rgb(255, 255, 255)`: a code word, on a board that
 // draws "Page 100 %" and "Ink 1.5". This turns that value into a name: the design system's own colour token when one has
-// the same colour, else a plain colour word. Pure — no DOM, no fetch.
+// the same colour, else its hex. Pure — no DOM, no fetch.
 
 import { tokenLabel } from '../../../../edit-ops/words-css.ts';
 
@@ -81,40 +81,17 @@ export const isClear = (css) => {
 
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
 
-/** A plain word for a colour no token has: White · Black · Grey, or its hue with Light / Dark. */
-export function plainColourWord([r, g, b]) {
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 510;
-  if (max - min < 14) return l > 0.94 ? 'White' : l < 0.15 ? 'Black' : 'Grey';
-  const d = max - min;
-  let h;
-  if (max === r) h = ((g - b) / d) % 6;
-  else if (max === g) h = (b - r) / d + 2;
-  else h = (r - g) / d + 4;
-  h = (h * 60 + 360) % 360;
-  const word =
-    h < 15 || h >= 345
-      ? 'Red'
-      : h < 45
-        ? 'Orange'
-        : h < 70
-          ? 'Yellow'
-          : h < 165
-            ? 'Green'
-            : h < 200
-              ? 'Teal'
-              : h < 255
-                ? 'Blue'
-                : h < 290
-                  ? 'Purple'
-                  : 'Pink';
-  return l > 0.82 ? `Light ${word.toLowerCase()}` : l < 0.28 ? `Dark ${word.toLowerCase()}` : word;
+/** A colour no token has: White, Black, else its hex. Two browns are not both "Orange": the person picks between
+ *  them, and pastes the value elsewhere. */
+export function plainColour(rgb) {
+  const hex = rgb.map((v) => Math.min(255, Math.max(0, v)).toString(16).padStart(2, '0')).join('');
+  if (hex === 'ffffff') return 'White';
+  return hex === '000000' ? 'Black' : `#${hex.toUpperCase()}`;
 }
 
 /**
- * The words for a CSS colour: the design system's colour token that has this colour ("Ink", "Page"), else a plain word
- * ("White", "Dark green"). null when the value is not a colour this reads — the caller then shows it as written.
+ * The words for a CSS colour: the design system's colour token that has this colour ("Ink", "Page"), else White, Black or
+ * its hex. null when the value is not a colour this reads — the caller then shows it as written.
  * @param {string} css
  * @param {string[]} colors the system's colour token names (`--ink`)
  * @param {Record<string, string>} vals every token's resolved value
@@ -127,5 +104,5 @@ export function colourWords(css, colors = [], vals = {}) {
     const t = rgbOf(vals[name]);
     if (t && near(rgb, t)) return tokenLabel(name);
   }
-  return plainColourWord(rgb);
+  return plainColour(rgb);
 }

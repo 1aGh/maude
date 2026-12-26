@@ -7,7 +7,13 @@
 
 import { parseSync } from 'oxc-parser';
 
-import { applyEdit, applyTextEdit, CanvasEditError, readAttributeState } from '../canvas-edit.ts';
+import {
+  applyEdit,
+  applyInstanceText,
+  applyTextEdit,
+  CanvasEditError,
+  readAttributeState,
+} from '../canvas-edit.ts';
 import { walkIdElements } from '../element-ids.ts';
 import { isCzech, tieCzech } from './czech-ties.ts';
 import type { EditOp } from './types.ts';
@@ -94,6 +100,10 @@ function langOf(file: string, source: string, id: string, hint: unknown, occ?: n
   return own.kind === 'literal' ? own.value : '';
 }
 
+/** Why the words went back: said to the person who typed them. */
+export const FROM_CODE =
+  'These words are put together in the code, so they went back. Ask AI to change them.';
+
 export const textSet: EditOp = {
   id: 'text.set',
   apply(source, req) {
@@ -104,14 +114,36 @@ export const textSet: EditOp = {
         id: req.targets[0]?.element ?? '',
       });
     const before = typeof req.params.before === 'string' ? req.params.before : undefined;
+    const s = req.params.same as { index?: unknown; count?: unknown } | undefined;
+    const same =
+      Number.isInteger(s?.index) && Number.isInteger(s?.count)
+        ? { index: s?.index as number, count: s?.count as number }
+        : undefined;
     let out = source;
     for (const t of req.targets) {
       const lang = langOf(req.file, out, t.element, req.params.lang, t.occurrence);
       const next = isCzech(lang) ? tieCzech(text) : text;
-      out = applyTextEdit(req.file, out, t.element, next, {
-        ...(t.occurrence !== undefined ? { occurrence: t.occurrence } : {}),
-        ...(before !== undefined ? { before } : {}),
-      }).source;
+      const own = applyInstanceText(req.file, out, {
+        id: t.element,
+        artboard: t.artboard,
+        index: t.occurrence ?? 0,
+        text: next,
+      });
+      if (own !== null) {
+        out = own;
+        continue;
+      }
+      try {
+        out = applyTextEdit(req.file, out, t.element, next, {
+          ...(t.occurrence !== undefined ? { occurrence: t.occurrence } : {}),
+          ...(before !== undefined ? { before } : {}),
+          ...(same ? { same } : {}),
+        }).source;
+      } catch (e) {
+        if (e instanceof CanvasEditError && /dynamic content|mixed or expression/.test(e.message))
+          throw new CanvasEditError(FROM_CODE, { canvas: req.file, id: t.element });
+        throw e;
+      }
     }
     return { source: out };
   },

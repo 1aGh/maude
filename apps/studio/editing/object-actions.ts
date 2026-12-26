@@ -16,6 +16,7 @@ import type { ElementRef } from '../edit-ops/types.ts';
 import { type Selection, useSelectionSet } from '../use-selection-set.tsx';
 import { useUndoStackOptional } from '../use-undo-stack.tsx';
 import type { Clipboard } from './clipboard-actions.ts';
+import { type Asked, autoLayoutAsk, frameParams, freeLayoutAsk, unframeAsk } from './measure.ts';
 import type { ObjectMenuDeps } from './object-menu.tsx';
 import { type ObjectOpAction, type ObjectOpDeps, refsOf, runObjectOp } from './object-ops.ts';
 
@@ -78,15 +79,51 @@ export function selectWhenRendered(
   const attempt = () => {
     const els: Element[] = [];
     for (const r of refs) {
-      const el = doc.querySelector(
+      const el = doc.querySelectorAll(
         `[data-dc-screen="${CSS.escape(r.artboard)}"] [data-cd-id="${CSS.escape(r.element)}"]`
-      );
+      )[r.occurrence ?? 0];
       if (el) els.push(el);
     }
     if (els.length === refs.length && els.length > 0) return replace(els.map(selectionOf));
     if (++tries < 25) setTimeout(attempt, 100);
   };
   attempt();
+}
+
+/** The refs as elements, or null when one of them is not in the document. */
+function elementsOf(
+  refs: readonly ElementRef[]
+): Array<{ ref: ElementRef; el: HTMLElement }> | null {
+  const out: Array<{ ref: ElementRef; el: HTMLElement }> = [];
+  for (const ref of refs) {
+    const el = document.querySelectorAll<HTMLElement>(
+      `[data-dc-screen="${CSS.escape(ref.artboard)}"] [data-cd-id="${CSS.escape(ref.element)}"]`
+    )[ref.occurrence ?? 0];
+    if (!el) return null;
+    out.push({ ref, el });
+  }
+  return out;
+}
+
+/** The ask of an op that keeps things in place, with what only the rendered canvas knows (editing/measure.ts). */
+export function measured(
+  action: ObjectOpAction,
+  refs: ElementRef[],
+  params?: Record<string, unknown>
+): Asked {
+  const plain: Asked = { ok: true, targets: refs, ...(params ? { params } : {}) };
+  if (typeof document === 'undefined' || refs.length === 0) return plain;
+  const els = elementsOf(refs);
+  if (!els) return plain;
+  if (action === 'object.frame') {
+    const extra = frameParams(els);
+    return extra ? { ok: true, targets: refs, params: { ...params, ...extra } } : plain;
+  }
+  if (action === 'object.unframe') return unframeAsk(els);
+  if (action === 'object.auto-layout')
+    return autoLayoutAsk(els, params?.direction as string | undefined);
+  if (action === 'object.free-layout') return freeLayoutAsk(els[0] as (typeof els)[number]);
+  return plain;
 }
 
 export interface ObjectOps {
@@ -106,7 +143,22 @@ export function useObjectOps(clipboard?: Clipboard): ObjectOps {
       select: (refs) => selectWhenRendered(refs, (s) => live.current.selSet.replace(s)),
     };
     const run: ObjectOps['run'] = async (action, refs, params) => {
-      await runObjectOp(action, refs ?? refsOf(live.current.selSet.selected), deps, params);
+      const targets = refs ?? refsOf(live.current.selSet.selected);
+      const asked = measured(action, targets, params);
+      if (!asked.ok) {
+        deps.toast?.(asked.message, 'info');
+        return;
+      }
+      const r = await runObjectOp(action, asked.targets, deps, asked.params);
+      if (r?.ok && action === 'object.make-component')
+        deps.toast?.('Component created. Its copies are instances: ⌘D makes one.', 'info');
+      // the frame stays selected; the inspector reads its new layout off a fresh selection
+      if (
+        r?.ok &&
+        !r.created?.length &&
+        (action === 'object.auto-layout' || action === 'object.free-layout')
+      )
+        deps.select?.(asked.targets.slice(0, 1));
     };
     const selectedElements = (): Element[] =>
       live.current.selSet.selected

@@ -153,7 +153,7 @@
   /* the ready card (13 · ds-make-done): an island at the top of the canvas, one action */
   .dsm-ready {
     position: fixed;
-    top: 56px;
+    top: 78px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 40;

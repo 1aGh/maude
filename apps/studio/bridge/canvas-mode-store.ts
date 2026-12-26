@@ -236,6 +236,21 @@ export function canvasInsets(): Readonly<Insets> {
   return typeof window === 'undefined' ? ZERO_INSETS : canvasModeStore(window).get().insets;
 }
 
+/**
+ * What a camera leaves free: the shell's insets, plus the toolbar, which this canvas draws itself (the shell cannot
+ * report it). Zoom to fit and "take me there" used to put a phone-tall artboard's bottom under the toolbar.
+ */
+export function cameraInsets(doc: Document | undefined = globalThis.document): Readonly<Insets> {
+  const insets = canvasInsets();
+  const bar = doc?.querySelector('.dc-tool-palette')?.getBoundingClientRect();
+  if (!bar || !(bar.height > 0) || typeof window === 'undefined') return insets;
+  const under = Math.ceil(window.innerHeight - bar.top) + TOOLBAR_GAP;
+  // only a bar that sits at the bottom edge: half a window of "toolbar" is something else
+  if (under <= insets.bottom || under > window.innerHeight / 3) return insets;
+  return { ...insets, bottom: under };
+}
+const TOOLBAR_GAP = 8;
+
 /** V2-4 gate — may a character-key chord fire in this canvas? (true outside a browser document.) */
 export function canvasSingleKeys(): boolean {
   return typeof window === 'undefined' ? true : canvasModeStore(window).get().singleKeys;

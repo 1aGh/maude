@@ -20,6 +20,8 @@ const SHELL = readFileSync(
 );
 
 function liftSoftReload(loader: (url: string) => Promise<unknown>) {
+  const hands = SHELL.slice(SHELL.indexOf('// hands-off:begin'), SHELL.indexOf('// hands-off:end'));
+  expect(hands.length).toBeGreaterThan(100);
   const begin = SHELL.indexOf('// soft-reload:begin');
   const end = SHELL.indexOf('// soft-reload:end');
   expect(begin).toBeGreaterThan(-1);
@@ -32,7 +34,10 @@ function liftSoftReload(loader: (url: string) => Promise<unknown>) {
   expect(body).toContain('const loadCanvasModule = __loader;');
   const mounted: string[] = [];
   const holding: Array<[boolean, string | undefined]> = [];
+  const on = new Map<string, Array<(e: object) => void>>();
   const window = {
+    addEventListener: (type: string, fn: (e: object) => void) =>
+      on.set(type, [...(on.get(type) ?? []), fn]),
     __maudeCanvasRuntime: {
       remount: (c: { tag: string }) => mounted.push(c.tag),
       setHolding: (on: boolean, msg?: string) => holding.push([on, msg]),
@@ -49,16 +54,21 @@ function liftSoftReload(loader: (url: string) => Promise<unknown>) {
     'location',
     'canvasUrl',
     'diagnoseImportFailure',
-    `${body}\nreturn softReload;`
+    'document',
+    `${hands}\n${body}\nreturn softReload;`
   );
   const softReload = make(
     loader,
     window,
     location,
     '/.design/ui/Foo.tsx',
-    async () => 'build error'
+    async () => 'build error',
+    { activeElement: null }
   ) as (v: number) => void;
-  return { softReload, mounted, holding };
+  const fire = (type: string, e: object = {}) => {
+    for (const fn of on.get(type) ?? []) fn({ isTrusted: true, target: window, ...e });
+  };
+  return { softReload, mounted, holding, fire };
 }
 
 const component = (tag: string) => Object.assign(() => null, { tag });
@@ -110,4 +120,42 @@ test('in order, every change is shown', async () => {
   softReload(2);
   await settle();
   expect(mounted).toEqual(['v1', 'v2']);
+});
+
+test('a change that arrives while the person drags waits for the hand, then is drawn', async () => {
+  const { softReload, mounted, fire } = liftSoftReload(async () => ({
+    default: component('peer'),
+  }));
+  fire('pointerdown');
+  softReload(1);
+  await settle();
+  expect(mounted).toEqual([]);
+  fire('pointerup');
+  await settle();
+  expect(mounted).toEqual([]); // the gesture's own write is on its way
+  await new Promise((r) => setTimeout(r, 800));
+  expect(mounted).toEqual(['peer']);
+});
+
+test('the gesture’s own write takes the place of what waited', async () => {
+  const { softReload, mounted, fire } = liftSoftReload(async (url) => ({
+    default: component(url.endsWith('v=1') ? 'peer' : 'both'),
+  }));
+  fire('pointerdown');
+  softReload(1);
+  await settle();
+  fire('pointerup');
+  softReload(2);
+  await new Promise((r) => setTimeout(r, 900));
+  expect(mounted).toEqual(['both']);
+});
+
+test('a press the canvas code made up holds nothing back', async () => {
+  const { softReload, mounted, fire } = liftSoftReload(async () => ({
+    default: component('peer'),
+  }));
+  fire('pointerdown', { isTrusted: false });
+  softReload(1);
+  await settle();
+  expect(mounted).toEqual(['peer']);
 });

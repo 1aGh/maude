@@ -16,12 +16,19 @@
 //   the neighbour (`after`), `copy: true` and `at: {left, top}` (the drop, in the frame's px); the copy goes right
 //   after the original in the code and takes those two numbers. Still one write, one action, one ⌘Z.
 
+//   A plain move may say `place`, what becomes of the object where it lands (the canvas knows how that frame lays things
+//   out): `{left, top}` — the frame places its objects freely, so the object is placed at that point (the one it has on
+//   the page now); `'flow'` — the frame arranges them, so the object gives up the place it had. Nothing said, nothing
+//   but the order changes.
+// An object never goes INSIDE a text: a text holds words, and an object among them ends its editing.
+
 import {
   applyDuplicateElement,
   applyMove,
   CanvasEditError,
   type MovePosition,
 } from '../canvas-edit.ts';
+import { walkIdElements } from '../element-ids.ts';
 import { writeStyle } from './constraints.ts';
 import type { EditOp } from './types.ts';
 import { objectBringForward, objectSendBackward } from './z-order.ts';
@@ -37,6 +44,15 @@ function placedAt(v: unknown): { left: number; top: number } | null {
   const ok = (n: unknown): n is number =>
     typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 100_000;
   return ok(left) && ok(top) ? { left, top } : null;
+}
+
+export const INTO_TEXT = 'A text can’t hold other objects. Drop it beside the text.';
+
+/** Does the element hold words of its own? */
+function holdsWords(source: string, file: string, id: string): boolean {
+  const walk = walkIdElements(source, file);
+  const el = walk.ok ? walk.elements.find((e) => e.id === id) : undefined;
+  return !!el && (el.text.trim() !== '' || /^(p|h[1-6]|span)$/.test(el.tag));
 }
 
 export const objectReorderEarlier: EditOp = {
@@ -65,6 +81,8 @@ export const objectReorderTo: EditOp = {
     const at = placedAt(params.at);
     if (self && !(params.copy === true && position === 'after' && at))
       return fail('It cannot go next to itself.');
+    if (position.startsWith('inside') && holdsWords(source, req.file, ref.element))
+      return fail(INTO_TEXT);
     let from = moved.element;
     let fromIndex = moved.occurrence;
     let out = source;
@@ -93,6 +111,24 @@ export const objectReorderTo: EditOp = {
       fromIndex,
       ref.occurrence
     ).source;
+    const spot = placedAt(params.place);
+    const still = from === moved.element && !moved.occurrence;
+    if (still && spot)
+      out = writeStyle(out, req, moved, {
+        position: 'absolute',
+        left: px(spot.left),
+        top: px(spot.top),
+        right: null,
+        bottom: null,
+      });
+    else if (still && params.place === 'flow')
+      out = writeStyle(out, req, moved, {
+        position: null,
+        left: null,
+        top: null,
+        right: null,
+        bottom: null,
+      });
     return { source: out };
   },
 };

@@ -1044,6 +1044,51 @@ function scopeCss(css, value, opts = {}) {
       // whichever resolved last put the OLDER body on screen over the newer
       // one while the file on disk was right (surface row L21, a peer's view
       // stuck one edit behind). Only the latest request may remount or hold.
+      // hands-off:begin
+      // THE HAND ON THE CANVAS COMES FIRST. A remount in the middle of a drag, a resize, a drawing or a line
+      // of typing takes away the node under the hand, and the gesture is lost: with two people on one canvas
+      // that was every time the other one saved. So the new body waits until the press ends (or the text is
+      // left), then a moment more — the gesture's own write is on its way and brings both. A newer body that
+      // arrives in that moment is drawn at once (the older one finds its `seq` gone).
+      // Only the browser's own events count (`isTrusted`): canvas code cannot keep its own update out.
+      const HANDS_OFF_MS = 700;
+      let pressed = false;
+      let typedAt = 0;
+      let whenFree = null;
+      const typing = () => {
+        const el = document.activeElement;
+        return !!el && el.isContentEditable === true && Date.now() - typedAt < 30000;
+      };
+      function whenHandsOff(run) {
+        if (!pressed && !typing()) { run(); return; }
+        whenFree = run;
+        setTimeout(handsOff, 31000); // someone who stopped typing and left the cursor there
+      }
+      function handsOff() {
+        const run = whenFree;
+        if (!run) return;
+        setTimeout(() => {
+          if (whenFree !== run) return;
+          if (pressed || typing()) { if (!pressed) handsOff(); return; }
+          whenFree = null;
+          run();
+        }, HANDS_OFF_MS);
+      }
+      window.addEventListener('pointerdown', (e) => { if (e.isTrusted) pressed = true; }, true);
+      for (const type of ['pointerup', 'pointercancel', 'blur'])
+        window.addEventListener(type, (e) => {
+          if (!e.isTrusted || (type === 'blur' && e.target !== window)) return;
+          pressed = false;
+          handsOff();
+        }, true);
+      // released over a panel or outside the window: this frame never heard of it
+      window.addEventListener('pointermove', (e) => {
+        if (pressed && e.isTrusted && e.buttons === 0) { pressed = false; handsOff(); }
+      }, true);
+      window.addEventListener('focusin', (e) => { if (e.isTrusted) typedAt = Date.now(); }, true);
+      window.addEventListener('input', (e) => { if (e.isTrusted) typedAt = Date.now(); }, true);
+      window.addEventListener('focusout', (e) => { if (e.isTrusted) handsOff(); }, true);
+      // hands-off:end
       // soft-reload:begin
       let softReloadSeq = 0;
       const loadCanvasModule = (url) => import(url);
@@ -1052,12 +1097,27 @@ function scopeCss(css, value, opts = {}) {
         const rt = window.__maudeCanvasRuntime;
         if (!rt || !rt.remount) { location.reload(); return; }
         const seq = ++softReloadSeq;
-        loadCanvasModule(canvasUrl + (canvasUrl.includes('?') ? '&' : '?') + 'v=' + (version || Date.now()))
+        // A 503 is "still being built" here too (a team server, build-wait below): it waits and asks again,
+        // until a newer change takes over. It used to be read as a broken canvas, and the teammate's change
+        // stayed off this screen until the next one.
+        const url = canvasUrl + (canvasUrl.includes('?') ? '&' : '?') + 'v=' + (version || Date.now());
+        const load = typeof importWhenBuilt === 'function'
+          ? importWhenBuilt(url, Object.assign({}, shellBuildIo, {
+              load: loadCanvasModule,
+              sleep: (ms) => shellBuildIo.sleep(ms).then(() => {
+                if (seq !== softReloadSeq) throw new Error('a newer change took over');
+              }),
+            }))
+          : loadCanvasModule(url);
+        load
           .then((mod) => {
             if (seq !== softReloadSeq) return;
             if (mod && typeof mod.default === 'function') {
-              rt.remount(mod.default);
-              if (rt.setHolding) rt.setHolding(false);
+              whenHandsOff(() => {
+                if (seq !== softReloadSeq) return;
+                rt.remount(mod.default);
+                if (rt.setHolding) rt.setHolding(false);
+              });
             } else {
               // No usable default export (rare) — fall back to a hard reload.
               location.reload();
@@ -1225,7 +1285,10 @@ function scopeCss(css, value, opts = {}) {
           // teammate's change merged under this person's own edit (a
           // lost race re-applied onto theirs), and skipping it left
           // their change off this canvas until a manual reload.
-          if (!hasComps && !msg.remote && Date.now() - lastCssOptimisticAt < 1500) return;
+          // …and only for a change the server vouches is nothing but such
+          // style edits (`look`): by the clock alone, a ⌘Z, a duplicate or an AI
+          // edit within the window was dropped too and the canvas showed old bytes.
+          if (msg.look && !hasComps && !msg.remote && Date.now() - lastCssOptimisticAt < 1500) return;
         }
         // Phase 30 (F4) — prefer an in-place hot-swap for ANY canvas-body
         // (`module`) change whenever the canvas runtime is mounted: the

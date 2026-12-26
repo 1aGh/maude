@@ -39,7 +39,7 @@ export function InlineRename({ slug, current, siblings, onCommit, onCancel }) {
 
   const submit = async (fromBlur = false) => {
     if (settled.current || busy) return;
-    const verdict = checkRename({ draft, current, siblings });
+    const verdict = checkRename({ draft, current, siblings, titled: true });
     if (verdict.kind === 'keep') return finish(onCancel);
     if (verdict.kind === 'error') {
       if (fromBlur) return finish(onCancel);

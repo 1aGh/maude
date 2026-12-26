@@ -29,6 +29,8 @@ import {
   useRef,
   useState,
 } from 'react';
+import { cameraInsets } from './bridge/canvas-mode-store.ts';
+import { visibleRect } from './bridge/occlusion.ts';
 import { DsIcon, DsSpark } from './canvas-ds-icons.tsx';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -375,12 +377,15 @@ export function ContextMenuView({
     const el = ref.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let nx = target.clientX;
-    let ny = target.clientY;
-    if (nx + r.width > vw - 8) nx = Math.max(8, vw - r.width - 8);
-    if (ny + r.height > vh - 8) ny = Math.max(8, vh - r.height - 8);
+    // between the shell's panels when it fits there: a row under the inspector cannot be read or clicked
+    const seen = visibleRect(window.innerWidth, window.innerHeight, cameraInsets());
+    const place = (at: number, size: number, from: number, span: number, whole: number) => {
+      const fits = size + 16 <= span;
+      const [lo, hi] = fits ? [from, from + span] : [0, whole];
+      return Math.max(lo + 8, Math.min(at, hi - size - 8));
+    };
+    const nx = place(target.clientX, r.width, seen.x, seen.w, window.innerWidth);
+    const ny = place(target.clientY, r.height, 0, window.innerHeight, window.innerHeight);
     if (nx !== pos.x || ny !== pos.y) setPos({ x: nx, y: ny });
     // P8 C3 (14 ed-ab-menu): focus lands on the MENU, not its first row - a mouse open used to paint a focus ring
     // on the first item; ArrowDown / ArrowUp walk into the rows from here.

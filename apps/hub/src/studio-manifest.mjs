@@ -281,16 +281,15 @@ export const STUDIO_ROUTES = Object.freeze({
   // ---- accepted history (DDR-241, plan T27/T28) ---------------------------
   //
   // Reading the project's history is reading the project. Restore is a NEW
-  // action any editor may take. Personal undo is REFUSED here: through the
-  // door every browser editor proposes under the studio's one credential, so
-  // "your own action" cannot be told apart from a teammate's — an undo would
-  // be able to target someone else's work. It returns with per-person
-  // attribution through the door.
+  // action any editor may take. So is undoing your OWN action: every browser
+  // editor proposes under the studio's one credential, but the studio child
+  // names the member it was vouched for (`origin.member`), lists only that
+  // member's steps and refuses to undo anybody else's (routes/project-undo.ts).
   '/_api/project/history': { safe: 'read', unsafe: 'read' },
   '/_api/project/restore': { safe: null, unsafe: 'edit' },
-  '/_api/project/undo': REFUSED,
+  '/_api/project/undo': { safe: null, unsafe: 'edit' },
   // S5.5 — "your ⌘Z stack" is the same per-person question as undo itself.
-  '/_api/project/undo-stack': REFUSED,
+  '/_api/project/undo-stack': { safe: 'read', unsafe: null },
   // S1.12b — Version history. Rows and words are reading the project (Can view
   // included); raw source at a version is a download (`export`, like
   // `/_api/canvas-source`); naming and keeping a version aside are edits. The

@@ -291,6 +291,10 @@ export function childEnv(env = process.env, { port, formatFile = null, knownCanv
     ...(env.MAUDE_STUDIO_SRC ? { MAUDE_STUDIO_SRC: env.MAUDE_STUDIO_SRC } : {}),
     ...(env.MAUDE_CANVAS_WORKERS ? { MAUDE_CANVAS_WORKERS: env.MAUDE_CANVAS_WORKERS } : {}),
     ...(env.MAUDE_BUN_PATH ? { MAUDE_BUN_PATH: env.MAUDE_BUN_PATH } : {}),
+    // the local cell only (scripts/dev/local-cell.mjs): in an image the helper is always the installed one
+    ...(env.MAUDE_BUILD_AS && env.MAUDE_WORKSPACE_ALLOW_DEV_MODULES === '1'
+      ? { MAUDE_BUILD_AS: env.MAUDE_BUILD_AS }
+      : {}),
     ...(env.MAUDE_STUDIO_BIN ? { MAUDE_STUDIO_BIN: env.MAUDE_STUDIO_BIN } : {}),
     ...(env.MAUDE_DEV_SERVER_ROOT ? { MAUDE_DEV_SERVER_ROOT: env.MAUDE_DEV_SERVER_ROOT } : {}),
     // V1 (G-D5 N10) — the image sets it so the child never rebuilds its own client bundles over the

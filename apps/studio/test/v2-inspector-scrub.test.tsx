@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { cssWrites } from './_css-writes.ts';
 
 const realFetch = globalThis.fetch;
 type Post = { url: string; body: Record<string, unknown> };
@@ -169,7 +170,7 @@ const label = (host: HTMLElement, row: string) =>
   must(q(host, `insp-row-${row}`)?.querySelector('.insp-row-k') ?? null, `label of ${row}`);
 const handle = (host: HTMLElement, id: string) =>
   must(q(host, id)?.querySelector('[data-testid="insp-scrub-handle"]') ?? null, `handle in ${id}`);
-const edits = () => posts.filter((p) => p.url === '/_api/edit-css');
+const edits = () => cssWrites(posts);
 
 describe('scrub on the row label', () => {
   test('dragging the Width label 30px right makes it 30 wider, live, and writes once on release', async () => {

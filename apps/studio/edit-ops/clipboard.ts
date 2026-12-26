@@ -325,8 +325,7 @@ export const objectCut: EditOp = {
 /**
  * #122 (122-A, contract §5.3) — `artboard.copy` + `artboard.trash`'s removal (the JSX spans and the
  * `layout.remove`) in ONE write, `kind: 'trash'` with `origin.trashed`: a cut artboard that is never pasted is
- * in the Trash, not only in this server's forgettable clip. The canvas keeps at least one artboard (trash's rule,
- * its words); a refused cut keeps no clip.
+ * in the Trash, not only in this server's forgettable clip. A refused cut keeps no clip.
  */
 export const artboardCut: EditOp = {
   id: 'artboard.cut',
@@ -483,11 +482,9 @@ function pasteObjects(source: string, req: ResolvedEditOp, clip: Clip) {
     if (!item || ['DCArtboard', 'DCSection', 'DesignCanvas'].includes(item.root.tag))
       return fail(req.file, 'That copy can not be pasted here.');
     let text = plan ? renameRefs(item.text, plan.renames, true) : item.text;
-    if (/^[a-z]/.test(item.root.tag)) {
-      const id = generateElementId(seedOf(item.root), used);
-      text = withIdAttr(text, id);
-      created.push({ artboard, element: id });
-    }
+    const id = generateElementId(seedOf(item.root), used);
+    text = withIdAttr(text, id);
+    created.push({ artboard, element: id });
     block += `\n${indent}${reindent(text, '', indent)}`;
   }
   const s = new MagicString(source);

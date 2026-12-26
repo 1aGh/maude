@@ -28,6 +28,15 @@
     font-size: var(--type-sm);
     color: var(--fg-1);
   }
+  /* a name from the canvas ("In Lístek – mobil") is as long as it is: it shares the row, it never runs over it */
+  [data-testid="insp-row-in-layout"] > *,
+  [data-testid="insp-in-layout"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   /* Figma: the label of a row with ONE number field is a scrub handle (Row sets data-scrub only then) */
   .insp-row-k[data-scrub="true"],
   .insp-ax[data-scrub="true"] {
@@ -203,6 +212,10 @@
     font: inherit;
     font-size: var(--type-xs);
     font-variant-numeric: tabular-nums;
+  }
+  /* nothing is written: the number the page uses anyway, quieter than one the person set */
+  .insp-num[data-quiet="true"] .insp-num-in:not(:focus) {
+    color: var(--fg-2);
   }
   .insp-num-in:focus-visible {
     outline: 2px solid var(--accent);

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { cssWrites } from './_css-writes.ts';
 
 const realFetch = globalThis.fetch;
 type Call = { url: string; body?: Record<string, unknown> };
@@ -200,7 +201,7 @@ describe('06 · ad-inspector — closed and open', () => {
     expect(q(host, 'adv-used-in')?.textContent).toContain('Edits apply to');
     expect(q(host, 'adv-used-in')?.textContent).toContain('Shared · 4 places');
     await click(q(host, 'adv-detach'));
-    expect(detached).toEqual([['book-call', 0]]);
+    expect(detached).toEqual([['book-call', 0, 'desktop']]);
     const one = await fold({ editScope: { scope: 'shared', affects: 1 } });
     expect(q(one, 'adv-used-in')?.textContent).toContain('Shared · 1 place');
     expect(q(one, 'adv-used-in')?.textContent).not.toContain('places');
@@ -231,7 +232,7 @@ describe('06 · ad-inspector — closed and open', () => {
     await type(host.querySelector('[aria-label="property name"]'), 'cursor');
     await type(host.querySelector('[aria-label="property value"]'), 'pointer');
     await click(q(host, 'adv-add-property-apply'));
-    expect(calls.filter((c) => c.url === '/_api/edit-css').map((c) => c.body)).toEqual([
+    expect(cssWrites(calls).map((c) => c.body)).toEqual([
       { canvas: '.design/ui/Homepage.tsx', id: 'book-call', property: 'cursor', value: 'pointer' },
     ]);
     // + Attribute
@@ -253,7 +254,7 @@ describe('06 · ad-inspector — closed and open', () => {
     expect(q(host, 'adv-add-property')).toBeNull(); // one editor at a time
     await type(box, 'padding: 8px 16px;\nborder-radius: 999px;\nbackground: var(--ink);');
     await click(q(host, 'adv-css-text-apply'));
-    const writes = calls.filter((c) => c.url === '/_api/edit-css').map((c) => c.body);
+    const writes = cssWrites(calls).map((c) => c.body);
     expect(writes).toEqual([
       {
         canvas: '.design/ui/Homepage.tsx',

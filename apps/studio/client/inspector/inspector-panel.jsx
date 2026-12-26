@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { trackRecordableWrite } from './css-knobs.jsx';
-import { LAYER_VOID_TAGS, LayerRow } from './layers.jsx';
+import { canNestInto, LayerRow } from './layers.jsx';
 import { StIcon } from '../shell/icons.jsx';
 import { shellToast } from '../shell/util.js';
 import { PhotoKnobs } from '../photo-knobs.jsx';
@@ -305,6 +305,7 @@ export function InspectorPanel({
         onReorderLayer(dragged.id, ref.id, position, {
           idIndex: dragged.index,
           refIndex: ref.index,
+          fromLayers: true,
         });
       }
     : undefined;
@@ -423,6 +424,26 @@ export function InspectorPanel({
       if (rows.length) {
         const rowLeft = rows[0].rect.left;
         const rowRight = rows[0].rect.right;
+        // On the middle of a row that can hold it, the layer goes INTO that row (Figma's ring); the gaps between
+        // rows are for order. Without this, "into the frame" was a guess about how far right the pointer is.
+        const over = rows.find(({ rect }) => {
+          const y = (ev.clientY - rect.top) / rect.height;
+          return y > 0.28 && y < 0.72;
+        });
+        const into =
+          over && canNestInto(over.it.node) && !forbidden.has(over.it.key) ? over.it : null;
+        if (into) {
+          const next = {
+            key,
+            node,
+            dx,
+            dy,
+            target: { refId: into.id, position: 'inside-end', node: into.node, into: into.key },
+          };
+          layerDragRef.current = next;
+          setDragState(next);
+          return;
+        }
         // Gap = index of the first row whose vertical midpoint is below the pointer.
         let gap = rows.length;
         for (let i = 0; i < rows.length; i++) {
@@ -436,7 +457,7 @@ export function InspectorPanel({
         // Depth from pointer X. Clamp between the row below (min) and one level
         // under the row above (max, if it can hold children).
         const raw = Math.round((ev.clientX - rowLeft - BASE) / INDENT);
-        const maxDepth = prev ? prev.depth + (LAYER_VOID_TAGS.has(prev.tag) ? 0 : 1) : 0;
+        const maxDepth = prev ? prev.depth + (canNestInto(prev.node) ? 1 : 0) : 0;
         const minDepth = nextIt ? nextIt.depth : 0;
         const depth = Math.max(minDepth, Math.min(raw, maxDepth));
         // Resolve (prev, depth) → { refId, position, refNode, targetDepth }.
@@ -801,7 +822,7 @@ export function InspectorPanel({
                     />
                   ))}
                 </div>
-                {dragState?.target ? (
+                {dragState?.target && !dragState.target.into ? (
                   <div
                     className="sh-layer-divider"
                     aria-hidden="true"

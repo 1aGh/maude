@@ -8,7 +8,7 @@
 // The binding says WHICH action; `toolKeyAction` (bridge/canvas-modes.ts) says what it does there.
 //
 // Rule 13 — the v1 letters died in the commit that bound these: B (Pen → M), I (Highlighter → the
-// Marker's tip; I is Image), E (Eraser → the Marker's tip; E is Stickers), O (Ellipse → Edit › More),
+// Marker's tip; I is Image), E (Eraser → the Marker's tip; E is Stickers),
 // ⇧S (Section → S) and the ⇧-letter aliases v1's lower-casing matched. Listed in help.ts MOVED_KEYS.
 // A pending slot (S2's Pen · Component, Crop) has no key until its tool lands.
 
@@ -107,6 +107,13 @@ const keyless = (id: string, label: string, menu?: string): ActionDef => ({
   ...(menu ? { legacy: { menu } } : {}),
 });
 
+/** A letter that arms one of Edit's More tools, wherever the toolbar's own letters work. */
+const editLetter = (key: string): KeyBinding => ({
+  chord: k(key),
+  layer: 'tools',
+  when: { focus: TOOL_FOCUS, mode: ['edit'] },
+});
+
 export const TOOL_ACTIONS: ActionDef[] = [
   ...deriveSlotActions(),
   {
@@ -141,10 +148,11 @@ export const TOOL_ACTIONS: ActionDef[] = [
   // Preview's Shape kinds are a popover; `tool.section` is the Section slot (S). Tools ▸ Rect /
   // Ellipse: dead in v1 — `setTool` knows only `shape` (V2-1.3 defect 5).
   keyless('tool.rect', 'Rectangle', 'Rect'),
-  keyless('tool.ellipse', 'Ellipse', 'Ellipse'),
-  // S2.13 — Edit's More: Line · Ellipse · Polygon · Export area have no key (Ellipse O died, D2). Each arms
-  // its drag tool; ⌘K and the More popover are the ways in.
-  keyless('tool.line', 'Line'),
+  // S2.13 — Edit's More: Line · Ellipse · Polygon · Export area. Each arms its drag tool; ⌘K and the More popover are
+  // the ways in — and for the two everyone reaches for, the keys every design tool gives them: O and L. (L in Present
+  // stays the Pointer's: another mode.)
+  { ...keyless('tool.ellipse', 'Ellipse', 'Ellipse'), keys: [editLetter('O')] },
+  { ...keyless('tool.line', 'Line'), keys: [editLetter('L')] },
   keyless('tool.polygon', 'Polygon'),
   keyless('tool.slice', 'Export area'),
   // S2.15 — More › Crop: arm it, then click a picture (editing/crop-mode.tsx)

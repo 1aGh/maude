@@ -9,6 +9,8 @@
 // runsOn?, retryable?, createdAt, finishedAt? }`. A group job's `items` are
 // `{ id, name, status: 'queued' | 'running' | 'ok' | 'failed' | 'waiting', reason? }`.
 
+import { canvasTitleOf } from '../../shell/util.js';
+
 export const PANEL_TITLE = 'Exports';
 export const PANEL_FOOT = 'The last 20 exports stay here. Also in Search: “Exports”.';
 /** 09 ex-progress: while something runs the foot says what survives a sleeping Mac. */
@@ -109,6 +111,7 @@ const stemOf = (name) => String(name || '').replace(/\.[^./]+$/, '');
 const NAMED_FORMATS = { pptx: 'PowerPoint', canva: 'Canva', zip: 'ZIP', html: 'HTML' };
 const VIDEO_FORMATS = new Set(['mp4', 'webm', 'gif']);
 const baseName = (rel) =>
+  canvasTitleOf(rel) ??
   String(rel || '')
     .replace(/^.*\//, '')
     .replace(/\.tsx$/, '');

@@ -6,6 +6,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseGradient } from '../client/v2/inspector/sections/colour-model.js';
+import { cssWrites } from './_css-writes.ts';
 
 const realFetch = globalThis.fetch;
 type Post = { url: string; body: Record<string, unknown> };
@@ -196,7 +197,7 @@ async function one(over: Record<string, unknown> = {}, cfg: Record<string, unkno
     />
   );
 }
-const edits = () => posts.filter((p) => p.url === '/_api/edit-css');
+const edits = () => cssWrites(posts);
 const written = () =>
   Object.fromEntries(edits().map((p) => [p.body.property, p.body.value ?? null]));
 const lastImage = () =>

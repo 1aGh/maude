@@ -49,6 +49,8 @@ const GHOSTS_CSS = `
   position: absolute; left: 0; bottom: calc(100% + 6px); white-space: nowrap;
   font: 500 11px/1.2 system-ui, sans-serif; color: var(--dc-ghost-name);
 }
+/* an outline is for an emptied canvas: the first artboard on it again (undo, restore, a new one) ends them all */
+body:has([data-dc-screen]) .dc-ghosts { display: none; }
 `.trim();
 
 function ensureGhostStyles(): void {

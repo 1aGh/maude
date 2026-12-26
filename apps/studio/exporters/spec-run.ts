@@ -80,7 +80,8 @@ const stemOf = (name: string) => {
 export function unitLabel(unit: SpecUnit, project: string): string {
   const b = unit.artboards[0];
   if (unit.artboards.length === 1 && b) return b.label ?? b.id;
-  if (unit.canvas) return unit.canvas.replace(/^.*\//, '').replace(/\.tsx$/i, '');
+  if (unit.canvas)
+    return unit.canvasTitle ?? unit.canvas.replace(/^.*\//, '').replace(/\.tsx$/i, '');
   return project;
 }
 
@@ -92,14 +93,29 @@ function factsFor(plan: GroupPlan, unit: SpecUnit, board: SpecArtboard | null): 
   return {
     project: plan.project,
     canvas: unit.canvas,
+    canvasTitle: unit.canvasTitle ?? null,
     artboard: board ? (board.label ?? board.id) : null,
     kind: board?.kind ?? unit.kind,
     w: board?.w ?? null,
     h: board?.h ?? null,
-    size: unit.v2.size,
+    size: scaleNamed(unit.format, unit.v2.size) ? unit.v2.size : null,
     date: plan.date,
   };
 }
+
+/** A PDF of a screen design is read on a screen: what a print shop would refuse in its fonts is no problem of it. */
+const onlyForPrint = (d: ExportDegradation, unit: SpecUnit): boolean =>
+  !!d.fontsNotEmbedded?.length &&
+  !d.audioDropped &&
+  (unit.kind === 'digital' || unit.kind === 'web');
+
+/** A scale says something about pixels: `Hero@2x.png`. A PDF, a deck or a ZIP has none. */
+export const HAS_PIXELS = new Set<string>(['png', 'jpg', 'gif', 'mp4', 'webm']);
+
+/** Does the file's name say its scale? A video at its own size is just the video: only a 4K one says `@2x`. */
+export const scaleNamed = (format: string, size: unknown): boolean =>
+  HAS_PIXELS.has(format) &&
+  !(/^(?:gif|mp4|webm)$/.test(format) && (size as { scale?: number } | null)?.scale === 1);
 
 /** One adapter result → its files, each tied to the artboard it is (when known). */
 async function splitResult(
@@ -199,7 +215,7 @@ export async function collectGroup(
         item.files.push(name);
       }
       for (const d of unit.degraded) reasons.add(DEGRADATION_LINES[d] ?? d);
-      if (res.degraded) {
+      if (res.degraded && !onlyForPrint(res.degraded, unit)) {
         reasons.add(res.degraded.reason);
         if (res.degraded.audioDropped) merged.audioDropped = true;
         if (res.degraded.fontsNotEmbedded?.length)

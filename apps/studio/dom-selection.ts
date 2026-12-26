@@ -13,7 +13,11 @@
 import { clientToWorld } from './comment-anchor.ts';
 import { parsePathD, pointCount } from './edit-ops/path-model.ts';
 import type { TextInfo } from './edit-ops/text-style.ts';
-import { declaredBackgroundOk } from './editing/declared-background.ts';
+import {
+  DECLARED_LINES,
+  declaredBackgroundOk,
+  declaredLineOk,
+} from './editing/declared-background.ts';
 import { type KidsSummary, summarizeKids } from './editing/kids-summary.ts';
 import { getPenPoint, penPointAttr } from './editing/pen/point-store.ts';
 import { probeTextInfo } from './editing/type-role.ts';
@@ -256,6 +260,18 @@ export function resolveSelectionEl(
 }
 
 /**
+ * Every element a change to the component of `cdId` shows on: the like instances when `cdId` is an instance (each may
+ * carry an id of its own), else every node drawn from the same element of the file.
+ */
+export function likeElements(doc: Document, cdId: string): Element[] {
+  const same = Array.from(doc.querySelectorAll(scopedCdSelector(cssEscape(cdId))));
+  const name = same[0]?.getAttribute('data-cd-comp');
+  const topOf = (el: Element) => !el.parentElement?.closest(`[data-cd-comp="${name}"]`);
+  if (!name || !same[0] || !topOf(same[0])) return same;
+  return Array.from(doc.querySelectorAll(`[data-cd-comp="${name}"]`)).filter(topOf);
+}
+
+/**
  * Length of the trailing run `a` and `b` share, walked from the end. `domPath()`
  * hops carry no positional (nth-child) info, so a shared suffix survives a
  * sibling insertion/removal anywhere earlier in the tree — exactly the DDR-019
@@ -432,6 +448,8 @@ export function styleMapsFor(el: Element | null): {
   declared?: Record<string, string>;
   parentDisplay?: string;
   parentFlexDirection?: string;
+  /** the parent's `align-items`: does it stretch this object across? */
+  parentAlign?: string;
 } {
   if (!el || typeof window === 'undefined' || !window.getComputedStyle) {
     return { authored: {}, computed: {}, customStyles: {}, attrs: {} };
@@ -456,7 +474,7 @@ export function styleMapsFor(el: Element | null): {
     // longhands — `border-top-width`, `border-left-color`, … — which the panel
     // controls but can't enumerate in the knob set. Without the family guard they
     // leak into "custom CSS properties" (the same class of bug fixed for spacing).
-    const MANAGED_FAMILY = /^(margin|padding|border)(-|$)/;
+    const MANAGED_FAMILY = /^(margin|padding|border|outline)(-|$)/;
     const customStyles: Record<string, string> = {};
     for (let i = 0; i < inline.length; i++) {
       const p = inline.item(i);
@@ -523,6 +541,10 @@ export function styleMapsFor(el: Element | null): {
     const bgShorthand = inline.getPropertyValue('background').trim();
     // #168 F4: only a capped colour / var() / gradient shape is reported (the shell checks it again)
     if (declaredBackgroundOk(bgShorthand)) declared.background = bgShorthand;
+    for (const p of DECLARED_LINES) {
+      const v = inline.getPropertyValue(p).trim();
+      if (declaredLineOk(v)) declared[p] = v;
+    }
     return {
       authored,
       computed,
@@ -531,6 +553,9 @@ export function styleMapsFor(el: Element | null): {
       declared,
       parentDisplay,
       parentFlexDirection,
+      ...(parentFlexDirection && parent
+        ? { parentAlign: window.getComputedStyle(parent).alignItems }
+        : {}),
     };
   } catch {
     return { authored: {}, computed: {}, customStyles: {}, attrs: {} };
@@ -671,13 +696,26 @@ export function hoverTargetToSelection(target: HoverTarget, file?: string): Sele
 }
 
 /** The children of a flex frame, summarised (count, shared kind, one width sizing word); nothing for anything else. */
-function kidsFor(el: Element | null): { kids?: KidsSummary } {
+function kidsFor(el: Element | null): {
+  kids?: KidsSummary;
+  freeKids?: number;
+  holdsObjects?: true;
+} {
   if (!el || typeof window === 'undefined' || !window.getComputedStyle || !el.children?.length)
     return {};
   try {
     const cs = window.getComputedStyle(el as HTMLElement);
     const display = cs.display;
-    if (display !== 'flex' && display !== 'inline-flex') return {};
+    // how many children are placed freely: a direction then has to take their places off first (Add auto layout)
+    const placed = Array.from(el.children).filter((c) =>
+      /absolute|fixed/.test(window.getComputedStyle(c).position)
+    ).length;
+    const holds = !!el.querySelector(':scope > [data-cd-id]');
+    const free = {
+      ...(placed > 0 ? { freeKids: placed } : {}),
+      ...(holds ? { holdsObjects: true as const } : {}),
+    };
+    if (display !== 'flex' && display !== 'inline-flex') return free;
     const facts = Array.from(el.children)
       .filter((c): c is HTMLElement => c instanceof HTMLElement)
       .map((c) => {
@@ -695,7 +733,7 @@ function kidsFor(el: Element | null): { kids?: KidsSummary } {
       { display, flexDirection: cs.flexDirection, alignItems: cs.alignItems },
       facts
     );
-    return kids ? { kids } : {};
+    return kids ? { kids, ...free } : free;
   } catch {
     return {};
   }

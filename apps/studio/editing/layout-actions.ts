@@ -12,6 +12,7 @@ import { resolveSelectionEl } from '../dom-selection.ts';
 import type { ElementRef } from '../edit-ops/types.ts';
 import type { Selection } from '../use-selection-set.tsx';
 import { runArranged } from './arrange.ts';
+import { placeAfterMove } from './measure.ts';
 import { layerParams, refsOf } from './object-ops.ts';
 import { constrain, placeFreely } from './place-freely.tsx';
 import { type LayoutOpsDeps, layoutOpsDeps } from './reorder-slot.tsx';
@@ -67,6 +68,32 @@ const LABEL: Record<'object.reorder-earlier' | 'object.reorder-later', string> =
   'object.reorder-earlier': 'Move earlier',
   'object.reorder-later': 'Move later',
 };
+
+/** `object.reorder-to` — a row dropped in Layers: the canvas knows how the frames involved lay things out. */
+export const REORDER_ACTION = 'object.reorder-to' as const;
+export async function runReorderAction(
+  params: unknown,
+  deps: LayoutOpsDeps = layoutOpsDeps.current,
+  doc: Document = document
+): Promise<void> {
+  const p = params && typeof params === 'object' ? (params as Record<string, unknown>) : {};
+  const [moved, ref] = layerParams(params).refs ?? [];
+  const position = typeof p.position === 'string' ? p.position : '';
+  if (!moved || !ref || !/^(before|after|inside-start|inside-end)$/.test(position)) return;
+  const find = (r: ElementRef) =>
+    doc.querySelectorAll<HTMLElement>(
+      `[data-dc-screen="${CSS.escape(r.artboard)}"] [data-cd-id="${CSS.escape(r.element)}"]`
+    )[r.occurrence ?? 0];
+  const [a, b] = [find(moved), find(ref)];
+  const place = a && b ? placeAfterMove(a, b, position) : undefined;
+  await runArranged(
+    REORDER_ACTION,
+    'Move',
+    [moved, ref],
+    { position, ...(place ? { place } : {}) },
+    deps
+  );
+}
 
 const oneElement = (selected: readonly Selection[], doc: Document): HTMLElement | null => {
   const one = selected.length === 1 ? selected[0] : null;

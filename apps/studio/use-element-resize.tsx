@@ -68,6 +68,8 @@ const EL_RESIZE_CSS = `
   width: 20px; height: 20px;
   background: transparent !important;
   border: none !important;
+  /* the visible squares' accent edge must not reach these: they are a hit area, never a mark */
+  box-shadow: none !important;
   border-radius: 0 !important;
   z-index: 5;
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath stroke='white' stroke-width='4' d='M4.8 13 A6 6 0 1 1 15.2 13 M2.2 10.8 L4.8 13 L7.4 10.9 M12.6 10.9 L15.2 13 L17.8 10.8'/%3E%3Cpath stroke='black' stroke-width='1.8' d='M4.8 13 A6 6 0 1 1 15.2 13 M2.2 10.8 L4.8 13 L7.4 10.9 M12.6 10.9 L15.2 13 L17.8 10.8'/%3E%3C/g%3E%3C/svg%3E") 10 10, alias !important;
@@ -157,7 +159,8 @@ function edgeFlags(corner: ElResizeCorner) {
   };
 }
 
-const round = (n: number) => Math.round(n * 100) / 100;
+/** Whole pixels: a size drawn by hand at 72 % zoom is 296, not 295.85. */
+const round = (n: number) => Math.round(n);
 const MIN_SIZE = 1;
 
 /**
@@ -206,7 +209,11 @@ export function computeElementResize(
   if (width < MIN_SIZE) width = MIN_SIZE;
   if (height < MIN_SIZE) height = MIN_SIZE;
 
-  const result: ElResizeResult = { width: round(width), height: round(height) };
+  // the side a drag does not touch keeps its exact size (it may be 42.5 because its text is)
+  const kept = (n: number, was: number) => (n === was ? was : round(n));
+  width = kept(width, start.w);
+  height = kept(height, start.h);
+  const result: ElResizeResult = { width, height };
   // Derive left/top from the FINAL size by holding the opposite edge fixed.
   if (center) {
     if (flags.canMoveLeft && (movesLeft || movesRight))
@@ -302,6 +309,9 @@ export function rotateDeltaDeg(
 // ─────────────────────────────────────────────────────────────────────────────
 // Overlay component — mounted once in CanvasShell alongside SelectionHalos.
 
+/** The shortest side, in screen px, that has room for a square in its middle as well as at both ends. */
+const MIN_SIDE_FOR_EDGE_HANDLE = 28;
+
 type RotCorner = 'rot-nw' | 'rot-ne' | 'rot-sw' | 'rot-se';
 
 interface ElResizeDrag {
@@ -330,6 +340,8 @@ interface ElResizeDrag {
   /** center→pointer angle (rad) at rotate-drag start (relative rotation base). */
   rotStartPointer: number;
   start: ElResizeStart;
+  /** padding + border that `width` / `height` do not count (`box-sizing: content-box`), px */
+  inset: { w: number; h: number };
   flags: ElResizeFlags;
   /** Inline style values BEFORE the drag — the undo `before` + failure restore. */
   before: {
@@ -344,13 +356,23 @@ interface ElResizeDrag {
   lastTransform: string | null;
 }
 
+/** What `width` / `height` leave out of the box on screen: nothing for border-box, padding + border otherwise. */
+export function contentInset(cs: CSSStyleDeclaration): { w: number; h: number } {
+  if (cs.boxSizing !== 'content-box') return { w: 0, h: 0 };
+  const n = (v: string) => Number.parseFloat(v) || 0;
+  return {
+    w: n(cs.paddingLeft) + n(cs.paddingRight) + n(cs.borderLeftWidth) + n(cs.borderRightWidth),
+    h: n(cs.paddingTop) + n(cs.paddingBottom) + n(cs.borderTopWidth) + n(cs.borderBottomWidth),
+  };
+}
+
 /** Post the committed resize to the main-origin shell. Split out so the message
  *  shape stays in one place. `null` before = the prop was unset (reset on undo). */
 function postResizeRequest(drag: ElResizeDrag, r: ElResizeResult): void {
-  const patch: Record<string, string> = {
-    width: `${r.width}px`,
-    height: `${r.height}px`,
-  };
+  const patch: Record<string, string> = {};
+  // only the side that was dragged: widening a text must not fix its height
+  if (r.width !== drag.start.w) patch.width = `${r.width - drag.inset.w}px`;
+  if (r.height !== drag.start.h) patch.height = `${r.height - drag.inset.h}px`;
   if (typeof r.left === 'number') patch.left = `${r.left}px`;
   if (typeof r.top === 'number') patch.top = `${r.top}px`;
   try {
@@ -515,16 +537,19 @@ export function ElementResizeOverlay(): ReactNode {
         const ax = cx + rx;
         const ay = cy + ry;
         const isRot = corner.startsWith('rot-');
-        const ns = corner === 'n' || corner === 's';
-        const ew = corner === 'e' || corner === 'w';
-        const halfW = isRot ? 10 : ns ? 7 : ew ? 3 : 4;
-        const halfH = isRot ? 10 : ns ? 3 : ew ? 7 : 4;
+        // every resize square is 8 × 8 and centred on its corner or edge
+        const half = isRot ? 10 : 4;
         handle.className = 'dc-el-resize-handle';
         handle.dataset.corner = corner;
-        handle.style.opacity = '1';
+        // A box too small for three squares on a side keeps its corners only: on a short line of text the edge
+        // squares sat on top of the words. The sides stay draggable (the cursor says so), they are just not drawn.
+        const crowded =
+          ((corner === 'n' || corner === 's') && hw * 2 < MIN_SIDE_FOR_EDGE_HANDLE) ||
+          ((corner === 'e' || corner === 'w') && hh * 2 < MIN_SIDE_FOR_EDGE_HANDLE);
+        handle.style.opacity = crowded && !artboardOnly ? '0' : '1';
         handle.style.pointerEvents = 'auto';
-        handle.style.left = `${Math.round(ax - halfW)}px`;
-        handle.style.top = `${Math.round(ay - halfH)}px`;
+        handle.style.left = `${Math.round(ax - half)}px`;
+        handle.style.top = `${Math.round(ay - half)}px`;
         // Orient the edge pills with the element; rotate zones stay unrotated.
         handle.style.transform = isRot ? '' : `rotate(${deg}deg)`;
       }
@@ -566,8 +591,9 @@ export function ElementResizeOverlay(): ReactNode {
   // Live-apply a resize result to the element's inline style (instant preview,
   // no source write). Commit on release.
   const applyPreview = useCallback((d: ElResizeDrag, r: ElResizeResult) => {
-    d.el.style.width = `${r.width}px`;
-    d.el.style.height = `${r.height}px`;
+    d.el.style.width = r.width === d.start.w ? (d.before.width ?? '') : `${r.width - d.inset.w}px`;
+    d.el.style.height =
+      r.height === d.start.h ? (d.before.height ?? '') : `${r.height - d.inset.h}px`;
     if (typeof r.left === 'number') d.el.style.left = `${r.left}px`;
     if (typeof r.top === 'number') d.el.style.top = `${r.top}px`;
     d.lastResult = r;
@@ -653,6 +679,7 @@ export function ElementResizeOverlay(): ReactNode {
           left: startLeft,
           top: startTop,
         },
+        inset: contentInset(cs),
         flags: {
           canMoveLeft: outOfFlow && Number.isFinite(startLeft),
           canMoveTop: outOfFlow && Number.isFinite(startTop),
@@ -709,11 +736,7 @@ export function ElementResizeOverlay(): ReactNode {
       }
       const r = d.lastResult ?? computeFromEvent(d, e);
       // No-op guard: nothing changed → don't churn a source write / undo entry.
-      const changed =
-        `${r.width}px` !== d.before.width ||
-        `${r.height}px` !== d.before.height ||
-        (typeof r.left === 'number' && `${r.left}px` !== d.before.left) ||
-        (typeof r.top === 'number' && `${r.top}px` !== d.before.top);
+      const changed = r.width !== d.start.w || r.height !== d.start.h;
       if (!changed) return;
       lastCommitRef.current = { el: d.el, before: d.before };
       if (d.artboardId) postResizeArtboardRequest(d, r);

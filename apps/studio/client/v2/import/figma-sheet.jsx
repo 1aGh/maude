@@ -30,6 +30,7 @@ import { useFigmaConnection } from '../settings/use-connections.js';
 import { useModalFocus } from '../shell/modal-focus.js';
 import { registerFigmaArtboardSlots } from './figma-artboard.jsx';
 import { takeFigmaPrefill } from './figma-prefill.js';
+import { sendFigFile } from './fig-file.js';
 import FigmaSummary from './figma-summary.jsx';
 import FramePicker from './frame-picker.jsx';
 import {
@@ -90,6 +91,7 @@ export default function FigmaSheet({ open, onClose, onImported, activePath = nul
   const [styles, setStyles] = useState(false);
   const [result, setResult] = useState(null); // { kind: 'frames' or 'figjam', ... }
   const urlRef = useRef(null);
+  const fileRef = useRef(null);
   const tokenRef = useRef(null);
   // The link Home's sheet carried (02 ob-adv-sheets): taken once, when the sheet opens with nothing typed.
   useEffect(() => {
@@ -200,6 +202,23 @@ export default function FigmaSheet({ open, onClose, onImported, activePath = nul
     if (typeof r.json.canvas === 'string') env.openCanvas(`${designRel}/${r.json.canvas}`, null);
   };
 
+  const importFile = async (chosen) => {
+    if (!chosen) return;
+    setErr(null);
+    setStep('reading');
+    const r = await sendFigFile(chosen, { name: chosen.name, folder });
+    if (!r.ok) {
+      setStep('link');
+      setErr(figmaFailureWords(r.json?.reason));
+      return;
+    }
+    setFile({ fileName: chosen.name });
+    setResult({ kind: 'frames', layers: true, ...r.json });
+    setStep('done');
+    onImported?.(r.json);
+    if (typeof r.json.canvas === 'string') env.openCanvas(`${designRel}/${r.json.canvas}`, null);
+  };
+
   const importBoard = async () => {
     if (!boardCanvas) return;
     setErr(null);
@@ -272,7 +291,10 @@ export default function FigmaSheet({ open, onClose, onImported, activePath = nul
                 data-testid="figma-import-url"
                 onChange={(e) => setUrl(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && kind !== 'none' && !busy) read();
+                  if (e.key !== 'Enter') return;
+                  // the next step moves the focus: the same press must not also be a press there
+                  e.preventDefault();
+                  if (kind !== 'none' && !busy) read();
                 }}
               />
             </label>
@@ -302,7 +324,34 @@ export default function FigmaSheet({ open, onClose, onImported, activePath = nul
                 {W.reading}
               </p>
             ) : (
-              <p className="bi-fine">{W.boardWorks}</p>
+              <>
+                <p className="bi-fine">{W.boardWorks}</p>
+                <p className="bi-fine" data-testid="figma-file-line">
+                  {W.fileOr}
+                  <strong>{W.fileOrMenu}</strong>
+                  {W.fileOrRest}
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  data-testid="figma-file-choose"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {W.fileChoose}
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".fig"
+                  hidden
+                  data-testid="figma-file-input"
+                  onChange={(e) => {
+                    const chosen = e.target.files?.[0];
+                    e.target.value = '';
+                    importFile(chosen);
+                  }}
+                />
+              </>
             )}
           </div>
         ) : null}
@@ -332,7 +381,9 @@ export default function FigmaSheet({ open, onClose, onImported, activePath = nul
                 data-testid="figma-connect-token"
                 onChange={(e) => setToken(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && token.trim()) connect();
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  if (token.trim()) connect();
                 }}
               />
             </label>

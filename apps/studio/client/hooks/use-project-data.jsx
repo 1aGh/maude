@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { createIndexLoader } from '../index-loader.ts';
-import { buildTree } from '../shell/util.js';
+import { buildTree, setCanvasTitles } from '../shell/util.js';
 import { writeThemeAuto } from '../v2/settings/theme-auto.js';
 
 export function useProjectData({
@@ -46,6 +46,7 @@ export function useProjectData({
       isStale: ({ data }) => data?.indexStale === true,
       apply: ({ data, built }) => {
         setProject(data.project || 'Design');
+        setCanvasTitles(data.canvasTitles);
         setGroups(built);
         setTreeLoaded(true);
         setTreeLoadFailures(0);

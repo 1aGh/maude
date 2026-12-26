@@ -40,8 +40,10 @@ import {
   videoDropHint,
   videosOf,
 } from './finder-drop-model.ts';
+import { placesFreely } from './free-drag.tsx';
 import { type DropTarget, dropTargetAt, LOCKED_LINE } from './image-drop.tsx';
 import { refOfElement, selectWhenRendered } from './object-actions.ts';
+import { fitToArtboard } from './paste-bar.tsx';
 import { isLockedDom } from './selection.tsx';
 
 /** A drop target for `n` photos: a picture under the pointer is only a target for one photo; several go to what holds it. */
@@ -126,7 +128,26 @@ export function naturalOf(file: Blob): Promise<{ w: number; h: number } | null> 
   });
 }
 
+/** The top left (artboard px) that centres a picture on the point where it was dropped, kept on the artboard. */
+export function dropCorner(
+  body: HTMLElement,
+  point: { x: number; y: number },
+  size: { w: number; h: number } | null
+): { x: number; y: number } | null {
+  const r = body.getBoundingClientRect();
+  if (!(body.offsetWidth > 0) || !(r.width > 0)) return null;
+  const k = r.width / body.offsetWidth;
+  const to = (v: number, half: number, max: number) =>
+    Math.round(Math.max(0, Math.min(v - half, Math.max(0, max - 2 * half))));
+  return {
+    x: to((point.x - r.left) / k, (size?.w ?? 0) / 2, body.offsetWidth),
+    y: to((point.y - r.top) / k, (size?.h ?? 0) / 2, body.offsetHeight),
+  };
+}
+
 export interface FinderDropDeps {
+  /** where it was dropped (screen px), when the artboard places its objects freely: the photo then lands there */
+  point?: { x: number; y: number };
   upload?: (f: File) => Promise<Imported>;
   natural?: (f: File) => Promise<{ w: number; h: number } | null>;
   /** a video's size, fitted (default: read from its metadata) */
@@ -171,7 +192,9 @@ export async function runFinderDrop(
   if (ok.length === 0) return null;
   const measure = isVideo ? (deps.videoNatural ?? videoNaturalOf) : (deps.natural ?? naturalOf);
   const natural = ok.length === 1 ? await measure(photos[0] as File) : null;
-  const ask = askForFinderDrop(ok, target, natural);
+  const sized = deps.point ? fitToArtboard(natural, target.artboard) : natural;
+  const at = deps.point && ok.length === 1 ? dropCorner(target.el, deps.point, sized) : null;
+  const ask = askForFinderDrop(ok, target, sized, at);
   const result = await (deps.run ?? ((a: EditOpAsk) => runEditOp(a)))(ask);
   if (!result.ok) {
     deps.toast?.(result.message, 'error');
@@ -361,7 +384,9 @@ export function FinderDrop({ readOnly }: { readOnly?: boolean }) {
         busy: true,
         ...pillAt(r),
       });
+      const loose = t.kind === 'artboard' && landing.empty === 0 && placesFreely(t.el);
       void runFinderDrop(photos, t, landing, artboardLabelOf(t.el), {
+        ...(loose ? { point: { x: e.clientX, y: e.clientY } } : {}),
         toast: (m, kind) => showCanvasToast(m, kind === 'error' ? 'error' : 'info'),
         record: (rec) => live.current.undo?.record(rec),
         select: (refs) =>

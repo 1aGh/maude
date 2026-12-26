@@ -10,6 +10,8 @@
 //     a canvas the session cannot see, V2-1.16 U1);
 //   · the words: the role words (CONTRACT §6), the canvas-only foot and row lines, the toasts.
 
+import { canvasTitleOf } from '../../shell/util.js';
+
 /** CONTRACT §6 — what each wire role is called, everywhere it is shown (rule access-in-words). */
 export const ACCESS_WORDS = Object.freeze({
   owner: 'Owner',
@@ -199,7 +201,7 @@ export function firstName(name) {
 export function canvasName(path) {
   if (typeof path !== 'string' || !path) return '';
   const base = path.split('/').pop() || path;
-  return base.replace(/\.(tsx|jsx|html)$/i, '');
+  return canvasTitleOf(path) ?? base.replace(/\.(tsx|jsx|html)$/i, '');
 }
 
 /** A repo path → its designRoot-relative canvas, or null (no canvas, the system tab, outside the root). */

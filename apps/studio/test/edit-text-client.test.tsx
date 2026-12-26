@@ -194,7 +194,12 @@ describe('commitTextInPlace — the typed copy is one edit-op', () => {
       {
         op: 'text.set',
         targets: [{ artboard: 'post', element: 'title' }],
-        params: { text: 'Jdu do lesa', before: 'Jdu v lese', lang: 'cs' },
+        params: {
+          text: 'Jdu do lesa',
+          before: 'Jdu v lese',
+          same: { index: 0, count: 1 },
+          lang: 'cs',
+        },
       },
     ]);
     // p8-v1-drop: no canvas undo record — the write is a kernel action and ⌘Z is the shell history
