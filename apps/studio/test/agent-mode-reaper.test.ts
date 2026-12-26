@@ -11,6 +11,7 @@ import { createCellClient } from '../agent-mode/cell-client.ts';
 import {
   cliTreeStrays,
   engineGone,
+  inAgentImage,
   isImageProgram,
   type ProcInfo,
   parseStatus,
@@ -857,6 +858,48 @@ describe('the /proc reader', () => {
     });
     expect(killed).toEqual([30]);
     expect(await reapOrphans({ procDir: join(dir, 'none'), uid: UID, self: 10 })).toEqual([]);
+  });
+});
+
+// 2026-12-26: a test run of this very suite on a shared Linux box killed every process of its user (the desktop, the
+// dev servers, tmux), because `startAgentMode` in a test sweeps for real and "same uid, parent PID 1" is all of them.
+describe('the real kill happens only inside the agent image', () => {
+  const realKill = process.kill;
+  let dir: string;
+  let sent: number[];
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'reaper-image-'));
+    mkdirSync(join(dir, '20'));
+    writeFileSync(join(dir, '20', 'status'), `Name:\ttmux\nState:\tS\nPPid:\t1\nUid:\t${UID}\n`);
+    sent = [];
+    process.kill = ((pid: number) => {
+      sent.push(pid);
+      return true;
+    }) as typeof process.kill;
+  });
+  afterEach(() => {
+    process.kill = realKill;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const go = (inImage?: boolean) =>
+    reapOrphans({ procDir: dir, uid: UID, self: 10, passes: 1, sleep: async () => {}, inImage });
+
+  test('on any other machine an orphan of the same user is left alone', async () => {
+    expect(await go()).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  test('in the image it is killed', async () => {
+    expect(await go(true)).toEqual([20]);
+    expect(sent).toEqual([20]);
+  });
+
+  test('the image is known by the executable that runs, not by the environment', () => {
+    expect(inAgentImage()).toBe(false);
+    symlinkSync('/opt/maude/bin/maude-agent', join(dir, 'exe'));
+    expect(inAgentImage(join(dir, 'exe'))).toBe(true);
+    symlinkSync('/home/x/opt/maude/bin/maude-agent', join(dir, 'exe2'));
+    expect(inAgentImage(join(dir, 'exe2'))).toBe(false);
   });
 });
 

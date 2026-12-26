@@ -17,8 +17,13 @@
 //
 // A courtesy and a cost cap, not a boundary: a process the agent keeps ALIVE under a live parent, or one it
 // restarts, is the same agent with the same shell, and the real limits (the gate's allow-list, the meter,
-// the cell's route list, the session lifetime) hold either way. Linux only: with no readable `/proc` it
-// does nothing, which is what a desktop or a test run wants.
+// the cell's route list, the session lifetime) hold either way.
+//
+// ONLY IN THE AGENT IMAGE. "Same uid, parent PID 1" is an orphan of a turn in the container, where the sidecar has
+// the uid and the process table to itself. On any other Linux machine it is the person's whole desktop, their dev
+// servers and every tmux: a test run on a shared box killed all of them (2026-12-26). So the real kill needs this
+// process to BE the image's sidecar (`inAgentImage`, by the executable the kernel loaded); anywhere else the sweep
+// does nothing. With no readable `/proc` (macOS) it does nothing either.
 
 import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { normalize } from 'node:path';
@@ -438,6 +443,8 @@ export interface ReapOptions {
   /** Test seam: what counts as owned by the image (default: a root-owned file the agent cannot write). */
   owned?: OwnerCheck;
   kill?: (pid: number) => void;
+  /** Test seam: whether this process is the image's sidecar. Default `inAgentImage()`. */
+  inImage?: boolean;
   sleep?: (ms: number) => Promise<void>;
   /** Passes before giving up (a killed parent's children are orphans only on the next one). Default 20. */
   passes?: number;
@@ -446,8 +453,24 @@ export interface ReapOptions {
   now?: () => number;
 }
 
-/** Kill what a turn left running; returns the pids killed, in order. Never throws. */
+/**
+ * True when this process is the image's own sidecar: the one place where every orphan of this uid is a turn's
+ * left-over. Read from `/proc/self/exe`, never from an environment variable a test or a shell could carry.
+ */
+export function inAgentImage(selfExe = '/proc/self/exe'): boolean {
+  try {
+    return readlinkSync(selfExe) === SIDECAR_EXE;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Kill what a turn left running; returns the pids killed, in order. Never throws. Outside the agent image it
+ * returns `[]` unless the caller brings its own `kill` (see the head of this file).
+ */
 export async function reapOrphans(opts: ReapOptions = {}): Promise<number[]> {
+  if (!opts.kill && !(opts.inImage ?? inAgentImage())) return [];
   const uid = opts.uid ?? process.getuid?.();
   if (uid === undefined) return [];
   const self = opts.self ?? process.pid;
